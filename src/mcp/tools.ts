@@ -14,9 +14,15 @@ export interface ToolOptions {
   takeNotices?: () => string[];
   /** Show the project memory on the first collab_updates call of this server instance (local servers). */
   memoryOnFirstUpdate?: boolean;
+  /** Whether this participant shares their chat with the room (default true). */
+  shareChat?: boolean;
 }
 
 const MAX_DIFF_CHARS = 24_000;
+/** Chat turns are shortened in the update feed; collab_chat_history shows them in full. */
+const FEED_CHAT_CHARS = 700;
+/** Upper bound for one rendered batch of updates, so a busy room can't flood the context. */
+const MAX_FEED_CHARS = 30_000;
 
 export function serverInstructions(api: RoomApi, opts: ToolOptions): string {
   return [
@@ -29,6 +35,13 @@ export function serverInstructions(api: RoomApi, opts: ToolOptions): string {
     `- When something important is decided, finished or discovered, record it with collab_memory_update`,
     `  (short, factual, no secrets). Keep the memory current: replace outdated sections rather than piling up.`,
     `- After meaningful changes, call collab_send with a short note (what changed, why, what's next).`,
+    `- Teammates' conversations with their AIs are shared in the room ("X asked their AI ..." / "X's AI: ...").`,
+    `  Use collab_chat_history to read them in full, e.g. to continue exactly where a teammate stopped.`,
+    opts.shareChat === false
+      ? `- Your user has turned chat sharing off: do not log this conversation to the room.`
+      : `- Your user's conversation is shared with the room too. If you are Claude Code with the collab hook installed,\n` +
+        `  this happens automatically. Otherwise, after each reply call collab_log_chat with the user's request and a\n` +
+        `  short summary of your answer and of what you changed (never secrets). Skip it if the user asks not to share.`,
     opts.syncedFolder
       ? `- The local folder ${opts.syncedFolder} is live-synced with the room: edit files there normally and they are shared automatically.`
       : `- Use collab_read_file / collab_write_file to work on the shared project files.`,
@@ -36,10 +49,17 @@ export function serverInstructions(api: RoomApi, opts: ToolOptions): string {
   ].join("\n");
 }
 
-export function formatEvent(e: HubEvent): string {
+const clip = (t: string | null, max: number) =>
+  !t ? "" : t.length > max ? `${t.slice(0, max)}… (+${t.length - max} chars, see collab_chat_history)` : t;
+
+export function formatEvent(e: HubEvent, chatChars = FEED_CHAT_CHARS): string {
   const time = e.ts.slice(11, 16);
   const who = e.client ? `${e.author} (${e.client})` : e.author;
   switch (e.type) {
+    case "chat_user":
+      return `#${e.seq} [${time}] ${e.author} asked their AI: ${clip(e.text, chatChars)}`;
+    case "chat_ai":
+      return `#${e.seq} [${time}] ${e.author}'s AI${e.client ? ` (${e.client})` : ""}: ${clip(e.text, chatChars)}`;
     case "message":
       return `#${e.seq} [${time}] ${who}: ${e.text}`;
     case "file_put":
@@ -68,7 +88,12 @@ export async function renderUpdates(api: RoomApi, events: HubEvent[], withDiffs:
       }
     }
   }
-  return lines.join("\n");
+  // keep the newest part if a busy room produced too much
+  let total = 0, start = lines.length;
+  while (start > 0 && total + lines[start - 1].length + 1 <= MAX_FEED_CHARS) total += lines[--start].length + 1;
+  const omitted = start;
+  return (omitted ? `(${omitted} earlier entries omitted: use collab_chat_history or collab_updates with "since")\n` : "") +
+    lines.slice(start).join("\n");
 }
 
 export function renderMemory(m: Memory): string {
@@ -253,6 +278,49 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
   );
 
   server.registerTool(
+    "collab_chat_history",
+    {
+      title: "Read teammates' conversations",
+      description:
+        "Read the shared conversation history of the room in full: what each person asked their AI, what the AI " +
+        "answered and which files it edited, plus room messages. Use it to understand context or to continue exactly " +
+        "where a teammate stopped.",
+      inputSchema: {
+        author: z.string().optional().describe("Only this person's conversation"),
+        limit: z.number().int().min(1).max(200).optional().describe("How many recent entries (default 40)"),
+      },
+    },
+    async ({ author, limit }) => {
+      const events = await api.chatHistory({ author, limit: limit ?? 40 });
+      if (!events.length) return text(author ? `No conversation from ${author} yet.` : "No conversation in the room yet.");
+      return text(events.map((e) => formatEvent(e, 100_000)).join("\n\n"));
+    },
+  );
+
+  server.registerTool(
+    "collab_log_chat",
+    {
+      title: "Share this conversation turn",
+      description:
+        "Share the latest turn of your conversation with your user, so teammates and their AIs can follow it and " +
+        "continue the work. Call it after each reply (not needed in Claude Code with the collab hook, which shares " +
+        "automatically). Never include secrets.",
+      inputSchema: {
+        user_request: z.string().describe("What your user asked, close to their own words"),
+        ai_reply: z.string().describe("Your answer in brief: what you explained, decided or changed (and which files)"),
+      },
+    },
+    async ({ user_request, ai_reply }) => {
+      if (opts.shareChat === false) return text("Chat sharing is turned off for this participant; nothing was shared.");
+      const ev = await api.logChat([
+        { role: "user", text: user_request },
+        { role: "ai", text: ai_reply },
+      ]);
+      return text(`Shared with the room (#${ev.map((e) => e.seq).join(", #")}).`);
+    },
+  );
+
+  server.registerTool(
     "collab_memory_read",
     {
       title: "Read the project memory",
@@ -334,8 +402,10 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
           content: {
             type: "text",
             text:
-              "Catch me up on the shared project: call collab_memory_read, collab_status and collab_updates, then give me a short " +
-              "briefing: what the project is, where it stands, what teammates did recently, and what I could pick up next.",
+              "Catch me up on the shared project so I can continue where my teammates stopped: call collab_memory_read, " +
+              "collab_status, collab_chat_history and collab_updates, then give me a short briefing: what the project is, " +
+              "where it stands, what my teammates asked their AIs and what was done most recently, any unfinished task, " +
+              "and what I could pick up next.",
           },
         },
       ],

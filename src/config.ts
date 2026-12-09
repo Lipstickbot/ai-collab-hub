@@ -8,6 +8,8 @@ import { parseInvite, type Connection } from "./client.js";
 export interface ProjectConfig extends Connection {
   /** Folder that is synced with the room (the one containing .collab/). */
   root: string;
+  /** Share my conversation with my AI with the room (default true). */
+  shareChat: boolean;
 }
 
 export function findProjectRoot(start: string): string | null {
@@ -23,7 +25,7 @@ export function findProjectRoot(start: string): string | null {
 export function loadConfig(start = process.cwd()): ProjectConfig {
   const env = process.env;
   const root = env.COLLAB_DIR ? resolve(env.COLLAB_DIR) : findProjectRoot(start);
-  let file: Partial<Connection> = {};
+  let file: Partial<Connection> & { shareChat?: boolean } = {};
   if (root && existsSync(join(root, ".collab", "config.json"))) {
     file = JSON.parse(readFileSync(join(root, ".collab", "config.json"), "utf8"));
   }
@@ -43,12 +45,14 @@ export function loadConfig(start = process.cwd()): ProjectConfig {
         "(or set COLLAB_INVITE and COLLAB_NAME).",
     );
   }
-  return { hub: c.hub, room: c.room, key: c.key, name: c.name, client: c.client, root: root ?? resolve(start) };
+  const shareChat = env.COLLAB_SHARE_CHAT ? !/^(0|false|off|no)$/i.test(env.COLLAB_SHARE_CHAT) : file.shareChat !== false;
+  return { hub: c.hub, room: c.room, key: c.key, name: c.name, client: c.client, root: root ?? resolve(start), shareChat };
 }
 
-export async function saveConfig(root: string, c: Connection) {
+export async function saveConfig(root: string, c: Connection & { shareChat?: boolean }) {
   await mkdir(join(root, ".collab"), { recursive: true });
-  await writeFile(join(root, ".collab", "config.json"), JSON.stringify({ hub: c.hub, room: c.room, key: c.key, name: c.name }, null, 2) + "\n", { mode: 0o600 });
+  const data = { hub: c.hub, room: c.room, key: c.key, name: c.name, shareChat: c.shareChat !== false };
+  await writeFile(join(root, ".collab", "config.json"), JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
   await writeFile(join(root, ".collab", ".gitignore"), "*\n");
 }
 

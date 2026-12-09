@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import { unifiedDiff, diffStats } from "../src/diff.js";
 import { Ignore } from "../src/ignore.js";
 import { normalizePath } from "../src/api.js";
+import { redactSecrets } from "../src/redact.js";
+import { transcriptToEntries, takeNewEntries } from "../src/transcript.js";
+import { mkdtemp, writeFile, appendFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { MEMORY_TEMPLATE, applyMemoryUpdate, memoryIsEmpty } from "../src/memory.js";
 
 test("unifiedDiff shows changed lines with context", () => {
@@ -68,4 +73,62 @@ test("project memory: append, replace, new sections, empty detection", () => {
   m = applyMemoryUpdate(m, { section: "Open questions", mode: "append", text: "Windows?" }, "bob", now);
   assert.match(m, /_Is this fast enough\?_/);
   assert.throws(() => applyMemoryUpdate(m, { section: " ", mode: "append", text: "x" }, "bob", now));
+});
+
+test("redactSecrets masks common secrets but keeps normal text", () => {
+  const t = [
+    "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123",
+    "gh token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+    "AWS AKIAABCDEFGHIJKLMNOP",
+    'DB_PASSWORD="hunter2hunter2"',
+    "api_key: 1234567890abcdef",
+    "invite https://hub.example.com/join/Ab3dE#ywQyQOa0YBV6c3l43PtDuWDYjjm1kF66",
+    "mcp https://hub.example.com/mcp/Ab3dE/ywQyQOa0YBV6c3l43PtDuWDYjjm1kF66?name=x",
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----",
+    "the password field must be at least 8 chars", // ordinary prose stays
+  ].join("\n");
+  const r = redactSecrets(t);
+  for (const secret of ["sk-ant-api03", "ghp_abc", "AKIAABCD", "hunter2", "1234567890abcdef", "ywQyQOa0", "MIIEow"]) {
+    assert.ok(!r.includes(secret), `leaked ${secret}: ${r}`);
+  }
+  assert.match(r, /join\/Ab3dE#\[REDACTED\]/);
+  assert.match(r, /the password field must be at least 8 chars/);
+});
+
+const line = (o: any) => JSON.stringify(o);
+const sampleTranscript = [
+  line({ type: "queue-operation", operation: "enqueue" }),
+  line({ type: "user", origin: { kind: "human" }, message: { role: "user", content: "Build a todo app" } }),
+  line({ type: "assistant", message: { content: [{ type: "thinking", thinking: "hmm, secret plan" }] } }),
+  line({ type: "assistant", message: { content: [{ type: "text", text: "Creating the files." }] } }),
+  line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write", input: { file_path: "/proj/src/app.ts", content: "x" } }] } }),
+  line({ type: "user", message: { content: [{ type: "tool_result", content: "File written" }] } }),
+  line({ type: "assistant", isSidechain: true, message: { content: [{ type: "text", text: "subagent noise" }] } }),
+  line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: "/proj/src/app.ts" } }, { type: "tool_use", name: "Bash", input: { command: "npm test" } }] } }),
+  line({ type: "assistant", message: { content: [{ type: "text", text: "Done: the app has add/remove." }] } }),
+  line({ type: "user", message: { content: "<command-name>/clear</command-name>" } }),
+  line({ type: "user", origin: { kind: "human" }, message: { content: [{ type: "text", text: "Add dark mode" }] } }),
+];
+
+test("transcriptToEntries keeps the human prompts and AI answers, drops tool noise and thinking", () => {
+  const entries = transcriptToEntries(sampleTranscript, "/proj");
+  assert.deepEqual(entries, [
+    { role: "user", text: "Build a todo app" },
+    { role: "ai", text: "Creating the files.\n\nDone: the app has add/remove.\n\n[edited: src/app.ts]" },
+    { role: "user", text: "Add dark mode" },
+  ]);
+});
+
+test("takeNewEntries reads a growing transcript incrementally and waits for complete lines", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "collab-tr-"));
+  const f = join(dir, "s.jsonl");
+  await writeFile(f, sampleTranscript.slice(0, 4).join("\n") + "\n" + sampleTranscript[4].slice(0, 20)); // last line incomplete
+  assert.deepEqual((await takeNewEntries(dir, f)).map((e) => e.role), ["user", "ai"]);
+  await appendFile(f, sampleTranscript[4].slice(20) + "\n" + sampleTranscript.slice(5).join("\n") + "\n");
+  const next = await takeNewEntries(dir, f);
+  assert.deepEqual(next, [
+    { role: "ai", text: "Done: the app has add/remove.\n\n[edited: /proj/src/app.ts]" },
+    { role: "user", text: "Add dark mode" },
+  ]);
+  assert.deepEqual(await takeNewEntries(dir, f), []);
 });

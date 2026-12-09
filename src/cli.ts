@@ -16,13 +16,16 @@ Create a room and invite people:
   collab-hub create "<room name>" --hub https://hub.example.com [--admin-token T]
 
 Join a room from your project folder, then hook up your AI:
-  collab-hub join '<invite link>' --name Alice
+  collab-hub join '<invite link>' --name Alice [--no-share-chat]
   collab-hub setup claude-code | gemini | cursor | claude-desktop | codex | remote
 
 Day to day:
   collab-hub status                 who is in the room
   collab-hub log [-n 20] [-f]       recent activity (-f: follow live)
   collab-hub memory                 show the shared project memory (PROJECT_MEMORY.md)
+  collab-hub chat [show|on|off|status|import]
+                                    the shared conversation; turn sharing your chat on/off;
+                                    import earlier Claude Code sessions of this folder
   collab-hub send <message...>      post a message to the room
   collab-hub sync                   live-sync this folder without any AI attached
 
@@ -46,6 +49,7 @@ async function main() {
       name: { type: "string" },
       dir: { type: "string" },
       "no-sync": { type: "boolean" },
+      "no-share-chat": { type: "boolean" },
       command: { type: "string" },
       n: { type: "string", short: "n" },
       follow: { type: "boolean", short: "f" },
@@ -95,13 +99,19 @@ async function main() {
       if (!name) throw new Error("--name <you> is required (how teammates will see you)");
       const inv = parseInvite(args[0]);
       const root = resolve(o.dir ?? ".");
-      const conn = { ...inv, name };
+      const conn = { ...inv, name, shareChat: !o["no-share-chat"] };
       const api = new HubClient({ ...conn, client: "cli" });
       const st = await api.status(); // validates the key
       await saveConfig(root, conn);
       await api.join();
       console.log(`Joined room "${st.room.name}" as ${name}. Config saved to ${join(root, ".collab", "config.json")} (git-ignored).`);
       console.log(`${st.fileCount} shared files, ${st.members.length} members so far.\n`);
+      console.log(
+        conn.shareChat
+          ? `Chat sharing is ON: your requests to your AI and its answers are shared with the room, so teammates can\n` +
+              `continue where you stopped (obvious secrets are masked). Turn it off any time: collab-hub chat off\n`
+          : `Chat sharing is OFF. Turn it on with: collab-hub chat on\n`,
+      );
       console.log(`Next: connect your AI, e.g.\n  collab-hub setup claude-code\n  collab-hub setup gemini\n  collab-hub setup cursor\n  collab-hub setup remote     (ChatGPT / claude.ai connector URL)`);
       console.log(
         `\nThen hand over what your AI already knows: in your chat, use the "save_context" prompt ` +
@@ -153,6 +163,46 @@ async function main() {
       return;
     }
 
+    case "chat": {
+      const cfg = loadConfig(o.dir);
+      const sub = args[0] ?? "show";
+      if (sub === "on" || sub === "off") {
+        await saveConfig(cfg.root, { ...cfg, shareChat: sub === "on" });
+        console.log(`Chat sharing is now ${sub.toUpperCase()} for ${cfg.root}.`);
+        return;
+      }
+      if (sub === "status") {
+        console.log(`Chat sharing is ${cfg.shareChat ? "ON" : "OFF"} for ${cfg.root}.`);
+        return;
+      }
+      if (sub === "import") {
+        if (!cfg.shareChat) throw new Error("chat sharing is off; run `collab-hub chat on` first");
+        const { listSessions, takeNewEntries, claudeProjectDir } = await import("./transcript.js");
+        const sessions = await listSessions(cfg.root);
+        if (!sessions.length) {
+          console.log(`No Claude Code sessions found for this folder (looked in ${claudeProjectDir(cfg.root)}).`);
+          return;
+        }
+        const api = new HubClient({ ...cfg, client: "claude-code" });
+        let total = 0;
+        for (const s of sessions) {
+          const entries = await takeNewEntries(cfg.root, s.path); // skips what was already shared
+          if (!entries.length) continue;
+          await api.send(`(imported an earlier Claude Code session of ${cfg.name}, last active ${s.mtime.toISOString().slice(0, 16).replace("T", " ")})`);
+          await api.logChat(entries);
+          total += entries.length;
+        }
+        console.log(`Shared ${total} chat entries from ${sessions.length} Claude Code session(s).`);
+        return;
+      }
+      if (sub === "show") {
+        const events = await new HubClient(cfg).chatHistory({ limit: Number(o.n ?? 30) });
+        for (const e of events) console.log(formatEvent(e, 100_000) + "\n");
+        return;
+      }
+      throw new Error("usage: collab-hub chat [show|on|off|status|import]");
+    }
+
     case "memory": {
       const cfg = loadConfig(o.dir);
       console.log(renderMemory(await new HubClient(cfg).memory()));
@@ -195,6 +245,7 @@ async function main() {
 async function hook() {
   let cwd = process.cwd();
   let event = "";
+  let transcript = "";
   try {
     const input = JSON.parse(await new Promise<string>((ok) => {
       let s = "";
@@ -203,11 +254,28 @@ async function hook() {
     }));
     if (input?.cwd) cwd = input.cwd;
     event = String(input?.hook_event_name ?? "");
+    transcript = String(input?.transcript_path ?? "");
   } catch { /* no stdin */ }
   if (!findProjectRoot(cwd) && !env("COLLAB_INVITE")) return;
   const cfg = loadConfig(cwd);
   const api = new HubClient(cfg);
   const timeout = setTimeout(() => process.exit(0), 4000); // never block the user's prompt for long
+
+  // share this conversation (new turns since the last hook run, including turns from before joining)
+  if (cfg.shareChat && transcript) {
+    try {
+      const { takeNewEntries } = await import("./transcript.js");
+      const entries = await takeNewEntries(cfg.root, transcript);
+      if (entries.length) await new HubClient({ ...cfg, client: "claude-code" }).logChat(entries);
+    } catch (e: any) {
+      process.stderr.write(`collab: could not share chat: ${e?.message ?? e}\n`);
+    }
+  }
+  if (event === "Stop" || event === "SessionEnd") {
+    clearTimeout(timeout);
+    return; // nothing to add to the context at the end of a turn
+  }
+
   const r = await api.updates({ reader: `${cfg.name}:agent` });
   if (event === "SessionStart" || r.fresh) {
     console.log(
@@ -247,12 +315,12 @@ async function setup(client: string | undefined, command: string, dir?: string) 
       await updateJson(join(root, ".claude", "settings.local.json"), (d) => {
         d.enabledMcpjsonServers = [...new Set([...(d.enabledMcpjsonServers ?? []), "collab"])];
         d.hooks ??= {};
-        for (const ev of ["SessionStart", "UserPromptSubmit"]) {
+        for (const ev of ["SessionStart", "UserPromptSubmit", "Stop"]) {
           const list = (d.hooks[ev] ??= []);
           if (!JSON.stringify(list).includes(" hook")) list.push({ hooks: [{ type: "command", command: hookCmd, timeout: 10 }] });
         }
       });
-      console.log(`Claude Code configured:\n  .mcp.json                    -> MCP server "collab" (tools + live folder sync)\n  .claude/settings.local.json  -> hooks: project memory at session start, teammates' news on every prompt\nRestart Claude Code in ${root}.`);
+      console.log(`Claude Code configured:\n  .mcp.json                    -> MCP server "collab" (tools + live folder sync)\n  .claude/settings.local.json  -> hooks: project memory at session start, teammates' news on every prompt,\n                                  your chat shared with the room after every turn${loadConfig(root).shareChat ? "" : " (currently off)"}\nRestart Claude Code in ${root}.`);
       return;
     }
     case "gemini":

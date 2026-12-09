@@ -10,6 +10,14 @@ export type { MemoryUpdate };
 
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_MESSAGE_CHARS = 20_000;
+/** Longer chat turns are cut (the full text stays in the author's own chat). */
+export const MAX_CHAT_CHARS = 12_000;
+
+/** One turn of a person's conversation with their AI, shared with the room. */
+export interface ChatEntry {
+  role: "user" | "ai";
+  text: string;
+}
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -68,6 +76,10 @@ export interface RoomApi {
   writeFile(path: string, content: string, opts?: { baseVersion?: number; summary?: string }): Promise<FileMeta>;
   deleteFile(path: string, opts?: { baseVersion?: number; summary?: string }): Promise<FileMeta | null>;
   diff(path: string, fromVersion: number, toVersion?: number): Promise<string>;
+  /** Share turns of my conversation with my AI (my requests and its answers). */
+  logChat(entries: ChatEntry[]): Promise<HubEvent[]>;
+  /** Recent conversation in the room: everyone's chat turns and messages, oldest first. */
+  chatHistory(opts?: { limit?: number; author?: string }): Promise<HubEvent[]>;
   /** The shared project memory (PROJECT_MEMORY.md). */
   memory(): Promise<Memory>;
   /** Append to or replace one section of the memory; applied atomically on the hub. */

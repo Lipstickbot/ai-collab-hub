@@ -5,7 +5,7 @@ import { ConflictError, sha256 } from "../api.js";
 
 export { ConflictError, sha256 };
 
-export type EventType = "message" | "file_put" | "file_delete" | "join";
+export type EventType = "message" | "file_put" | "file_delete" | "join" | "chat_user" | "chat_ai";
 
 export interface HubEvent {
   seq: number;
@@ -104,6 +104,17 @@ export class Store {
     return this.db
       .prepare("SELECT * FROM events WHERE room = ? AND seq > ? ORDER BY seq LIMIT ?")
       .all(room, since, limit) as unknown as HubEvent[];
+  }
+
+  /** Latest events of the given types (optionally by one author), oldest first. */
+  latestOfTypes(room: string, types: EventType[], limit: number, author?: string): HubEvent[] {
+    const marks = types.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM events WHERE room = ? AND type IN (${marks})${author ? " AND author = ?" : ""} ORDER BY seq DESC LIMIT ?`,
+      )
+      .all(room, ...types, ...(author ? [author] : []), limit) as unknown as HubEvent[];
+    return rows.reverse();
   }
 
   recentEvents(room: string, limit: number): HubEvent[] {

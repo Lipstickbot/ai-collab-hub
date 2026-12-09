@@ -33,6 +33,7 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
     syncedFolder: sync ? cfg.root : undefined,
     takeNotices: () => (sync ? sync.notices.splice(0) : []),
     memoryOnFirstUpdate: true,
+    shareChat: cfg.shareChat,
   };
   const server = new McpServer({ name: "ai-collab-hub", version: VERSION }, { instructions: serverInstructions(api, toolOpts) });
   registerCollabTools(server, api, toolOpts);

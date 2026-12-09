@@ -2,9 +2,14 @@
 
 **Connect several AI chats to one live, shared project.**
 
-You work on a project with Claude. A friend joins with ChatGPT, another with Gemini or Cursor.
-Every file change anyone's AI makes shows up in everyone's project folder within a second, without
-commits or pushes. Everyone's AI can see what the others did and said: messages, file changes, diffs.
+You start building an app in a chat with Claude. A friend picks it up later with ChatGPT, another one with
+Gemini or Cursor, and they continue exactly where you stopped:
+
+- **the files**: every change anyone's AI makes shows up in everyone's project folder within a second,
+  without commits or pushes;
+- **the conversation**: what you asked your AI and what it answered is shared with the room, so your
+  friend's AI can read it and carry on;
+- **the project memory**: a shared summary of the goal, decisions, current state and next steps.
 
 ```
    You + Claude Code ──┐                       ┌── Friend + ChatGPT (remote MCP URL)
@@ -29,14 +34,36 @@ Cursor, Codex, VS Code and others use to plug in tools. One small server works w
   `file.conflict-<you>-<time>`, and your AI is told to merge.
 - **Works without local installs**: ChatGPT, claude.ai or any remote-MCP client connects with a URL.
 - **History**: every version of every file is kept, so `collab_diff` can compare any two.
+- **Shared conversation**: each person's requests to their AI and the AI's answers (with the files it edited)
+  go to the room. From Claude Code this happens automatically through hooks, including the part of the session
+  before you joined and, with `collab-hub chat import`, earlier sessions. Other AIs log each turn with a tool.
+  Obvious secrets (API keys, tokens, passwords, room keys) are masked. `collab-hub chat off` stops sharing.
 - **Shared project memory** (`PROJECT_MEMORY.md`): goal, decisions and the reasons behind them, current
   state, next steps, conventions and open questions. Every AI reads it at the start and records what
   matters, so context carries over between people, between different AIs, and from one chat session to the next.
 
+## Shared conversation
+
+So a friend can continue where you stopped, your conversation with your AI is shared with the room.
+Both sides of it are included, what you asked and what the AI answered, along with the list of files it edited.
+Tool output and the AI's internal reasoning are left out.
+
+| Your AI | How your chat gets shared |
+|---|---|
+| Claude Code | Automatically, by hooks reading the session transcript after every turn. The part of the session before you joined is included; `collab-hub chat import` adds earlier sessions of this folder. |
+| ChatGPT, Gemini, Cursor, claude.ai, … | The AI is instructed to call `collab_log_chat` after each reply with your request and a summary of its answer. It depends on the AI following the instruction, so it can occasionally skip a turn. |
+
+Teammates' AIs see new turns in `collab_updates` (shortened) and read them in full with `collab_chat_history`.
+In Claude Code they show up in context automatically on your next prompt.
+
+Privacy:
+- It's on by default when you `join`. Use `collab-hub chat off` (or `join --no-share-chat`) to stop sharing, and `collab-hub chat on` to start again.
+- API keys, tokens, passwords, private keys and room keys are masked before anything is stored. This is best effort, so still don't paste secrets into a chat you share.
+- Chats from before the room existed in ChatGPT/claude.ai can't be read by the tool. Use the `save_context` prompt there to hand over a summary instead.
+
 ## Project memory
 
-Your chats with your own AI stay private: teammates can't see them, and the hub can't read them either.
-What *is* shared is the room: messages, file changes, and the project memory.
+The conversation shows *how* you got here; the memory is the short version of *where things stand*.
 
 The memory is a normal markdown file in the room (so it is also in everyone's folder and anyone can
 edit it by hand), with sections: **Overview, Decisions, Current state, Next steps, Conventions, Open questions**.
@@ -89,7 +116,7 @@ collab-hub setup claude-code      # or: gemini | cursor | claude-desktop | codex
 
 | Client | `setup` target | What it configures |
 |---|---|---|
-| Claude Code | `claude-code` | `.mcp.json` server + hooks: project memory at session start, teammates' news on every prompt |
+| Claude Code | `claude-code` | `.mcp.json` server + hooks: project memory at session start, teammates' news on every prompt, your chat shared after every turn |
 | Gemini CLI | `gemini` | `.gemini/settings.json` |
 | Cursor | `cursor` | `.cursor/mcp.json` |
 | Claude Desktop | `claude-desktop` | global `claude_desktop_config.json` |
@@ -112,6 +139,8 @@ work normally: it is told to check the room before editing and to post a note af
 | `collab_list_files` / `collab_read_file` | Browse and read the shared project, including old versions |
 | `collab_write_file` / `collab_delete_file` | Change shared files, with optimistic locking via `base_version` |
 | `collab_diff` | Diff any two versions of a file |
+| `collab_chat_history` | Read teammates' conversations with their AIs in full |
+| `collab_log_chat` | Share a turn of your own conversation (non-Claude-Code clients) |
 | `collab_memory_read` / `collab_memory_update` | Read and update the shared project memory |
 
 Prompts (slash commands in Claude Code, Gemini CLI and others): `save_context` hands this chat's context over
@@ -128,6 +157,7 @@ collab-hub status       who's in the room
 collab-hub log [-f]     recent activity, -f to follow live
 collab-hub send <msg>   post a message as yourself
 collab-hub memory       show the shared project memory
+collab-hub chat [show|on|off|status|import]   the shared conversation and your sharing setting
 collab-hub sync         live-sync this folder without an AI attached (e.g. for your editor)
 collab-hub mcp          the stdio MCP server (started by your AI client)
 collab-hub hook         Claude Code hook (started by Claude Code)
@@ -158,6 +188,7 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 
 - Text files up to 1 MiB; binary files are skipped.
 - AIs see updates when they call `collab_updates` (automatic only in Claude Code, via the hook).
+- Chat sharing is automatic only from Claude Code; other AIs share turns by following an instruction.
 - One shared key per room; there are no per-member tokens or revocation yet.
 
 ## Roadmap

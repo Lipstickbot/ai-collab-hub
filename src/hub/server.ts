@@ -126,6 +126,10 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
           if (e instanceof ConflictError) return sendJson(res, 409, { error: "conflict", current: e.current });
           throw e;
         }
+      case "POST /chat":
+        return sendJson(res, 201, await api.logChat((await readJson(req))?.entries));
+      case "GET /chat":
+        return sendJson(res, 200, await api.chatHistory({ limit: num("limit"), author: q.get("author") ?? undefined }));
       case "GET /memory":
         return sendJson(res, 200, await api.memory());
       case "POST /memory":

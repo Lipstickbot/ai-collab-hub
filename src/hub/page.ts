@@ -57,6 +57,8 @@ else {
     m.textContent = "#" + e.seq + " " + e.ts.replace("T", " ").slice(0, 16) + " " + e.author + (e.client ? " (" + e.client + ")" : "");
     const t = document.createElement("div");
     t.textContent = e.type === "message" ? e.text
+      : e.type === "chat_user" ? "asked their AI: " + e.text
+      : e.type === "chat_ai" ? "their AI: " + e.text
       : e.type === "file_put" ? "updated " + e.path + " -> v" + e.version + (e.text ? " (" + e.text + ")" : "")
       : e.type === "file_delete" ? "deleted " + e.path : "joined the room";
     d.append(m, t); feed.append(d); feed.scrollTop = feed.scrollHeight;

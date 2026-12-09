@@ -1,7 +1,8 @@
 // In-process implementation of RoomApi on top of the Store, plus long-poll wakeups.
 import { EventEmitter } from "node:events";
-import { ConflictError, HubError, MAX_FILE_BYTES, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "../api.js";
+import { ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "../api.js";
 import { unifiedDiff, diffStats } from "../diff.js";
+import { redactSecrets } from "../redact.js";
 import { MAX_MEMORY_BYTES, MEMORY_PATH, MEMORY_TEMPLATE, applyMemoryUpdate, memoryIsEmpty } from "../memory.js";
 import { Store, type HubEvent } from "./store.js";
 
@@ -99,7 +100,26 @@ class LocalRoomApi implements RoomApi {
     text = String(text ?? "").trim();
     if (!text) throw new HubError(400, "empty message");
     if (text.length > MAX_MESSAGE_CHARS) throw new HubError(413, "message too long");
-    return this.event({ type: "message", text, path: null, version: null });
+    return this.event({ type: "message", text: redactSecrets(text), path: null, version: null });
+  }
+
+  async logChat(entries: ChatEntry[]): Promise<HubEvent[]> {
+    if (!Array.isArray(entries)) throw new HubError(400, "entries must be an array");
+    if (entries.length > 500) throw new HubError(413, "too many entries at once (max 500)");
+    const out: HubEvent[] = [];
+    for (const e of entries) {
+      if (e?.role !== "user" && e?.role !== "ai") throw new HubError(400, 'role must be "user" or "ai"');
+      let text = redactSecrets(String(e.text ?? "").trim());
+      if (!text) continue;
+      if (text.length > MAX_CHAT_CHARS) text = text.slice(0, MAX_CHAT_CHARS) + "\n…(cut)";
+      out.push(this.event({ type: e.role === "user" ? "chat_user" : "chat_ai", text, path: null, version: null }));
+    }
+    return out;
+  }
+
+  async chatHistory(opts: { limit?: number; author?: string } = {}): Promise<HubEvent[]> {
+    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 500);
+    return this.store.latestOfTypes(this.room, ["chat_user", "chat_ai", "message"], limit, opts.author || undefined);
   }
 
   async join(): Promise<HubEvent> {

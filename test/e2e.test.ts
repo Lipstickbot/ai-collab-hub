@@ -28,6 +28,18 @@ async function waitFor(fn: () => Promise<boolean> | boolean, what: string, ms = 
   }
   assert.fail(`timed out waiting for: ${what}`);
 }
+/** Run the Claude Code hook as Claude Code would (async: the hub lives in this process). */
+async function runHook(cwd: string, event: string, transcript?: string): Promise<string> {
+  const { spawn } = await import("node:child_process");
+  return new Promise<string>((resolve, reject) => {
+    const p = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), join(import.meta.dirname, "..", "src", "cli.ts"), "hook"]);
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.on("error", reject).on("close", () => resolve(out));
+    p.stdin.end(JSON.stringify({ hook_event_name: event, cwd, ...(transcript ? { transcript_path: transcript } : {}) }));
+  });
+}
+
 const read = (p: string) => readFile(p, "utf8").catch(() => null);
 const text = (r: any) => r.content.map((c: any) => c.text).join("\n") as string;
 
@@ -115,8 +127,9 @@ test("a teammate on ChatGPT/claude.ai (remote MCP) sees updates and edits the pr
 
   const tools = (await mcp.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(tools, [
-    "collab_delete_file", "collab_diff", "collab_list_files", "collab_memory_read", "collab_memory_update",
-    "collab_read_file", "collab_send", "collab_status", "collab_updates", "collab_write_file",
+    "collab_chat_history", "collab_delete_file", "collab_diff", "collab_list_files", "collab_log_chat",
+    "collab_memory_read", "collab_memory_update", "collab_read_file", "collab_send", "collab_status",
+    "collab_updates", "collab_write_file",
   ]);
 
   const upd = text(await mcp.callTool({ name: "collab_updates", arguments: {} }));
@@ -219,16 +232,7 @@ test("Claude Code SessionStart hook puts the project memory into context", async
   const dirE = join(tmp, "e");
   await mkdir(dirE, { recursive: true });
   await saveConfig(dirE, { hub: hub.url, room: room.id, key: room.key, name: "erin" });
-  const { spawn } = await import("node:child_process");
-  // async on purpose: the hub runs in this process, a sync spawn would block it
-  const run = (event: string) =>
-    new Promise<string>((resolve, reject) => {
-      const p = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), join(import.meta.dirname, "..", "src", "cli.ts"), "hook"]);
-      let out = "";
-      p.stdout.on("data", (d) => (out += d));
-      p.on("error", reject).on("close", () => resolve(out));
-      p.stdin.end(JSON.stringify({ hook_event_name: event, cwd: dirE }));
-    });
+  const run = (event: string) => runHook(dirE, event);
   const start = await run("SessionStart");
   assert.match(start, /<collab-project-memory>[\s\S]*A todo app[\s\S]*<\/collab-project-memory>/);
   assert.match(start, /<collab-room-updates>/, "first session also gets recent activity");
@@ -236,4 +240,55 @@ test("Claude Code SessionStart hook puts the project memory into context", async
   assert.doesNotMatch(next, /collab-project-memory/, "memory is not repeated on every prompt");
   await bob.send("ping erin");
   assert.match(await run("UserPromptSubmit"), /bob \(gemini-cli\): ping erin/);
+});
+
+test("a friend on another AI sees my Claude Code conversation and can continue where I stopped", async () => {
+  // Frank works in Claude Code; his transcript already has a turn from before he joined the room.
+  const dirF = join(tmp, "f");
+  await mkdir(dirF, { recursive: true });
+  await saveConfig(dirF, { hub: hub.url, room: room.id, key: room.key, name: "frank" });
+  const tr = join(tmp, "frank-session.jsonl");
+  const L = (o: any) => JSON.stringify(o) + "\n";
+  await writeFile(
+    tr,
+    L({ type: "user", origin: { kind: "human" }, message: { content: "Make a login page. My key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz" } }) +
+      L({ type: "assistant", message: { content: [{ type: "text", text: "Added a login form; next: wire it to the API." }, { type: "tool_use", name: "Write", input: { file_path: join(dirF, "src/login.ts") } }] } }),
+  );
+  await runHook(dirF, "UserPromptSubmit", tr);
+  // a later turn, shared when the turn ends (Stop hook)
+  await writeFile(tr, L({ type: "user", origin: { kind: "human" }, message: { content: "Now validate the email field" } }), { flag: "a" });
+  await writeFile(tr, L({ type: "assistant", message: { content: [{ type: "text", text: "Email validation is half done, the regex still needs tests." }] } }), { flag: "a" });
+  assert.equal(await runHook(dirF, "Stop", tr), "", "the Stop hook adds nothing to the context");
+
+  // Grace joins with ChatGPT (remote MCP) and asks to catch up
+  const mcp = new Client({ name: "chatgpt-test", version: "1" });
+  await mcp.connect(new StreamableHTTPClientTransport(new URL(`${hub.url}/mcp/${room.id}/${room.key}?name=grace&client=chatgpt`)));
+  const hist = text(await mcp.callTool({ name: "collab_chat_history", arguments: { author: "frank" } }));
+  assert.match(hist, /frank asked their AI: Make a login page\. My key is \[REDACTED\]/);
+  assert.match(hist, /frank's AI \(claude-code\): Added a login form; next: wire it to the API\.\n\n\[edited: src\/login\.ts\]/);
+  assert.match(hist, /frank asked their AI: Now validate the email field[\s\S]*the regex still needs tests/);
+  assert.ok(!hist.includes("sk-ant-api03"), "secrets never reach the room");
+  const upd = text(await mcp.callTool({ name: "collab_updates", arguments: {} }));
+  assert.match(upd, /frank asked their AI: Now validate the email field/);
+  const catchUp = await mcp.getPrompt({ name: "catch_up", arguments: {} });
+  assert.match((catchUp.messages[0].content as any).text, /collab_chat_history/);
+
+  // Grace's ChatGPT shares its own turn; Frank's Claude Code sees it on his next prompt
+  await mcp.callTool({ name: "collab_log_chat", arguments: { user_request: "Finish the email validation tests", ai_reply: "Added tests in test/email.test.ts; all pass." } });
+  const forFrank = await runHook(dirF, "UserPromptSubmit", tr);
+  assert.match(forFrank, /grace asked their AI: Finish the email validation tests/);
+  assert.match(forFrank, /grace's AI \(chatgpt\): Added tests/);
+  assert.doesNotMatch(forFrank, /frank asked their AI/, "your own turns are not echoed back to you");
+  await mcp.close();
+});
+
+test("chat sharing can be turned off", async () => {
+  const dirH = join(tmp, "h");
+  await mkdir(dirH, { recursive: true });
+  await saveConfig(dirH, { hub: hub.url, room: room.id, key: room.key, name: "heidi", shareChat: false });
+  const tr = join(tmp, "heidi.jsonl");
+  await writeFile(tr, JSON.stringify({ type: "user", origin: { kind: "human" }, message: { content: "private stuff" } }) + "\n");
+  await runHook(dirH, "UserPromptSubmit", tr);
+  await runHook(dirH, "Stop", tr);
+  assert.equal((await alice.chatHistory({ author: "heidi" })).length, 0);
 });
