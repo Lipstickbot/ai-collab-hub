@@ -1,0 +1,42 @@
+{
+  "name": "ai-collab-hub",
+  "version": "0.1.0",
+  "description": "Connect several AI chats (Claude, ChatGPT, Gemini, Cursor...) to one shared, live project room via MCP.",
+  "main": "dist/cli.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/cli.ts",
+    "test": "tsx --test test/unit.test.ts test/e2e.test.ts",
+    "prepare": "tsc"
+  },
+  "keywords": [
+    "mcp",
+    "claude",
+    "chatgpt",
+    "gemini",
+    "collaboration",
+    "ai",
+    "pair-programming"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "bin": {
+    "collab-hub": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  }
+}

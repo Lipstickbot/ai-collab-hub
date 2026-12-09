@@ -1,0 +1,314 @@
+// Live two-way sync between a local folder and a room.
+//
+// Local edits (by you or your AI) are uploaded within a fraction of a second; teammates' edits are
+// written to disk as soon as the hub announces them. Every file carries a version number; uploads
+// say which version they were based on, so concurrent edits are detected instead of lost.
+// On a conflict the room's version wins on disk and your copy is kept next to it as
+// "<file>.conflict-<you>-<time>", so nothing is ever silently overwritten.
+import { watch, type FSWatcher } from "node:fs";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, relative, sep } from "node:path";
+import type { HubEvent, RoomApi } from "./api.js";
+import { ConflictError, MAX_FILE_BYTES, sha256 } from "./api.js";
+import { Ignore } from "./ignore.js";
+
+interface Entry { version: number; sha: string }
+interface StateFile { room: string; cursor: number; files: Record<string, Entry> }
+
+export interface SyncOptions {
+  log?: (msg: string) => void;
+  /** Full rescan interval as a safety net for missed watcher events (ms). Default 15000. */
+  rescanMs?: number;
+  debounceMs?: number;
+}
+
+/** The subset of RoomApi the sync agent needs, with long-poll cancellation. */
+type SyncApi = RoomApi & { updates(o: Parameters<RoomApi["updates"]>[0], signal?: AbortSignal): ReturnType<RoomApi["updates"]> };
+
+export class FolderSync {
+  private state: StateFile;
+  private ignore: Ignore;
+  private watcher?: FSWatcher;
+  private timers = new Map<string, NodeJS.Timeout>();
+  private queue: Promise<unknown> = Promise.resolve();
+  private stopped = false;
+  private abort = new AbortController();
+  private rescanTimer?: NodeJS.Timeout;
+  private skipped = new Set<string>();
+  /** Human-readable notes about conflicts etc., drained by the MCP server into collab_updates. */
+  readonly notices: string[] = [];
+  private log: (m: string) => void;
+
+  constructor(private api: SyncApi, private roomId: string, readonly root: string, private opts: SyncOptions = {}) {
+    this.ignore = Ignore.forFolder(root);
+    this.state = { room: roomId, cursor: 0, files: {} };
+    this.log = opts.log ?? (() => {});
+  }
+
+  private get stateFile() {
+    return join(this.root, ".collab", "sync-state.json");
+  }
+
+  async start() {
+    await mkdir(join(this.root, ".collab"), { recursive: true });
+    try {
+      const s = JSON.parse(await readFile(this.stateFile, "utf8")) as StateFile;
+      if (s.room === this.roomId) this.state = s;
+    } catch { /* first run */ }
+
+    const { lastSeq } = await this.api.status();
+    await this.serial(() => this.reconcile());
+    this.state.cursor = Math.max(this.state.cursor, lastSeq);
+    await this.save();
+
+    this.watcher = watch(this.root, { recursive: true }, (_ev, filename) => {
+      if (!filename) return;
+      const rel = filename.toString().split(sep).join("/");
+      if (this.ignore.ignores(rel)) return;
+      clearTimeout(this.timers.get(rel));
+      this.timers.set(rel, setTimeout(() => {
+        this.timers.delete(rel);
+        this.serial(() => this.onLocalChange(rel));
+      }, this.opts.debounceMs ?? 250));
+    });
+    this.rescanTimer = setInterval(() => this.serial(() => this.rescan()), this.opts.rescanMs ?? 15_000);
+    this.pollLoop();
+    this.log(`syncing ${this.root} <-> room ${this.roomId}`);
+  }
+
+  async stop() {
+    this.stopped = true;
+    this.abort.abort();
+    this.watcher?.close();
+    clearInterval(this.rescanTimer);
+    for (const t of this.timers.values()) clearTimeout(t);
+    await this.queue.catch(() => {});
+    await this.save();
+  }
+
+  /** Wait until queued work is done (useful in tests). */
+  async idle() {
+    await this.queue.catch(() => {});
+  }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T | void> {
+    const p = this.queue.then(fn).catch((e) => this.log(`sync error: ${e?.message ?? e}`));
+    this.queue = p;
+    return p;
+  }
+
+  private async save() {
+    await writeFile(this.stateFile, JSON.stringify(this.state, null, 1));
+  }
+
+  private abs(rel: string) {
+    return join(this.root, ...rel.split("/"));
+  }
+
+  /** Read a local text file; null if missing, a directory, binary or too large. */
+  private async readLocal(rel: string): Promise<{ content: string; sha: string } | null> {
+    try {
+      const st = await stat(this.abs(rel));
+      if (!st.isFile()) return null;
+      if (st.size > MAX_FILE_BYTES) return this.skip(rel, "larger than 1 MiB");
+      const buf = await readFile(this.abs(rel));
+      if (buf.subarray(0, 8000).includes(0)) return this.skip(rel, "binary file");
+      const content = buf.toString("utf8");
+      return { content, sha: sha256(content) };
+    } catch {
+      return null;
+    }
+  }
+
+  private skip(rel: string, why: string): null {
+    if (!this.skipped.has(rel)) {
+      this.skipped.add(rel);
+      this.log(`not syncing ${rel}: ${why}`);
+    }
+    return null;
+  }
+
+  private async exists(rel: string) {
+    return stat(this.abs(rel)).then(() => true, () => false);
+  }
+
+  private async walk(dir = ""): Promise<string[]> {
+    const out: string[] = [];
+    let entries;
+    try {
+      entries = await readdir(join(this.root, dir), { withFileTypes: true });
+    } catch {
+      return out;
+    }
+    for (const e of entries) {
+      const rel = dir ? `${dir}/${e.name}` : e.name;
+      if (this.ignore.ignores(rel)) continue;
+      if (e.isDirectory()) out.push(...(await this.walk(rel)));
+      else if (e.isFile()) out.push(rel);
+    }
+    return out;
+  }
+
+  // ---- writing to disk ---------------------------------------------------------
+
+  private async writeLocal(rel: string, content: string, entry: Entry) {
+    // update state first so the watcher recognises this write as ours
+    this.state.files[rel] = entry;
+    await mkdir(dirname(this.abs(rel)), { recursive: true });
+    const tmp = this.abs(rel) + ".collab-tmp";
+    await writeFile(tmp, content);
+    await rename(tmp, this.abs(rel));
+  }
+
+  private async keepLocalCopy(rel: string, why: string) {
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+    const copy = `${rel}.conflict-${this.api.me.replace(/[^\w.-]/g, "_")}-${stamp}`;
+    await rename(this.abs(rel), this.abs(copy)).catch(() => {});
+    const note = `Conflict on ${rel} (${why}): the room's version is now in ${rel}; your local version was saved as ${copy}. Merge them and delete the copy.`;
+    this.notices.push(note);
+    this.log(note);
+  }
+
+  private async download(rel: string, local: { sha: string } | null) {
+    const f = await this.api.readFile(rel);
+    if (!f) return;
+    const known = this.state.files[rel];
+    if (local && local.sha !== f.sha && (!known || local.sha !== known.sha)) {
+      await this.keepLocalCopy(rel, `changed both locally and by ${f.updatedBy}`);
+    }
+    await this.writeLocal(rel, f.content, { version: f.version, sha: f.sha });
+    this.log(`↓ ${rel} v${f.version} (${f.updatedBy})`);
+  }
+
+  private async upload(rel: string, local: { content: string; sha: string }) {
+    const base = this.state.files[rel]?.version ?? 0;
+    try {
+      const m = await this.api.writeFile(rel, local.content, { baseVersion: base });
+      this.state.files[rel] = { version: m.version, sha: m.sha };
+      this.log(`↑ ${rel} v${m.version}`);
+    } catch (e) {
+      if (!(e instanceof ConflictError)) throw e;
+      // someone else changed it first: take theirs, keep ours aside
+      await this.download(rel, local);
+    }
+  }
+
+  private async removeRemote(rel: string) {
+    const known = this.state.files[rel];
+    delete this.state.files[rel];
+    if (!known) return;
+    try {
+      await this.api.deleteFile(rel, { baseVersion: known.version });
+      this.log(`✕ ${rel} (deleted locally)`);
+    } catch (e) {
+      if (!(e instanceof ConflictError)) throw e;
+      await this.download(rel, null); // changed remotely meanwhile: bring it back
+    }
+  }
+
+  // ---- reconciliation -------------------------------------------------------------
+
+  /** Full comparison of local folder, room and last known state (start-up). */
+  private async reconcile() {
+    const remote = new Map((await this.api.listFiles({ includeDeleted: true })).map((f) => [f.path, f]));
+    const localPaths = new Set(await this.walk());
+    const all = new Set([...remote.keys(), ...localPaths, ...Object.keys(this.state.files)]);
+
+    for (const rel of all) {
+      if (this.ignore.ignores(rel)) continue;
+      const r = remote.get(rel);
+      const known = this.state.files[rel];
+      const local = localPaths.has(rel) ? await this.readLocal(rel) : null;
+      if (localPaths.has(rel) && !local) continue; // binary / too large
+
+      if (r && !r.deleted) {
+        if (!local) {
+          if (known && known.version === r.version) await this.removeRemote(rel); // deleted here while offline
+          else await this.download(rel, null);
+        } else if (local.sha === r.sha) {
+          this.state.files[rel] = { version: r.version, sha: r.sha };
+        } else if (known && local.sha === known.sha) {
+          await this.download(rel, local); // only the room changed
+        } else if (known && known.version === r.version) {
+          await this.upload(rel, local); // only we changed
+        } else {
+          await this.download(rel, local); // both changed (or first sync with different content)
+        }
+      } else {
+        // not in the room, or deleted there
+        if (local) {
+          if (r?.deleted && known && local.sha === known.sha) {
+            await rm(this.abs(rel), { force: true });
+            delete this.state.files[rel];
+            this.log(`✕ ${rel} (deleted in room)`);
+          } else {
+            delete this.state.files[rel];
+            await this.upload(rel, local);
+          }
+        } else {
+          delete this.state.files[rel];
+        }
+      }
+    }
+    await this.save();
+  }
+
+  /** Periodic safety net: catch local changes the watcher missed. */
+  private async rescan() {
+    const localPaths = new Set(await this.walk());
+    for (const rel of localPaths) await this.onLocalChange(rel, false);
+    for (const rel of Object.keys(this.state.files)) {
+      if (!localPaths.has(rel) && !this.ignore.ignores(rel) && !(await this.exists(rel))) await this.removeRemote(rel);
+    }
+    await this.save();
+  }
+
+  private async onLocalChange(rel: string, persist = true) {
+    if (this.stopped || rel.endsWith(".collab-tmp")) return;
+    if (!(await this.exists(rel))) {
+      if (this.state.files[rel]) await this.removeRemote(rel);
+    } else {
+      const local = await this.readLocal(rel);
+      if (local && local.sha !== this.state.files[rel]?.sha) await this.upload(rel, local);
+    }
+    if (persist) await this.save();
+  }
+
+  // ---- remote events ----------------------------------------------------------
+
+  private async pollLoop() {
+    while (!this.stopped) {
+      try {
+        const r = await this.api.updates({ since: this.state.cursor, includeOwn: true, wait: 25 }, this.abort.signal);
+        for (const e of r.events) await this.serial(() => this.onRemoteEvent(e));
+        this.state.cursor = r.cursor;
+        if (r.events.length) await this.serial(() => this.save());
+      } catch (e: any) {
+        if (this.stopped) break;
+        this.log(`hub unreachable (${e?.message ?? e}), retrying...`);
+        await new Promise((ok) => setTimeout(ok, 3000));
+      }
+    }
+  }
+
+  private async onRemoteEvent(e: HubEvent) {
+    if (!e.path || (e.type !== "file_put" && e.type !== "file_delete")) return;
+    const rel = e.path;
+    if (this.ignore.ignores(rel)) return;
+    const known = this.state.files[rel];
+    if (known && known.version >= (e.version ?? 0)) return; // already have it (often our own upload)
+    const local = (await this.exists(rel)) ? await this.readLocal(rel) : null;
+
+    if (e.type === "file_put") {
+      await this.download(rel, local);
+    } else {
+      delete this.state.files[rel];
+      if (local && known && local.sha === known.sha) {
+        await rm(this.abs(rel), { force: true });
+        this.log(`✕ ${rel} (deleted by ${e.author})`);
+      } else if (local) {
+        this.notices.push(`${e.author} deleted ${rel}, but you had local changes; it will be re-shared with your version.`);
+      }
+    }
+  }
+}

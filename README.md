@@ -1,0 +1,157 @@
+# ai-collab-hub
+
+**Connect several AI chats to one live, shared project.**
+
+You work on a project with Claude. A friend joins with ChatGPT, another with Gemini or Cursor.
+Every file change anyone's AI makes shows up in everyone's project folder within a second, without
+commits or pushes. Everyone's AI can see what the others did and said: messages, file changes, diffs.
+
+```
+   You + Claude Code ──┐                       ┌── Friend + ChatGPT (remote MCP URL)
+                       │      ┌───────────┐    │
+   Folder ⇄ live sync ─┼────▶ │    hub    │ ◀──┼── Friend + Gemini CLI / Cursor
+                       │      │  (room)   │    │
+   Teammate + Codex ───┘      └───────────┘    └── Anyone in a browser (live feed page)
+```
+
+It is built on the **Model Context Protocol (MCP)**, the open standard that Claude, ChatGPT, Gemini CLI,
+Cursor, Codex, VS Code and others use to plug in tools. One small server works with all of them.
+
+## What you get
+
+- **Rooms**: one per project. A secret invite link lets people in.
+- **Live folder sync** (no git needed): edits by you or your AI are uploaded instantly, and teammates'
+  edits are written to your disk. `.gitignore` is respected; `.env`, keys and `node_modules` are never synced.
+- **Shared timeline**: messages and file changes with diffs, readable by every AI through the
+  `collab_updates` tool. In Claude Code a hook adds them to the context **automatically on every prompt**.
+- **No lost work**: every file has a version, and writes say which version they started from. If two
+  people edit the same file at once, the room's version wins on disk and yours is kept next to it as
+  `file.conflict-<you>-<time>`, and your AI is told to merge.
+- **Works without local installs**: ChatGPT, claude.ai or any remote-MCP client connects with a URL.
+- **History**: every version of every file is kept, so `collab_diff` can compare any two.
+
+## Quick start
+
+Requires Node.js 22.13 or newer.
+
+```bash
+# install (until it's on npm, install straight from GitHub)
+npm install -g github:<you>/ai-collab-hub
+```
+
+### 1. Run a hub (one per team)
+
+```bash
+collab-hub serve --port 8787 --public-url https://hub.example.com
+```
+
+The hub must be reachable by everybody: a small VPS, Fly.io, Render, Railway (see the `Dockerfile`),
+or `cloudflared tunnel --url http://localhost:8787` / `ngrok http 8787` for a quick session from your laptop.
+Use HTTPS for anything beyond local testing.
+
+### 2. Create a room and invite people
+
+```bash
+collab-hub create "My project" --hub https://hub.example.com
+# → Invite link: https://hub.example.com/join/Ab3dE#k3y...   (treat it like a password)
+```
+
+Opening the invite link in a browser shows connection instructions and a live feed of the room.
+
+### 3. Everyone joins from their project folder and connects their AI
+
+```bash
+cd my-project
+collab-hub join 'https://hub.example.com/join/Ab3dE#k3y...' --name Alice
+collab-hub setup claude-code      # or: gemini | cursor | claude-desktop | codex | remote
+```
+
+| Client | `setup` target | What it configures |
+|---|---|---|
+| Claude Code | `claude-code` | `.mcp.json` server + `UserPromptSubmit` hook (automatic updates in context) |
+| Gemini CLI | `gemini` | `.gemini/settings.json` |
+| Cursor | `cursor` | `.cursor/mcp.json` |
+| Claude Desktop | `claude-desktop` | global `claude_desktop_config.json` |
+| Codex CLI | `codex` | prints a `config.toml` snippet |
+| ChatGPT, claude.ai, other remote MCP clients | `remote` | prints a URL to add as a custom connector |
+
+Restart your AI client and you're in. Ask it something like *"check what my teammates did"* or just
+work normally: it is told to check the room before editing and to post a note after changes.
+
+> **ChatGPT / claude.ai** can't see your disk, so they read and write the shared files through the hub.
+> If you want those edits in a local folder too, run `collab-hub sync` there.
+
+## Tools your AI gets
+
+| Tool | Purpose |
+|---|---|
+| `collab_updates` | Teammates' messages and file changes since you last looked, with diffs |
+| `collab_send` | Post a message: what changed, a question, a hand-off |
+| `collab_status` | Room, members (and which AI each uses), file count |
+| `collab_list_files` / `collab_read_file` | Browse and read the shared project, including old versions |
+| `collab_write_file` / `collab_delete_file` | Change shared files, with optimistic locking via `base_version` |
+| `collab_diff` | Diff any two versions of a file |
+
+## CLI
+
+```
+collab-hub serve        run a hub
+collab-hub create       create a room, print the invite link
+collab-hub join         connect this folder to a room
+collab-hub setup        configure an AI client
+collab-hub status       who's in the room
+collab-hub log [-f]     recent activity, -f to follow live
+collab-hub send <msg>   post a message as yourself
+collab-hub sync         live-sync this folder without an AI attached (e.g. for your editor)
+collab-hub mcp          the stdio MCP server (started by your AI client)
+collab-hub hook         Claude Code hook (started by Claude Code)
+```
+
+Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `PORT`, `COLLAB_DB`,
+`COLLAB_PUBLIC_URL`, `COLLAB_ADMIN_TOKEN` (hub). With `--admin-token`, only people who have it can create rooms.
+
+## How it works
+
+- **Hub**: a single Node.js process with SQLite (built into Node, so there are no native dependencies). It stores
+  rooms, an append-only event log, the current files and every past version. Clients long-poll for events.
+- **Local MCP server** (`collab-hub mcp`): your AI client starts it. It exposes the tools above and runs
+  the folder sync in the background. It reports your client's name (e.g. `claude-code`) to the room.
+- **Remote MCP endpoint** (`/mcp/<room>/<key>?name=You`): stateless Streamable HTTP, for clients that only take a URL.
+- **Sync**: `fs.watch` plus a periodic rescan as a safety net. The last-synced version and hash of each
+  file are kept in `.collab/sync-state.json`, so changes made while offline reconcile correctly on the next start.
+
+## Security notes
+
+- The invite link and the remote MCP URL contain the room key. Anyone who has them can read and write the room.
+- `.collab/` (with the key) is git-ignored automatically.
+- `.env*`, `*.pem`, `*.key`, `.git/` and `node_modules/` are never synced, even if `.gitignore` says otherwise.
+- The hub stores files unencrypted. Host it yourself, and put it behind HTTPS.
+- Your AI acts on content written by other people's AIs. Only invite people you trust, and review what lands in your folder.
+
+## Limitations (v0.1)
+
+- Text files up to 1 MiB; binary files are skipped.
+- AIs see updates when they call `collab_updates` (automatic only in Claude Code, via the hook).
+- One shared key per room; there are no per-member tokens or revocation yet.
+
+## Roadmap
+
+- [ ] Per-member invite tokens and revocation
+- [ ] End-to-end encryption of file contents
+- [ ] Binary files
+- [ ] Git bridge: export the room as a branch/commit, import a repo into a room
+- [ ] "Who's editing what" presence and soft locks
+- [ ] Publish to npm (`npx ai-collab-hub`)
+
+## Development
+
+```bash
+npm install
+npm test          # unit + end-to-end tests (hub, two syncing folders, remote and local MCP clients)
+npm run build
+npm run dev -- serve
+```
+
+## License
+
+MIT

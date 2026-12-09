@@ -1,0 +1,152 @@
+// In-process implementation of RoomApi on top of the Store, plus long-poll wakeups.
+import { EventEmitter } from "node:events";
+import { HubError, MAX_FILE_BYTES, MAX_MESSAGE_CHARS, normalizePath, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "../api.js";
+import { unifiedDiff, diffStats } from "../diff.js";
+import { Store, type HubEvent } from "./store.js";
+
+const NEW_READER_BACKLOG = 50;
+
+export class RoomService {
+  private bus = new EventEmitter();
+
+  constructor(public store: Store) {
+    this.bus.setMaxListeners(0);
+  }
+
+  emit(e: HubEvent) {
+    this.bus.emit(e.room, e);
+  }
+
+  /** Resolve when a new event arrives in the room, or after `ms`. */
+  waitForEvent(room: string, ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(t);
+        this.bus.off(room, done);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      const t = setTimeout(done, ms);
+      this.bus.on(room, done);
+      signal?.addEventListener("abort", done);
+    });
+  }
+
+  api(room: string, me: string, client: string | null = null): RoomApi {
+    return new LocalRoomApi(this, room, me, client);
+  }
+}
+
+class LocalRoomApi implements RoomApi {
+  constructor(private svc: RoomService, private room: string, public readonly me: string, private client: string | null) {
+    if (!me || me.length > 64) throw new HubError(400, "a participant name (1-64 chars) is required");
+  }
+
+  private get store() {
+    return this.svc.store;
+  }
+
+  private event(e: Omit<HubEvent, "seq" | "ts" | "room" | "author" | "client">): HubEvent {
+    const ev = this.store.addEvent({ ...e, room: this.room, author: this.me, client: this.client });
+    this.svc.emit(ev);
+    return ev;
+  }
+
+  async status(): Promise<RoomStatus> {
+    const room = this.store.getRoom(this.room);
+    if (!room) throw new HubError(404, "room not found");
+    return {
+      room,
+      me: this.me,
+      members: this.store.members(this.room),
+      fileCount: this.store.listFiles(this.room).length,
+      lastSeq: this.store.lastSeq(this.room),
+    };
+  }
+
+  async updates(opts: UpdatesOptions = {}): Promise<UpdatesResult> {
+    const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+    let since = opts.since;
+    if (since === undefined && opts.reader) {
+      const stored = this.store.getCursor(this.room, opts.reader);
+      since = stored ?? Math.max(0, this.store.lastSeq(this.room) - NEW_READER_BACKLOG);
+    }
+    since ??= 0;
+
+    const fetch = () => {
+      const raw = this.store.events(this.room, since!, limit);
+      const cursor = raw.length ? raw[raw.length - 1].seq : Math.max(since!, 0);
+      const events = opts.includeOwn ? raw : raw.filter((e) => e.author !== this.me);
+      return { raw, events, cursor };
+    };
+
+    let r = fetch();
+    const deadline = Date.now() + Math.min(opts.wait ?? 0, 60) * 1000;
+    // Long-poll until something relevant arrives (own events advance the cursor but don't count).
+    while (r.events.length === 0 && Date.now() < deadline) {
+      since = r.cursor;
+      await this.svc.waitForEvent(this.room, deadline - Date.now());
+      r = fetch();
+    }
+    if (opts.reader) this.store.setCursor(this.room, opts.reader, r.cursor);
+    return { events: r.events, cursor: r.cursor };
+  }
+
+  async send(text: string): Promise<HubEvent> {
+    text = String(text ?? "").trim();
+    if (!text) throw new HubError(400, "empty message");
+    if (text.length > MAX_MESSAGE_CHARS) throw new HubError(413, "message too long");
+    return this.event({ type: "message", text, path: null, version: null });
+  }
+
+  async join(): Promise<HubEvent> {
+    return this.event({ type: "join", text: null, path: null, version: null });
+  }
+
+  async listFiles(opts: { includeDeleted?: boolean } = {}) {
+    if (!opts.includeDeleted) return this.store.listFiles(this.room);
+    // include tombstones so sync clients can tell "deleted" from "never existed"
+    const live = this.store.listFiles(this.room);
+    const dead = this.store.listDeleted(this.room);
+    return [...live, ...dead];
+  }
+
+  async readFile(path: string, version?: number) {
+    return this.store.getFile(this.room, normalizePath(path), version);
+  }
+
+  async writeFile(path: string, content: string, opts: { baseVersion?: number; summary?: string } = {}) {
+    path = normalizePath(path);
+    if (typeof content !== "string") throw new HubError(400, "content must be a string");
+    if (Buffer.byteLength(content) > MAX_FILE_BYTES) throw new HubError(413, "file too large (max 1 MiB)");
+    const before = this.store.getFile(this.room, path);
+    const meta = this.store.putFile(this.room, path, content, this.me, opts.baseVersion);
+    if (!before || before.version !== meta.version) {
+      const { added, removed } = diffStats(before?.content ?? "", content);
+      const stats = before ? `+${added} -${removed}` : `new file, ${content.split("\n").length} lines`;
+      this.event({
+        type: "file_put",
+        path,
+        version: meta.version,
+        text: opts.summary ? `${opts.summary} (${stats})` : stats,
+      });
+    }
+    return meta;
+  }
+
+  async deleteFile(path: string, opts: { baseVersion?: number; summary?: string } = {}) {
+    path = normalizePath(path);
+    const meta = this.store.deleteFile(this.room, path, this.me, opts.baseVersion);
+    if (meta) this.event({ type: "file_delete", path, version: meta.version, text: opts.summary ?? null });
+    return meta;
+  }
+
+  async diff(path: string, fromVersion: number, toVersion?: number): Promise<string> {
+    path = normalizePath(path);
+    const to = toVersion ?? this.store.fileMeta(this.room, path)?.version;
+    if (to === undefined) throw new HubError(404, "file not found");
+    const a = fromVersion > 0 ? this.store.getFile(this.room, path, fromVersion)?.content ?? "" : "";
+    const b = this.store.getFile(this.room, path, to)?.content ?? "";
+    return unifiedDiff(a, b, path);
+  }
+}

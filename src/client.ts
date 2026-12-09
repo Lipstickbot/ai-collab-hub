@@ -1,0 +1,110 @@
+// HTTP implementation of RoomApi.
+import { ConflictError, HubError, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "./api.js";
+import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
+
+export interface Connection {
+  hub: string; // e.g. https://collab.example.com
+  room: string;
+  key: string;
+  name: string;
+  client?: string; // "claude-code", "gemini-cli", ...
+}
+
+export async function createRoom(hub: string, name: string): Promise<{ id: string; key: string; name: string; invite: string }> {
+  const res = await fetch(new URL("/api/rooms", hub), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) throw new HubError(res.status, `could not create room: ${await res.text()}`);
+  return (await res.json()) as any;
+}
+
+/** Invite format: <hub>/join/<room>#<key>  (the key lives in the fragment, so it never hits server logs). */
+export function makeInvite(hub: string, room: string, key: string): string {
+  return `${hub.replace(/\/+$/, "")}/join/${room}#${key}`;
+}
+
+export function parseInvite(invite: string): { hub: string; room: string; key: string } {
+  const u = new URL(invite);
+  const m = u.pathname.match(/\/join\/([^/]+)\/?$/);
+  const key = u.hash.replace(/^#/, "");
+  if (!m || !key) throw new Error(`not a valid invite link: ${invite}`);
+  return { hub: u.origin + u.pathname.slice(0, m.index), room: m[1], key };
+}
+
+export class HubClient implements RoomApi {
+  readonly me: string;
+
+  constructor(private c: Connection) {
+    this.me = c.name;
+  }
+
+  private async req(method: string, path: string, query: Record<string, any> = {}, body?: any, signal?: AbortSignal) {
+    const url = new URL(`/api/rooms/${encodeURIComponent(this.c.room)}${path}`, this.c.hub);
+    for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+    const res = await fetch(url, {
+      method,
+      signal,
+      headers: {
+        authorization: `Bearer ${this.c.key}`,
+        "x-collab-name": encodeURIComponent(this.c.name),
+        ...(this.c.client ? { "x-collab-client": this.c.client } : {}),
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : null;
+    if (res.status === 409 && data?.error === "conflict") throw new ConflictError(data.current ?? null);
+    if (!res.ok) throw new HubError(res.status, data?.error ?? `HTTP ${res.status}`, data);
+    return data;
+  }
+
+  status(): Promise<RoomStatus> {
+    return this.req("GET", "/status");
+  }
+
+  updates(opts: UpdatesOptions = {}, signal?: AbortSignal): Promise<UpdatesResult> {
+    return this.req(
+      "GET",
+      "/events",
+      { since: opts.since, reader: opts.reader, includeOwn: opts.includeOwn ? 1 : undefined, wait: opts.wait, limit: opts.limit },
+      undefined,
+      signal,
+    );
+  }
+
+  send(text: string): Promise<HubEvent> {
+    return this.req("POST", "/messages", {}, { text });
+  }
+
+  join(): Promise<HubEvent> {
+    return this.req("POST", "/join");
+  }
+
+  listFiles(opts: { includeDeleted?: boolean } = {}): Promise<(FileMeta & { deleted?: boolean })[]> {
+    return this.req("GET", "/files", { includeDeleted: opts.includeDeleted ? 1 : undefined });
+  }
+
+  async readFile(path: string, version?: number): Promise<FileRecord | null> {
+    try {
+      return await this.req("GET", "/file", { path, version });
+    } catch (e) {
+      if (e instanceof HubError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  writeFile(path: string, content: string, opts: { baseVersion?: number; summary?: string } = {}): Promise<FileMeta> {
+    return this.req("PUT", "/file", {}, { path, content, ...opts });
+  }
+
+  deleteFile(path: string, opts: { baseVersion?: number; summary?: string } = {}): Promise<FileMeta | null> {
+    return this.req("DELETE", "/file", { path, ...opts });
+  }
+
+  async diff(path: string, fromVersion: number, toVersion?: number): Promise<string> {
+    return (await this.req("GET", "/diff", { path, from: fromVersion, to: toVersion })).diff;
+  }
+}
