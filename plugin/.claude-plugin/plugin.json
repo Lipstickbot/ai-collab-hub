@@ -1,0 +1,11 @@
+{
+  "name": "collab",
+  "displayName": "ai-collab-hub",
+  "version": "0.5.0",
+  "description": "Work on one project with friends who use other AIs (ChatGPT, Gemini, Cursor, Codex...): live-synced files without git, shared conversations, shared project memory.",
+  "author": { "name": "Lipstickbot", "url": "https://github.com/Lipstickbot" },
+  "homepage": "https://github.com/Lipstickbot/ai-collab-hub",
+  "repository": "https://github.com/Lipstickbot/ai-collab-hub",
+  "license": "MIT",
+  "keywords": ["collaboration", "multiplayer", "mcp", "sync", "team", "chatgpt", "gemini"]
+}

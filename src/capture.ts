@@ -3,7 +3,7 @@
 //   Gemini CLI   (hooks: SessionStart / BeforeAgent / AfterAgent)
 //   Cursor       (hooks: beforeSubmitPrompt / afterAgentResponse)
 //   Codex CLI    (notify program, called after every turn)
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ChatEntry } from "./api.js";
@@ -49,6 +49,20 @@ async function isMarkedPrivate(root: string, conversation: string): Promise<bool
   }
 }
 
+function hasProjectHooks(source: CaptureSource, input: any): boolean {
+  const root = findProjectRoot(String(input?.cwd ?? process.cwd()));
+  if (!root) return false;
+  const files =
+    source === "gemini" ? [".gemini/settings.json"] : source === "claude-code" ? [".claude/settings.local.json", ".claude/settings.json"] : [];
+  return files.some((f) => {
+    try {
+      return /(capture (claude-code|gemini)|collab-hub[^"]* hook)"/.test(readFileSync(join(root, f), "utf8"));
+    } catch {
+      return false;
+    }
+  });
+}
+
 function configFor(dir: string | undefined): ProjectConfig | null {
   if (!dir || (!findProjectRoot(dir) && !process.env.COLLAB_INVITE)) return null;
   try {
@@ -62,7 +76,10 @@ function configFor(dir: string | undefined): ProjectConfig | null {
  * Handle one hook call. `input` is the JSON the tool passed. Returns what to print on stdout
  * (each tool expects a specific shape; an empty string prints nothing).
  */
-export async function handleCapture(source: CaptureSource, input: any): Promise<string> {
+export async function handleCapture(source: CaptureSource, input: any, opts: { plugin?: boolean } = {}): Promise<string> {
+  // Installed as a plugin / extension, our hooks run in every project. Where `collab-hub setup` also put them
+  // into the project's own settings, let those run alone, so nothing is shared twice.
+  if (opts.plugin && hasProjectHooks(source, input)) return source === "gemini" ? "{}" : "";
   switch (source) {
     case "gemini": {
       // Gemini CLI: stdout must be JSON. additionalContext is added to the model's context.

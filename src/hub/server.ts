@@ -12,9 +12,13 @@ import { VERSION } from "../version.js";
 import { buildContext } from "../context.js";
 import { zipFiles } from "../zip.js";
 import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const SITES_FILE = fileURLToPath(new URL("../../extension/sites.json", import.meta.url));
+// next to the extension in the repository / npm package, or next to the bundled CLI in the Claude Code plugin
+const SITES_FILE = [new URL("../../extension/sites.json", import.meta.url), new URL("./sites.json", import.meta.url)]
+  .map((u) => fileURLToPath(u))
+  .find((f) => existsSync(f)) ?? "";
 
 export interface HubOptions {
   port: number;

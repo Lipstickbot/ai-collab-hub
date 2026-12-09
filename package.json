@@ -4,11 +4,11 @@
   "description": "Connect several AI chats (Claude, ChatGPT, Gemini, Cursor...) to one shared, live project room via MCP.",
   "main": "dist/cli.js",
   "scripts": {
-    "build": "tsc && node scripts/copy-extension-lib.mjs",
+    "build": "tsc && node scripts/copy-extension-lib.mjs && node scripts/bundle-plugin.mjs",
     "dev": "tsx src/cli.ts",
     "test": "npm run build && tsx --test test/unit.test.ts test/e2e.test.ts test/extension.test.ts",
     "prepare": "npm run build",
-    "test:real": "npm run build && tsx --test test/real-claude-code.test.ts"
+    "test:real": "npm run build && tsx --test test/real-claude-code.test.ts test/real-claude-plugin.test.ts"
   },
   "keywords": [
     "mcp",
@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
@@ -37,7 +38,11 @@
     "dist",
     "extension",
     "README.md",
-    "README.ru.md"
+    "README.ru.md",
+    "plugin",
+    "gemini-extension.json",
+    "hooks",
+    "commands"
   ],
   "engines": {
     "node": ">=22.13"

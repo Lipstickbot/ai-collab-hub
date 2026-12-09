@@ -1,0 +1,13 @@
+{
+  "name": "ai-collab-hub",
+  "description": "ai-collab-hub: one live project for people who each use their own AI",
+  "owner": { "name": "Lipstickbot", "url": "https://github.com/Lipstickbot" },
+  "plugins": [
+    {
+      "name": "collab",
+      "source": "./plugin",
+      "description": "Work on one project with friends who use other AIs: live-synced files, shared conversations and project memory.",
+      "category": "collaboration"
+    }
+  ]
+}

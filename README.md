@@ -22,6 +22,20 @@ Gemini or Cursor, and they continue exactly where you stopped:
 It is built on the **Model Context Protocol (MCP)**, the open standard that Claude, ChatGPT, Gemini CLI,
 Cursor, Codex, VS Code and others use to plug in tools. One small server works with all of them.
 
+In **Claude Code**, install the plugin and do everything from the chat:
+
+```
+/plugin marketplace add Lipstickbot/ai-collab-hub
+/plugin install collab@ai-collab-hub
+
+/collab:start            → you: starts a room for this project
+/collab:invite Bob       → a personal link for Bob
+/collab:join <link>      → Bob, in his Claude Code (or in Gemini CLI with the extension)
+```
+
+In **Gemini CLI**: `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub`, then the same `/collab:…`
+commands. From a terminal, for any AI:
+
 ```bash
 cd my-project && npx -y github:Lipstickbot/ai-collab-hub start --tunnel     # you: prints a link
 cd friends-folder && npx -y github:Lipstickbot/ai-collab-hub start '<link>'  # your friend
@@ -40,7 +54,7 @@ for a team where **everyone keeps their own AI**:
 | Both directions in web chats | the extension shares the chat you choose, and the **⤵ Team** button gives that AI your team's news |
 | The project itself | live folder sync without git, every version kept, conflicts never lose work |
 | What happened and why | shared conversations + a shared project memory every AI reads first |
-| Getting started | one command for you, one for your friend; it finds and connects the AI tools on each computer |
+| Getting started | a Claude Code plugin and a Gemini CLI extension (`/collab:start`, `/collab:join`), or one terminal command each |
 | Who gets in | personal invite links with fixed names, revocable at any time |
 | Privacy | secrets masked on your machine, files with secrets held back, `#private`, take back what you shared |
 | Ownership | open source (MIT), your own hub: one Node.js process and one SQLite file |
@@ -117,7 +131,29 @@ edit it by hand), with sections: **Overview, Decisions, Current state, Next step
   Your AI summarises the conversation into the memory, without secrets.
 - **Joining late**: the `catch_up` prompt reads the memory and recent activity and briefs you.
 
-## Quick start
+## Claude Code plugin and Gemini CLI extension
+
+The easiest way in: everything happens in your AI chat, nothing to configure per project.
+
+| | Claude Code | Gemini CLI |
+|---|---|---|
+| Install (once) | `/plugin marketplace add Lipstickbot/ai-collab-hub` then `/plugin install collab@ai-collab-hub` | `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub` |
+| Start a room for this folder | `/collab:start` | `/collab:start` |
+| Invite someone (personal link) | `/collab:invite Bob` | `/collab:invite Bob` |
+| Join a friend's room | `/collab:join <link>` | `/collab:join <link>` |
+| What did the others do? | `/collab:catch-up` | `/collab:catch-up` |
+| Hand over this chat's context | `/collab:save` | `/collab:save` |
+
+Or just say it: *"let's work on this with my friend"*, *"join this: <link>"*. Behind the commands are MCP tools
+(`collab_start_room`, `collab_join_room`, `collab_invite`, `collab_revoke`), so any MCP client can do the same.
+
+Both need Node.js 22.13+ on your PATH, and work from the repository as is (the CLI is bundled in `plugin/lib`).
+In a folder that's in a room, they add the project memory and teammates' news to the AI's context, share your
+conversation (secrets masked, `#private` never) and keep the folder in sync while the AI runs. In other folders they
+stay quiet. A room started from the chat on this computer lives as long as that AI session; it comes back when you
+open the folder again.
+
+## Quick start (terminal)
 
 Requires Node.js 22.13 or newer. Until it is on npm, run it straight from GitHub (`npx -y github:Lipstickbot/ai-collab-hub …`)
 or install it once with `npm install -g github:Lipstickbot/ai-collab-hub` and use `collab-hub …`.
@@ -223,6 +259,8 @@ Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub cr
 | `collab_log_chat` | Share a turn of your own conversation (clients without hooks) |
 | `collab_unshare` | Take back your own shared entries |
 | `collab_memory_read` / `collab_memory_update` | Read and update the shared project memory |
+| `collab_start_room` / `collab_join_room` | Start a room for this folder, or join one with a link (local MCP server only) |
+| `collab_invite` / `collab_revoke` | Personal invite links; remove someone (room owner) |
 
 Prompts (slash commands in Claude Code, Gemini CLI and others): `save_context` hands this chat's context over
 to the project memory; `catch_up` gives you a briefing on the project.
@@ -266,6 +304,8 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
   `/extension/sites.json`, and the extension uses whichever is newer, so when a site changes its layout, upgrading
   the hub (or `serve --sites-file`) fixes it for everyone without waiting for a new extension release. If the
   extension can't find any message on a chat page, its badge says so instead of failing silently.
+- **One syncer per folder**: your AI's MCP server, `start` and `sync` may all run for one folder. The first takes
+  `.collab/sync.lock`; the others wait and take over if it stops.
 - **Sync**: `fs.watch` plus a periodic rescan as a safety net. The last-synced version and hash of each
   file are kept in `.collab/sync-state.json`, so changes made while offline reconcile correctly on the next start.
 
@@ -309,7 +349,8 @@ npm install
 npm test          # unit + end-to-end tests: hub, syncing folders, remote and local MCP clients, hooks of
                   # every AI tool, one-command start, invites, and the browser extension in real Chromium
                   # (skipped without Playwright)
-npm run test:real # runs the real `claude` CLI against a scripted local model: hooks, MCP server, chat sharing
+npm run test:real # the real `claude` CLI against a scripted local model: hooks, MCP server, chat sharing, and the
+                  # plugin installed from this repository (/collab:start, /collab:join)
 npm run build
 npm run dev -- serve
 ```

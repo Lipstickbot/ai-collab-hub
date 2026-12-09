@@ -32,47 +32,100 @@ interface HostedHub {
   db: string;
 }
 
-const say = (m: string) => console.log(m);
+type Stop = () => Promise<void> | void;
 const ts = () => new Date().toTimeString().slice(0, 8);
 
-export async function start(o: StartOptions) {
+export interface OpenedRoom {
+  /** What happened: a new room, this folder's room resumed, or a teammate's room joined. */
+  how: "created" | "resumed" | "joined";
+  root: string;
+  /** Address friends use, when this computer hosts the hub (LAN or tunnel). */
+  publicBase: string | null;
+  /** Hub and tunnel started by this process: call them to shut down. */
+  stops: Stop[];
+}
+
+/**
+ * The part of `start` that gets the folder into a room: join with an invite, resume this folder's room (restarting
+ * the hub if this computer hosts it), or create one (on --hub, or on a hub started here). Used by the CLI and by
+ * the collab_start_room / collab_join_room tools. Never touches stdout unless `say` does.
+ */
+export async function openRoom(o: StartOptions, say: (m: string) => void, client = "cli"): Promise<OpenedRoom> {
   const root = resolve(o.dir ?? ".");
-  const stops: (() => Promise<void> | void)[] = [];
+  const stops: Stop[] = [];
   let publicBase: string | null = null;
+  let how: OpenedRoom["how"];
 
   const joined = findProjectRoot(root) === root;
   const saved = joined ? (readSaved(root) as { hostedHub?: HostedHub }) : {};
 
-  if (o.invite) {
-    await joinFolder(o.invite, { name: o.name, dir: root, shareChat: o.shareChat });
-  } else if (joined && !o.roomName && !o.hub) {
-    // resume this folder's room
-    if (saved.hostedHub) {
-      const h = await ensureLocalHub(saved.hostedHub.port, saved.hostedHub.db, stops, false);
-      publicBase = await publicAddress(h.port, o.tunnel, stops);
+  try {
+    if (o.invite) {
+      await joinFolder(o.invite, { name: o.name, dir: root, shareChat: o.shareChat, say, client });
+      how = "joined";
+    } else if (joined && !o.roomName && !o.hub) {
+      // resume this folder's room
+      if (saved.hostedHub) {
+        const h = await ensureLocalHub(saved.hostedHub.port, saved.hostedHub.db, stops, false, say);
+        publicBase = await publicAddress(h.port, o.tunnel, stops, say);
+      }
+      say(`Resuming the room of ${root}.`);
+      how = "resumed";
+    } else {
+      // create a room
+      let hubUrl = o.hub;
+      let hosted: HostedHub | undefined;
+      if (!hubUrl) {
+        const home = process.env.COLLAB_HOME ?? join(homedir(), ".collab-hub");
+        const db = join(home, "hub.db");
+        const h = await ensureLocalHub(o.port ?? 8787, db, stops, o.port === undefined, say);
+        hubUrl = h.url;
+        hosted = { port: h.port, db };
+        publicBase = await publicAddress(h.port, o.tunnel, stops, say);
+      }
+      const room = await createRoom(hubUrl, o.roomName ?? basename(root), o.adminToken);
+      await joinFolder(makeInvite(hubUrl, room.id, room.key), { name: o.name ?? defaultName(), dir: root, shareChat: o.shareChat, say, client });
+      if (hosted) await updateJson(join(root, ".collab", "config.json"), (d) => void (d.hostedHub = hosted));
+      how = "created";
     }
-    say(`Resuming room of ${root}.`);
-  } else {
-    // create a room
-    let hubUrl = o.hub;
-    let hosted: HostedHub | undefined;
-    if (!hubUrl) {
-      const home = process.env.COLLAB_HOME ?? join(homedir(), ".collab-hub");
-      const db = join(home, "hub.db");
-      const h = await ensureLocalHub(o.port ?? 8787, db, stops, o.port === undefined);
-      hubUrl = h.url;
-      hosted = { port: h.port, db };
-      publicBase = await publicAddress(h.port, o.tunnel, stops);
-    }
-    const room = await createRoom(hubUrl, o.roomName ?? basename(root), o.adminToken);
-    await joinFolder(makeInvite(hubUrl, room.id, room.key), { name: o.name ?? defaultName(), dir: root, shareChat: o.shareChat });
-    if (hosted) await updateJson(join(root, ".collab", "config.json"), (d) => void (d.hostedHub = hosted));
+    if (publicBase) await updateJson(join(root, ".collab", "config.json"), (d) => void (d.publicHub = publicBase));
+  } catch (e) {
+    for (const s of stops) await Promise.resolve(s()).catch(() => {});
+    throw e;
   }
+  return { how, root, publicBase, stops };
+}
 
-  if (publicBase) await updateJson(join(root, ".collab", "config.json"), (d) => void (d.publicHub = publicBase));
+/** The lines to show once a room is open: who you are, how to invite people, caveats of hosting here. */
+export async function roomSummary(root: string, publicBase: string | null): Promise<string[]> {
   const cfg = loadConfig(root);
-  const api = new HubClient({ ...cfg, client: "cli" });
-  const me = await api.whoami();
+  const me = await new HubClient({ ...cfg, client: "cli" }).whoami();
+  const roomLink = makeInvite((publicBase ?? cfg.publicHub ?? cfg.hub).replace(/\/+$/, ""), cfg.room, cfg.key);
+  const out = [`Room "${me.room.name}" is live. You are ${cfg.name}${me.role === "owner" ? " (owner)" : ""}.`];
+  if (me.role === "owner") {
+    out.push(
+      ``,
+      `Invite a friend with a personal link (they appear under that name, you can revoke it):`,
+      `  collab-hub invite <their name>`,
+      ``,
+      `Or share the room link (works like a password, anyone with it can join):`,
+      `  ${RUN} start '${roomLink}'`,
+    );
+  }
+  out.push(``, `Room page (live feed, project memory, files, download): ${roomLink}`);
+  if (publicBase && /\/\/(10|172\.(1[6-9]|2\d|3[01])|192\.168)\./.test(publicBase)) {
+    out.push(``, `This link works for people on the same network. For friends anywhere: use a tunnel,`, `or host a hub online (see "Host a hub online" in the README).`);
+  }
+  if (publicBase?.includes("trycloudflare.com")) {
+    out.push(``, `The tunnel address changes every time it restarts. For a permanent address, host a hub online.`);
+  }
+  return out;
+}
+
+export async function start(o: StartOptions) {
+  const say = (m: string) => console.log(m);
+  const { root, publicBase, stops } = await openRoom(o, say);
+  const cfg = loadConfig(root);
 
   // connect the AI tools on this computer
   if (o.setup !== false) {
@@ -88,32 +141,20 @@ export async function start(o: StartOptions) {
 
   // live-sync the folder
   const { FolderSync } = await import("./sync.js");
-  const sync = new FolderSync(new HubClient({ ...cfg, client: "sync" }), cfg.room, cfg.root, {
-    secrets: cfg.secrets,
-    log: (m) => say(`[${ts()}] ${m}`),
-  });
+  const { GuardedSync } = await import("./sync-guard.js");
+  const log = (m: string) => say(`[${ts()}] ${m}`);
+  const sync = new GuardedSync(
+    () => cfg.root,
+    () => new FolderSync(new HubClient({ ...cfg, client: "sync" }), cfg.room, cfg.root, { secrets: cfg.secrets, log }),
+    log,
+  );
   await sync.start();
   stops.unshift(() => sync.stop());
 
   // tell the person what to send to friends
-  const base = (publicBase ?? cfg.hub).replace(/\/+$/, "");
-  const roomLink = makeInvite(base, cfg.room, cfg.key);
   const line = "─".repeat(72);
   say(`\n${line}`);
-  say(` Room "${me.room.name}" is live. You are ${cfg.name}${me.role === "owner" ? " (owner)" : ""}.`);
-  if (me.role === "owner") {
-    say(`\n Invite a friend with a personal link (they appear under that name, you can revoke it):`);
-    say(`   collab-hub invite <their name>`);
-    say(`\n Or share the room link (works like a password, anyone with it can join):`);
-    say(`   ${RUN} start '${roomLink}'`);
-  }
-  say(`\n Room page (live feed, project memory, files, download): ${roomLink}`);
-  if (publicBase && /\/\/(10|172\.(1[6-9]|2\d|3[01])|192\.168)\./.test(publicBase)) {
-    say(`\n This link works for people on the same network. For friends anywhere: restart with --tunnel,\n or host a hub online (see "Host a hub" in the README).`);
-  }
-  if (publicBase?.includes("trycloudflare.com")) {
-    say(`\n The tunnel address changes every time you restart. For a permanent address, host a hub online.`);
-  }
+  for (const l of await roomSummary(root, publicBase)) say(l ? ` ${l}` : "");
   say(`${line}\n\nSyncing ${cfg.root}. Keep this running; Ctrl+C to stop.`);
 
   const shutdown = async () => {
@@ -122,6 +163,15 @@ export async function start(o: StartOptions) {
   };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
+}
+
+/** If this folder's room lives on a hub this computer hosts and it isn't running, start it (in this process). */
+export async function resumeHostedHub(root: string, say: (m: string) => void): Promise<Stop[]> {
+  const saved = readSaved(root) as { hostedHub?: HostedHub };
+  if (!saved.hostedHub) return [];
+  const stops: Stop[] = [];
+  await ensureLocalHub(saved.hostedHub.port, saved.hostedHub.db, stops, false, say);
+  return stops;
 }
 
 function readSaved(root: string): any {
@@ -143,7 +193,7 @@ async function createRoom(hub: string, name: string, adminToken?: string) {
 }
 
 /** Use the hub already running on this port (another folder may host it), or start one in this process. */
-async function ensureLocalHub(port: number, db: string, stops: (() => Promise<void> | void)[], tryOtherPorts: boolean) {
+export async function ensureLocalHub(port: number, db: string, stops: Stop[], tryOtherPorts: boolean, say: (m: string) => void) {
   for (let p = port; p < port + (tryOtherPorts ? 20 : 1); p++) {
     const url = `http://localhost:${p}`;
     const running = await fetch(url, { signal: AbortSignal.timeout(1500) })
@@ -172,9 +222,9 @@ async function ensureLocalHub(port: number, db: string, stops: (() => Promise<vo
 }
 
 /** The address friends use: a public tunnel (--tunnel), else this computer's address on the local network. */
-async function publicAddress(port: number, tunnel: boolean | undefined, stops: (() => Promise<void> | void)[]): Promise<string> {
+async function publicAddress(port: number, tunnel: boolean | undefined, stops: Stop[], say: (m: string) => void): Promise<string> {
   if (tunnel) {
-    const t = await startTunnel(port);
+    const t = await startTunnel(port, say);
     stops.push(() => void t.proc.kill());
     return t.url;
   }
@@ -189,7 +239,7 @@ export function lanAddress(): string | null {
 }
 
 /** Public HTTPS address through a Cloudflare quick tunnel (no account needed; needs the cloudflared program). */
-export function startTunnel(port: number): Promise<{ url: string; proc: ChildProcess }> {
+export function startTunnel(port: number, say: (m: string) => void): Promise<{ url: string; proc: ChildProcess }> {
   if (!onPath("cloudflared")) {
     throw new Error(
       "--tunnel needs the free cloudflared program (no account needed):\n" +

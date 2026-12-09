@@ -78,6 +78,7 @@ async function main() {
       id: { type: "string" },
       tunnel: { type: "boolean" },
       "sites-file": { type: "string" },
+      plugin: { type: "boolean" },
       "no-setup": { type: "boolean" },
     },
   });
@@ -206,10 +207,13 @@ async function main() {
     case "sync": {
       const cfg = loadConfig(o.dir);
       const { FolderSync } = await import("./sync.js");
-      const s = new FolderSync(new HubClient({ ...cfg, client: "sync" }), cfg.room, cfg.root, {
-        secrets: cfg.secrets,
-        log: (m) => console.log(`[${new Date().toTimeString().slice(0, 8)}] ${m}`),
-      });
+      const { GuardedSync } = await import("./sync-guard.js");
+      const log = (m: string) => console.log(`[${new Date().toTimeString().slice(0, 8)}] ${m}`);
+      const s = new GuardedSync(
+        () => cfg.root,
+        () => new FolderSync(new HubClient({ ...cfg, client: "sync" }), cfg.room, cfg.root, { secrets: cfg.secrets, log }),
+        log,
+      );
       await s.start();
       process.on("SIGINT", async () => {
         await s.stop();
@@ -380,7 +384,7 @@ async function capture(source: string, rest: string[]) {
   let out = safe;
   try {
     const { handleCapture } = await import("./capture.js");
-    out = await handleCapture(source as any, input);
+    out = await handleCapture(source as any, input, { plugin: rest.includes("--plugin") });
   } catch (e: any) {
     process.stderr.write(`collab: ${e?.message ?? e}\n`);
   }

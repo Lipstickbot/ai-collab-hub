@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "name": "collab", "command": "node \"${extensionPath}${/}plugin${/}lib${/}cli.mjs\" capture gemini --plugin", "timeout": 10000 }] }
+    ],
+    "BeforeAgent": [
+      { "hooks": [{ "type": "command", "name": "collab", "command": "node \"${extensionPath}${/}plugin${/}lib${/}cli.mjs\" capture gemini --plugin", "timeout": 10000 }] }
+    ],
+    "AfterAgent": [
+      { "hooks": [{ "type": "command", "name": "collab", "command": "node \"${extensionPath}${/}plugin${/}lib${/}cli.mjs\" capture gemini --plugin", "timeout": 10000 }] }
+    ]
+  }
+}

@@ -1,53 +1,131 @@
 // Local MCP server (stdio) started by Claude Code, Gemini CLI, Cursor, Claude Desktop, Codex...
 // It talks to the hub over HTTP and, by default, live-syncs the project folder with the room.
+// It also runs in a folder that isn't connected yet (as installed by the Claude Code plugin or the Gemini CLI
+// extension for every project): the tools then explain how to connect, and it connects as soon as the folder is
+// joined (`collab-hub start` / `join`, or the /collab:start and /collab:join commands).
 import { appendFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { ChatEntry, MemoryUpdate, RoomApi, UpdatesOptions } from "../api.js";
 import { HubClient } from "../client.js";
-import { loadConfig } from "../config.js";
+import { findProjectRoot, loadConfig, type ProjectConfig } from "../config.js";
 import { FolderSync } from "../sync.js";
+import { GuardedSync } from "../sync-guard.js";
 import { VERSION } from "../version.js";
 import { registerCollabTools, serverInstructions } from "./tools.js";
+import { registerRoomTools } from "./room-tools.js";
+
+export const NOT_CONNECTED =
+  "This project folder isn't connected to a collaboration room yet. To work on it together with other people " +
+  "and their AIs: start a room (collab_start_room, or /collab:start) or join a teammate's room with their invite " +
+  "link (collab_join_room, or /collab:join <link>).";
 
 export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
-  const cfg = loadConfig(opts.dir);
-  const conn = { ...cfg };
-  const api = new HubClient(conn);
-  const logFile = join(cfg.root, ".collab", "sync.log");
+  const dir = resolve(opts.dir ?? process.cwd());
+  let cfg: ProjectConfig | null = null;
+  let client: string | undefined; // the AI client's name, reported at MCP initialization
+  let api: HubClient | null = null;
+  let conn: (ProjectConfig & { client?: string }) | null = null; // HubClient keeps a reference: client name fills in later
+
+  /** Load the folder's room settings if it has been joined since we last looked. */
+  const connect = (): HubClient | null => {
+    if (api) return api;
+    if (!findProjectRoot(dir) && !process.env.COLLAB_INVITE) return null;
+    try {
+      cfg = loadConfig(dir);
+    } catch {
+      return null;
+    }
+    conn = { ...cfg, client: cfg.client ?? client };
+    api = new HubClient(conn);
+    log(`connected to room ${cfg.room} on ${cfg.hub} as ${cfg.name}`);
+    return api;
+  };
+  const need = (): HubClient => {
+    const a = connect();
+    if (!a) throw new Error(NOT_CONNECTED);
+    return a;
+  };
+
   // stdout belongs to the MCP protocol: log to stderr and a file only
-  const log = (m: string) => {
+  function log(m: string) {
     const line = `[${new Date().toISOString()}] ${m}`;
     process.stderr.write(line + "\n");
-    try { appendFileSync(logFile, line + "\n"); } catch { /* ignore */ }
-  };
-
-  let sync: FolderSync | undefined;
-  if (opts.sync) {
-    sync = new FolderSync(api, cfg.room, cfg.root, { log, secrets: cfg.secrets });
-    sync.start().catch((e) => log(`sync failed to start: ${e?.message ?? e}`));
+    if (cfg) {
+      try {
+        appendFileSync(join(cfg.root, ".collab", "sync.log"), line + "\n");
+      } catch { /* ignore */ }
+    }
   }
 
-  const toolOpts = {
-    reader: `${cfg.name}:agent`, // shared with the Claude Code hook, so updates are shown once
-    syncedFolder: sync ? cfg.root : undefined,
-    takeNotices: () => (sync ? sync.notices.splice(0) : []),
-    memoryOnFirstUpdate: true,
-    shareChat: cfg.shareChat,
-    // hooks set up by `collab-hub setup` share the chat of these clients automatically
-    autoChat: () => !!conn.client && cfg.captured.some((k) => conn.client!.toLowerCase().includes(k)),
+  connect();
+  const guard = opts.sync
+    ? new GuardedSync(
+        () => (connect() ? cfg!.root : null),
+        () => new FolderSync(api!, cfg!.room, cfg!.root, { log, secrets: cfg!.secrets }),
+        log,
+      )
+    : null;
+
+  // the room API, resolved on each call so the tools start working once the folder is joined
+  const room: RoomApi = {
+    get me() {
+      return cfg?.name ?? "you";
+    },
+    status: () => need().status(),
+    updates: (o?: UpdatesOptions) => need().updates(o),
+    send: (t: string) => need().send(t),
+    join: () => need().join(),
+    listFiles: (o?) => need().listFiles(o),
+    readFile: (p: string, v?: number) => need().readFile(p, v),
+    writeFile: (p: string, c: string, o?) => need().writeFile(p, c, o),
+    deleteFile: (p: string, o?) => need().deleteFile(p, o),
+    diff: (p: string, a: number, b?: number) => need().diff(p, a, b),
+    logChat: (e: ChatEntry[]) => need().logChat(e),
+    chatHistory: (o?) => need().chatHistory(o),
+    retract: (s: number[]) => need().retract(s),
+    memory: () => need().memory(),
+    updateMemory: (u: MemoryUpdate) => need().updateMemory(u),
   };
-  const server = new McpServer({ name: "ai-collab-hub", version: VERSION }, { instructions: serverInstructions(api, toolOpts) });
-  registerCollabTools(server, api, toolOpts);
+
+  const toolOpts = {
+    get reader() {
+      return `${cfg?.name ?? "you"}:agent`; // shared with the Claude Code hook, so updates are shown once
+    },
+    get syncedFolder() {
+      // synced by this process, or by another collab-hub process holding the folder's sync lock
+      return guard && cfg ? cfg.root : undefined;
+    },
+    takeNotices: () => (guard?.sync ? guard.sync.notices.splice(0) : []),
+    memoryOnFirstUpdate: true,
+    get shareChat() {
+      return cfg?.shareChat ?? true;
+    },
+    // hooks (set up by `collab-hub setup`, or the plugin / extension) share the chat of these clients automatically
+    autoChat: () =>
+      !!client && (process.env.COLLAB_PLUGIN === "1" || !!cfg?.captured.some((k) => client!.toLowerCase().includes(k))),
+  };
+  const instructions = cfg
+    ? serverInstructions(room, toolOpts)
+    : `${NOT_CONNECTED}\nOnly bring this up if the user wants to collaborate. Once the folder is connected, these rules apply:\n\n` +
+      serverInstructions(room, toolOpts);
+  const server = new McpServer({ name: "ai-collab-hub", version: VERSION }, { instructions });
+  registerCollabTools(server, room, toolOpts);
+  const stops: (() => Promise<void> | void)[] = [];
+  registerRoomTools(server, { dir, client: () => client, log, stops });
 
   // Tell teammates which AI we are (claude-code, gemini-cli, cursor, ...), as reported by the client.
   server.server.oninitialized = () => {
     const info = server.server.getClientVersion();
-    if (!conn.client && info?.name) conn.client = info.name.slice(0, 40);
+    if (info?.name) client = info.name.slice(0, 40);
+    if (conn && !conn.client) conn.client = client;
   };
 
   const shutdown = async () => {
-    await sync?.stop();
+    setTimeout(() => process.exit(0), 3000).unref(); // never outlive the AI client because a cleanup step hangs
+    await guard?.stop().catch(() => {});
+    for (const s of stops) await Promise.resolve(s()).catch(() => {});
     process.exit(0);
   };
   process.on("SIGINT", shutdown);
@@ -55,4 +133,11 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
   process.stdin.on("close", shutdown);
 
   await server.connect(new StdioServerTransport());
+  // a room hosted on this computer comes back with the AI session
+  const joined = cfg as ProjectConfig | null; // (assigned inside connect())
+  if (joined) {
+    const { resumeHostedHub } = await import("../start.js");
+    await resumeHostedHub(joined.root, log).then((s) => stops.push(...s), (e) => log(`could not restart this folder's hub: ${e?.message ?? e}`));
+  }
+  await guard?.start();
 }

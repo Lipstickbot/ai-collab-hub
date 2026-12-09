@@ -193,15 +193,18 @@ test("the local stdio MCP server works (Claude Code / Gemini CLI / Cursor path)"
       stderr: "ignore",
     }),
   );
-  assert.match(mcp.getInstructions() ?? "", /live-synced/);
-  const st = text(await mcp.callTool({ name: "collab_status", arguments: {} }));
-  assert.match(st, /you are "dave"/);
-  // the folder is live-synced, so the shared files show up on disk
-  await waitFor(async () => (await read(join(dirC, "README.md"))) === "# Project\n", "README synced into dave's folder", 8000);
-  await mcp.callTool({ name: "collab_send", arguments: { message: "hi from dave" } });
-  const ev = (await alice.updates({ reader: "alice:agent" })).events.find((e) => e.text === "hi from dave");
-  assert.equal(ev?.client, "claude-code", "client name is taken from the MCP handshake");
-  await mcp.close();
+  try {
+    assert.match(mcp.getInstructions() ?? "", /live-synced/);
+    const st = text(await mcp.callTool({ name: "collab_status", arguments: {} }));
+    assert.match(st, /you are "dave"/);
+    // the folder is live-synced, so the shared files show up on disk
+    await waitFor(async () => (await read(join(dirC, "README.md"))) === "# Project\n", "README synced into dave's folder", 8000);
+    await mcp.callTool({ name: "collab_send", arguments: { message: "hi from dave" } });
+    const ev = (await alice.updates({ reader: "alice:agent" })).events.find((e) => e.text === "hi from dave");
+    assert.equal(ev?.client, "claude-code", "client name is taken from the MCP handshake");
+  } finally {
+    await mcp.close();
+  }
 });
 
 test("project memory: section updates from several AIs at once are all kept, and reach everyone's folder", async () => {
@@ -622,4 +625,109 @@ test("one command each: `start` hosts, creates, syncs and prints a tunnel link; 
     a.p.kill("SIGINT");
   }
   await waitFor(() => a.p.exitCode !== null || a.p.signalCode !== null, "host stops on Ctrl+C", 10000);
+});
+
+// ---- plugin / extension: the MCP server and hooks run in every folder ----
+
+test("the MCP server runs in a folder that isn't in a room yet, joins from the chat, and then syncs", async () => {
+  const d = join(tmp, "plugin-user");
+  await mkdir(d, { recursive: true });
+  await writeFile(join(d, "mine.txt"), "my own stuff\n");
+  const mcp = new Client({ name: "claude-code", version: "1" });
+  await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp"], cwd: d, stderr: "ignore", env: { ...process.env, COLLAB_PLUGIN: "1" } as any }));
+  try {
+    assert.match(mcp.getInstructions() ?? "", /isn't connected to a collaboration room yet/);
+    const tools = (await mcp.listTools()).tools.map((t) => t.name);
+    for (const t of ["collab_start_room", "collab_join_room", "collab_invite", "collab_revoke", "collab_status"]) assert.ok(tools.includes(t), t);
+    const st = await mcp.callTool({ name: "collab_status", arguments: {} });
+    assert.ok(st.isError && /collab_join_room/.test(text(st)), "tools explain how to connect");
+
+    const owner = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "owner" });
+    const { invite } = await owner.invite("Pia");
+    // a folder with files: asks before mixing them into the room
+    const first = await mcp.callTool({ name: "collab_join_room", arguments: { invite_link: invite, share_chat: true } });
+    assert.ok(first.isError && /already contains 1 item\(s\) \(mine\.txt\)/.test(text(first)));
+    assert.ok(!existsSync(join(d, ".collab", "config.json")), "nothing joined without confirmation");
+    const ok = await mcp.callTool({ name: "collab_join_room", arguments: { invite_link: invite, share_chat: true, merge_existing_files: true } });
+    assert.match(text(ok), /Joined room "test room" as Pia/);
+    // the same server now works for the room and syncs the folder
+    assert.match(text(await mcp.callTool({ name: "collab_status", arguments: {} })), /you are "Pia"/);
+    await waitFor(async () => existsSync(join(d, "PROJECT_MEMORY.md")), "room files arrive", 10000);
+    await waitFor(async () => (await alice.readFile("mine.txt"))?.content === "my own stuff\n", "local files uploaded", 10000);
+    // with the plugin the chat is captured by hooks, so the AI isn't asked to log it by hand
+    assert.match(text(await mcp.callTool({ name: "collab_log_chat", arguments: { user_request: "x", ai_reply: "y" } })), /already shared automatically/);
+    // inviting needs the owner
+    assert.ok((await mcp.callTool({ name: "collab_invite", arguments: { name: "Zed" } })).isError);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("collab_start_room creates a room from the chat (on a hub), and only one process syncs a folder", async () => {
+  const d = join(tmp, "starter");
+  await mkdir(d, { recursive: true });
+  await writeFile(join(d, "idea.md"), "# idea\n");
+  const mcp = new Client({ name: "gemini-cli", version: "1" });
+  await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp", "--dir", d], stderr: "ignore" }));
+  const r = await mcp.callTool({ name: "collab_start_room", arguments: { your_name: "Sam", share_chat: false, where: "hub", hub_url: hub.url, room_name: "From chat" } });
+  assert.match(text(r), /Room "From chat" is live\. You are Sam \(owner\)/, text(r));
+  assert.match(text(r), /collab_invite/);
+  const inv = text(await mcp.callTool({ name: "collab_invite", arguments: { name: "Tom" } }));
+  assert.match(inv, /Personal invite for Tom[\s\S]*\/join\/[^#\s]+#m_/);
+  const cfg = loadConfig(d);
+  assert.equal(cfg.shareChat, false);
+  const sam = new HubClient({ ...cfg });
+  await waitFor(async () => (await sam.readFile("idea.md"))?.content === "# idea\n", "folder synced", 10000);
+
+  // a second syncer for the same folder (e.g. `collab-hub sync` in a terminal) waits instead of racing
+  const lock = JSON.parse(await readFile(join(d, ".collab", "sync.lock"), "utf8"));
+  const { spawn } = await import("node:child_process");
+  const p = spawn(process.execPath, [CLI, "sync", "--dir", d]);
+  let out = "";
+  p.stdout.on("data", (x) => (out += x));
+  await waitFor(() => out.includes(`another collab-hub process (pid ${lock.pid}) already syncs`), "second syncer waits", 8000);
+  await mcp.close(); // the MCP server stops: the waiting process takes over
+  await waitFor(() => out.includes("syncing "), "second syncer takes over", 10000);
+  p.kill("SIGINT");
+});
+
+test("plugin / extension hooks stay quiet outside rooms and defer to hooks the project already has", async () => {
+  const outside = join(tmp, "no-room");
+  await mkdir(outside, { recursive: true });
+  assert.equal(await runCli(["capture", "claude-code", "--plugin"], { hook_event_name: "UserPromptSubmit", cwd: outside }), "");
+  assert.equal((await runCli(["capture", "gemini", "--plugin"], { hook_event_name: "BeforeAgent", cwd: outside })).trim(), "{}");
+
+  await alice.send("news for the plugin test");
+  const d = await joinedDir("hookie");
+  assert.match(await runCli(["capture", "claude-code", "--plugin"], { hook_event_name: "UserPromptSubmit", cwd: d }), /news for the plugin test/);
+  // `collab-hub setup claude-code` also put our hooks into the project: the plugin's copy steps aside
+  await runCli(["setup", "claude-code"], undefined, d);
+  await alice.send("second news");
+  assert.equal(await runCli(["capture", "claude-code", "--plugin"], { hook_event_name: "UserPromptSubmit", cwd: d }), "");
+  assert.match(await runCli(["capture", "claude-code"], { hook_event_name: "UserPromptSubmit", cwd: d }), /second news/);
+});
+
+test("the Claude Code plugin and the Gemini CLI extension are complete and point at the bundled CLI", async () => {
+  const root = join(import.meta.dirname, "..");
+  const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  const plugin = JSON.parse(await readFile(join(root, "plugin", ".claude-plugin", "plugin.json"), "utf8"));
+  const market = JSON.parse(await readFile(join(root, ".claude-plugin", "marketplace.json"), "utf8"));
+  const gem = JSON.parse(await readFile(join(root, "gemini-extension.json"), "utf8"));
+  assert.equal(plugin.version, pkg.version);
+  assert.equal(gem.version, pkg.version);
+  assert.equal(market.plugins[0].name, plugin.name);
+  assert.equal(gem.name, "ai-collab-hub", "the extension name matches the repository folder it's installed into");
+  // hooks and MCP servers of both run the bundled CLI, which works without node_modules
+  const cc = JSON.parse(await readFile(join(root, "plugin", "hooks", "hooks.json"), "utf8"));
+  const gh = JSON.parse(await readFile(join(root, "hooks", "hooks.json"), "utf8"));
+  for (const ev of ["SessionStart", "UserPromptSubmit", "Stop"]) assert.match(cc.hooks[ev][0].hooks[0].command, /lib\/cli\.mjs" capture claude-code --plugin$/);
+  for (const ev of ["SessionStart", "BeforeAgent", "AfterAgent"]) assert.match(gh.hooks[ev][0].hooks[0].command, /cli\.mjs" capture gemini --plugin$/);
+  assert.deepEqual(gem.mcpServers.collab.args.slice(1), ["mcp", "--dir", "${workspacePath}"]);
+  const bundled = join(root, "plugin", "lib", "cli.mjs");
+  const { execFileSync } = await import("node:child_process");
+  assert.equal(execFileSync(process.execPath, [bundled, "--version"], { encoding: "utf8" }).trim(), pkg.version, "bundle is up to date (npm run build)");
+  for (const c of ["start", "join", "invite", "catch-up", "save"]) {
+    assert.ok(existsSync(join(root, "plugin", "skills", c, "SKILL.md")), c);
+    assert.match(await readFile(join(root, "commands", "collab", `${c}.toml`), "utf8"), /^description = .+\nprompt = """\n[\s\S]+"""\n$/);
+  }
 });

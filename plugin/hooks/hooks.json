@@ -1,0 +1,14 @@
+{
+  "description": "ai-collab-hub: in folders connected to a room, add the project memory and teammates' news to the context, and share this conversation with the room. Does nothing in other folders.",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/lib/cli.mjs\" capture claude-code --plugin", "timeout": 10 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/lib/cli.mjs\" capture claude-code --plugin", "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/lib/cli.mjs\" capture claude-code --plugin", "timeout": 10 }] }
+    ]
+  }
+}

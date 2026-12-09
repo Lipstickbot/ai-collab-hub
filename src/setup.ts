@@ -4,18 +4,29 @@ import { join, resolve } from "node:path";
 import { HubClient, parseInvite } from "./client.js";
 import { findProjectRoot, loadConfig, saveConfig, updateJson } from "./config.js";
 
+export interface JoinResult {
+  root: string;
+  name: string;
+  shareChat: boolean;
+  role: "owner" | "member";
+  roomName: string;
+  fileCount: number;
+  members: string[];
+}
+
 /** Connect a folder to a room: validate the link, ask about chat sharing, save .collab/config.json. */
 export async function joinFolder(
   invite: string,
-  o: { name?: string; dir?: string; shareChat?: boolean; quiet?: boolean },
-): Promise<{ root: string; name: string; shareChat: boolean; role: "owner" | "member" }> {
+  o: { name?: string; dir?: string; shareChat?: boolean; say?: (m: string) => void; client?: string },
+): Promise<JoinResult> {
+  const say = o.say ?? ((m: string) => say(m));
   const inv = parseInvite(invite);
   const root = resolve(o.dir ?? ".");
-  const who = await new HubClient({ ...inv, name: o.name ?? "", client: "cli" }).whoami();
+  const who = await new HubClient({ ...inv, name: o.name ?? "", client: o.client ?? "cli" }).whoami();
   // a personal invite fixes the name; with the shared room link you pick one
   const name = who.name ?? o.name ?? (await ask("Your name (how teammates will see you): ")) ?? "";
   if (!name.trim()) throw new Error("--name <you> is required (how teammates will see you)");
-  if (who.name && o.name && o.name !== who.name) console.log(`(this is ${who.name}'s personal invite, so you appear as ${who.name})`);
+  if (who.name && o.name && o.name !== who.name) say(`(this is ${who.name}'s personal invite, so you appear as ${who.name})`);
   let shareChat = o.shareChat ?? true;
   if (o.shareChat === undefined) {
     const a = await ask(
@@ -25,19 +36,19 @@ export async function joinFolder(
     if (a !== null) shareChat = !/^n/i.test(a.trim());
   }
   const conn = { ...inv, name: name.trim(), shareChat };
-  const api = new HubClient({ hub: conn.hub, room: conn.room, key: conn.key, name: conn.name, client: "cli" });
+  const api = new HubClient({ hub: conn.hub, room: conn.room, key: conn.key, name: conn.name, client: o.client ?? "cli" });
   const st = await api.status();
   await saveConfig(root, conn);
   await api.join();
-  console.log(`Joined room "${st.room.name}" as ${conn.name}. Config saved to ${join(root, ".collab", "config.json")} (git-ignored).`);
-  console.log(`${st.fileCount} shared files, ${st.members.length} members so far.\n`);
-  console.log(
+  say(`Joined room "${st.room.name}" as ${conn.name}. Config saved to ${join(root, ".collab", "config.json")} (git-ignored).`);
+  say(`${st.fileCount} shared files, ${st.members.length} members so far.\n`);
+  say(
     shareChat
       ? `Chat sharing is ON: your requests to your AI and its answers are shared with the room, so teammates can\n` +
           `continue where you stopped (obvious secrets are masked). Turn it off any time: collab-hub chat off\n`
       : `Chat sharing is OFF. Turn it on with: collab-hub chat on\n`,
   );
-  return { root, name: conn.name, shareChat, role: who.role };
+  return { root, name: conn.name, shareChat, role: who.role, roomName: st.room.name, fileCount: st.fileCount, members: st.members.map((m) => m.name) };
 }
 
 /** Ask on the terminal; null when there is no terminal. */

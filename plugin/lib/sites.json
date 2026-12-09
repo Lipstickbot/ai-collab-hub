@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "about": "How the extension reads each chat site. Data only (CSS selectors), no code. The hub serves this file at /extension/sites.json; the extension uses whichever copy has the higher version, so a site redesign is fixed by upgrading the hub.",
+  "sites": {
+    "chatgpt": {
+      "hosts": ["chatgpt.com", "chat.openai.com"],
+      "service": "chatgpt",
+      "user": [{ "match": "[data-message-author-role=\"user\"]" }],
+      "ai": [{ "match": "[data-message-author-role=\"assistant\"]" }],
+      "streaming": ["[data-testid=\"stop-button\"]", "button[aria-label*=\"Stop\" i]"],
+      "composer": ["#prompt-textarea", "div.ProseMirror[contenteditable=\"true\"]", "form textarea", "[contenteditable=\"true\"]"],
+      "conversationPath": "^/(g/[^/]+/)?c/"
+    },
+    "claude": {
+      "hosts": ["claude.ai"],
+      "service": "claude.ai",
+      "user": [{ "match": "[data-testid=\"user-message\"]" }],
+      "ai": [{ "match": ".font-claude-response" }, { "match": ".font-claude-message" }, { "match": "[data-testid=\"assistant-message\"]" }],
+      "streaming": ["[data-is-streaming=\"true\"]"],
+      "composer": ["div.ProseMirror[contenteditable=\"true\"]", "[contenteditable=\"true\"]", "textarea"],
+      "conversationPath": "^/chat/"
+    },
+    "gemini": {
+      "hosts": ["gemini.google.com"],
+      "service": "gemini",
+      "user": [{ "match": "user-query", "inner": ".query-text" }],
+      "ai": [{ "match": "model-response", "inner": "message-content" }],
+      "streaming": ["button[aria-label*=\"Stop\" i]"],
+      "composer": ["rich-textarea .ql-editor", ".ql-editor[contenteditable=\"true\"]", "[contenteditable=\"true\"]", "textarea"],
+      "conversationPath": "^/(app|gem/[^/]+)/[^/]+"
+    }
+  }
+}
