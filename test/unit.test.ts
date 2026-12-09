@@ -132,3 +132,64 @@ test("takeNewEntries reads a growing transcript incrementally and waits for comp
   ]);
   assert.deepEqual(await takeNewEntries(dir, f), []);
 });
+
+test("random-looking tokens of unknown formats are masked; identifiers, hashes and UUIDs are not", async () => {
+  const { randomBytes } = await import("node:crypto");
+  let caught = 0;
+  for (let i = 0; i < 500; i++) {
+    const t = randomBytes(48).toString("base64url").slice(0, 24 + (i % 25));
+    if (redactSecrets(`x ${t} y`) !== `x ${t} y`) caught++;
+  }
+  assert.ok(caught >= 450, `only ${caught}/500 random tokens caught`);
+  for (const keep of [
+    "handleWebSocketReconnectionAttemptV2", "AbstractSingletonProxyFactoryBean2023v11", "test_userCanLoginWithValidCredentials1",
+    "4ed00165-763e-5bf7-b4f1-b55b6b07fe30", "3ba1cb4e9f0c2d7a1b8e6f5c4d3a2b1c0d9e8f7a", "node_modules/@modelcontextprotocol/sdk/dist",
+  ]) assert.equal(redactSecrets(keep), keep);
+  assert.equal(redactSecrets("db at postgres://app:pa55word@db:5432/x"), "db at postgres://app:[REDACTED]@db:5432/x");
+  assert.equal(redactSecrets("my value is plainword123", ["plainword123"]), "my value is [REDACTED]");
+});
+
+test("findSecretsInFile only flags well-known key formats and .env values, and can be overridden", async () => {
+  const { findSecretsInFile } = await import("../src/redact.js");
+  assert.deepEqual(findSecretsInFile("const id = 'AbstractSingletonProxyFactoryBean2023v11';"), []);
+  assert.equal(findSecretsInFile('const k = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";').length, 1);
+  assert.equal(findSecretsInFile("url = 'whsec_local1234'", ["whsec_local1234"]).length, 1);
+  assert.deepEqual(findSecretsInFile('// collab:allow-secrets\nconst k = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";'), []);
+});
+
+test("loadLocalSecrets picks secret values from .env files, not ordinary settings", async () => {
+  const { loadLocalSecrets } = await import("../src/config.js");
+  const dir = await mkdtemp(join(tmpdir(), "collab-env-"));
+  await writeFile(join(dir, ".env"), [
+    "# comment", "NODE_ENV=development", "PORT=3000", "API_KEY=abc123def456", 'export SESSION_SECRET="quoted value here"',
+    "SOME_ID=Xk9fQ2mZr8LpWv3nTb7Yc1Hd", "PUBLIC_URL=https://example.com", "DB=postgres://u:p4ss@h/db",
+  ].join("\n"));
+  await writeFile(join(dir, ".env.local"), "GITHUB_TOKEN=ghp_localtoken999\n");
+  const s = loadLocalSecrets(dir);
+  for (const v of ["abc123def456", "quoted value here", "Xk9fQ2mZr8LpWv3nTb7Yc1Hd", "postgres://u:p4ss@h/db", "ghp_localtoken999"]) assert.ok(s.includes(v), v);
+  for (const v of ["development", "3000", "https://example.com"]) assert.ok(!s.includes(v), v);
+});
+
+test("#private exchanges are dropped from Claude Code transcripts and exports", async () => {
+  const { withoutPrivate, parseExport } = await import("../src/exports.js");
+  const tr = [
+    line({ type: "user", origin: { kind: "human" }, message: { content: "#private what do I earn?" } }),
+    line({ type: "assistant", message: { content: [{ type: "text", text: "Your salary is ..." }] } }),
+    line({ type: "user", origin: { kind: "human" }, message: { content: "Add tests" } }),
+    line({ type: "assistant", message: { content: [{ type: "text", text: "Added." }] } }),
+  ];
+  assert.deepEqual(transcriptToEntries(tr, "/p"), [{ role: "user", text: "Add tests" }, { role: "ai", text: "Added." }]);
+  assert.deepEqual(
+    withoutPrivate([{ role: "user", text: "a #private b" }, { role: "ai", text: "x" }, { role: "user", text: "ok" }]),
+    [{ role: "user", text: "ok" }],
+  );
+
+  // claude.ai export format
+  const [c] = parseExport([{ uuid: "u1", name: "API design", updated_at: "2026-11-01T10:00:00Z", chat_messages: [
+    { sender: "human", text: "Design the API", content: [{ type: "text", text: "Design the API" }] },
+    { sender: "assistant", text: "", content: [{ type: "text", text: "REST, three resources." }] },
+  ] }]);
+  assert.equal(c.source, "claude.ai");
+  assert.deepEqual(c.entries, [{ role: "user", text: "Design the API" }, { role: "ai", text: "REST, three resources." }]);
+  assert.throws(() => parseExport({ foo: 1 }), /not a ChatGPT or claude.ai/);
+});

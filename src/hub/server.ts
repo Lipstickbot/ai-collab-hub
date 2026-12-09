@@ -130,6 +130,8 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
         return sendJson(res, 201, await api.logChat((await readJson(req))?.entries));
       case "GET /chat":
         return sendJson(res, 200, await api.chatHistory({ limit: num("limit"), author: q.get("author") ?? undefined }));
+      case "POST /retract":
+        return sendJson(res, 200, await api.retract((await readJson(req))?.seqs));
       case "GET /memory":
         return sendJson(res, 200, await api.memory());
       case "POST /memory":
@@ -153,7 +155,7 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
     if (!name) throw new HubError(400, "add ?name=YourName to the MCP URL so teammates know who you are");
     const client = url.searchParams.get("client") ?? "remote-mcp";
     const api = svc.api(roomId, name, client);
-    const toolOpts = { reader: `${name}:mcp` };
+    const toolOpts = { reader: `${name}:mcp`, autoChat: () => url.searchParams.get("chat") === "auto" };
 
     const mcp = new McpServer({ name: "ai-collab-hub", version: VERSION }, { instructions: serverInstructions(api, toolOpts) });
     registerCollabTools(mcp, api, toolOpts);

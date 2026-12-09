@@ -44,22 +44,37 @@ Cursor, Codex, VS Code and others use to plug in tools. One small server works w
 
 ## Shared conversation
 
-So a friend can continue where you stopped, your conversation with your AI is shared with the room.
-Both sides of it are included, what you asked and what the AI answered, along with the list of files it edited.
-Tool output and the AI's internal reasoning are left out.
+So a friend can continue where you stopped, your conversation with your AI is shared with the room. Both
+sides are included: what you asked and what the AI answered, plus the list of files it edited. Tool output
+and the AI's internal reasoning are left out. Wherever the AI tool allows it, sharing is automatic:
 
-| Your AI | How your chat gets shared |
-|---|---|
-| Claude Code | Automatically, by hooks reading the session transcript after every turn. The part of the session before you joined is included; `collab-hub chat import` adds earlier sessions of this folder. |
-| ChatGPT, Gemini, Cursor, claude.ai, … | The AI is instructed to call `collab_log_chat` after each reply with your request and a summary of its answer. It depends on the AI following the instruction, so it can occasionally skip a turn. |
+| Your AI | How your chat gets shared | Earlier chats |
+|---|---|---|
+| Claude Code | hooks read the session transcript after every turn | `collab-hub chat import` (all sessions of the folder) |
+| Gemini CLI | `AfterAgent` hook gets each prompt and answer | `save_context` prompt |
+| Cursor | `beforeSubmitPrompt` / `afterAgentResponse` hooks | `save_context` prompt |
+| Codex CLI | the `notify` program receives each finished turn | `save_context` prompt |
+| ChatGPT, claude.ai, Gemini in the browser | the [browser extension](extension/README.md): click the badge on a chat to connect it | connecting a chat shares its whole history; or `collab-hub chat import-file` with the official data export |
+| any other MCP client | the AI calls `collab_log_chat` after each reply, and the hub reminds it if it hasn't for a while | `save_context` prompt |
 
-Teammates' AIs see new turns in `collab_updates` (shortened) and read them in full with `collab_chat_history`.
-In Claude Code they show up in context automatically on your next prompt.
+`collab-hub setup <client>` installs the hooks. Teammates' AIs see new turns in `collab_updates` and read them
+in full with `collab_chat_history`. Claude Code and Gemini CLI also get them in context automatically.
 
-Privacy:
-- It's on by default when you `join`. Use `collab-hub chat off` (or `join --no-share-chat`) to stop sharing, and `collab-hub chat on` to start again.
-- API keys, tokens, passwords, private keys and room keys are masked before anything is stored. This is best effort, so still don't paste secrets into a chat you share.
-- Chats from before the room existed in ChatGPT/claude.ai can't be read by the tool. Use the `save_context` prompt there to hand over a summary instead.
+### Privacy
+
+- **You choose.** `join` asks whether to share your chat. Change it any time with `collab-hub chat on|off`.
+  In the browser only the chats you connect are read.
+- **`#private`**: put it in a message and that exchange (your message and the answer) is never shared.
+- **Secrets are masked on your machine before sending**, then again on the hub:
+  - known key formats (OpenAI, Anthropic, GitHub, GitLab, AWS, Google, Slack, Stripe, Hugging Face, npm, JWTs, private keys);
+  - passwords in URLs and in `password=`-style text;
+  - **the exact values in your project's `.env` files**;
+  - any other long random-looking token, detected by its entropy.
+- **Files containing secrets are not synced.** The sync holds back any file containing a known key format or
+  one of your `.env` values, and tells you and your AI why. The hub also refuses such files from any client.
+  Fake/test keys can be allowed with a `collab:allow-secrets` comment in the file.
+- **Take it back**: `collab-hub chat delete` (or ask your AI, which uses `collab_unshare`) removes your
+  latest shared entries, or specific ones by number. Only your own entries can be removed.
 
 ## Project memory
 
@@ -117,11 +132,11 @@ collab-hub setup claude-code      # or: gemini | cursor | claude-desktop | codex
 | Client | `setup` target | What it configures |
 |---|---|---|
 | Claude Code | `claude-code` | `.mcp.json` server + hooks: project memory at session start, teammates' news on every prompt, your chat shared after every turn |
-| Gemini CLI | `gemini` | `.gemini/settings.json` |
-| Cursor | `cursor` | `.cursor/mcp.json` |
+| Gemini CLI | `gemini` | `.gemini/settings.json`: MCP server + hooks (memory at start, news before each prompt, chat shared) |
+| Cursor | `cursor` | `.cursor/mcp.json` + `.cursor/hooks.json` (chat shared) |
 | Claude Desktop | `claude-desktop` | global `claude_desktop_config.json` |
-| Codex CLI | `codex` | prints a `config.toml` snippet |
-| ChatGPT, claude.ai, other remote MCP clients | `remote` | prints a URL to add as a custom connector |
+| Codex CLI | `codex` | prints the `config.toml` lines (MCP server + `notify` for chat sharing) |
+| ChatGPT, claude.ai, other remote MCP clients | `remote` | prints a URL to add as a custom connector; install the [browser extension](extension/README.md) to share the chat |
 
 Restart your AI client and you're in. Ask it something like *"check what my teammates did"* or just
 work normally: it is told to check the room before editing and to post a note after changes.
@@ -140,7 +155,8 @@ work normally: it is told to check the room before editing and to post a note af
 | `collab_write_file` / `collab_delete_file` | Change shared files, with optimistic locking via `base_version` |
 | `collab_diff` | Diff any two versions of a file |
 | `collab_chat_history` | Read teammates' conversations with their AIs in full |
-| `collab_log_chat` | Share a turn of your own conversation (non-Claude-Code clients) |
+| `collab_log_chat` | Share a turn of your own conversation (clients without hooks) |
+| `collab_unshare` | Take back your own shared entries |
 | `collab_memory_read` / `collab_memory_update` | Read and update the shared project memory |
 
 Prompts (slash commands in Claude Code, Gemini CLI and others): `save_context` hands this chat's context over
@@ -157,7 +173,11 @@ collab-hub status       who's in the room
 collab-hub log [-f]     recent activity, -f to follow live
 collab-hub send <msg>   post a message as yourself
 collab-hub memory       show the shared project memory
-collab-hub chat [show|on|off|status|import]   the shared conversation and your sharing setting
+collab-hub chat [show|on|off|status]   the shared conversation and your sharing setting
+collab-hub chat import                 share earlier Claude Code sessions of this folder
+collab-hub chat import-file <export> --match <title>   share an older ChatGPT / claude.ai chat
+collab-hub chat delete [-n N | #seq]   take back what you shared
+collab-hub capture <client>            hook entry point (configured by setup)
 collab-hub sync         live-sync this folder without an AI attached (e.g. for your editor)
 collab-hub mcp          the stdio MCP server (started by your AI client)
 collab-hub hook         Claude Code hook (started by Claude Code)
@@ -184,12 +204,15 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 - The hub stores files unencrypted. Host it yourself, and put it behind HTTPS.
 - Your AI acts on content written by other people's AIs. Only invite people you trust, and review what lands in your folder.
 
-## Limitations (v0.1)
+## Limitations
 
 - Text files up to 1 MiB; binary files are skipped.
-- AIs see updates when they call `collab_updates` (automatic only in Claude Code, via the hook).
-- Chat sharing is automatic only from Claude Code; other AIs share turns by following an instruction.
+- Browser chat sharing depends on the page layout of ChatGPT, claude.ai and Gemini. If a site redesign breaks
+  it, the selectors to update are in one table at the top of `extension/content.js`.
+- MCP clients without hooks or the extension rely on the AI calling `collab_log_chat`; the hub reminds it,
+  but can't force it.
 - One shared key per room; there are no per-member tokens or revocation yet.
+- Secret detection is thorough but pattern-based: it can't recognise a secret that looks like an ordinary word.
 
 ## Roadmap
 
@@ -204,7 +227,8 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 
 ```bash
 npm install
-npm test          # unit + end-to-end tests (hub, two syncing folders, remote and local MCP clients)
+npm test          # unit + end-to-end tests: hub, syncing folders, remote and local MCP clients, hooks of
+                  # every AI tool, and the browser extension in real Chromium (skipped without Playwright)
 npm run build
 npm run dev -- serve
 ```

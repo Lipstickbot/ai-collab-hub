@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+  body { font: 13px/1.45 system-ui, sans-serif; width: 340px; margin: 12px; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  label { display: block; margin-top: 8px; font-weight: 600; }
+  input { width: 100%; box-sizing: border-box; padding: 5px 6px; font: inherit; }
+  button { margin-top: 10px; padding: 6px 12px; font: inherit; }
+  .muted { color: #666; font-size: 12px; }
+  #status { margin-top: 8px; } .err { color: #b00020; } .ok { color: #16794a; }
+  code { word-break: break-all; font-size: 11px; }
+</style></head>
+<body>
+  <h1>ai-collab-hub</h1>
+  <p class="muted">Shares the ChatGPT, Claude or Gemini chats you choose with your room, so teammates and their AIs can continue where you stopped. Click the badge on a chat page to share that chat.</p>
+  <label for="invite">Room invite link</label>
+  <input id="invite" placeholder="https://hub.example.com/join/…#…">
+  <label for="name">Your name</label>
+  <input id="name" placeholder="Alice">
+  <button id="save">Save</button>
+  <div id="status"></div>
+  <div id="mcp" hidden>
+    <p class="muted">To let this AI also read and edit the shared project, add this as a custom connector (MCP) in ChatGPT or claude.ai. It's secret: it contains the room key.</p>
+    <code id="mcpUrl"></code>
+  </div>
+  <script src="popup.js"></script>
+</body></html>

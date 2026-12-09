@@ -2,7 +2,7 @@
 import { EventEmitter } from "node:events";
 import { ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "../api.js";
 import { unifiedDiff, diffStats } from "../diff.js";
-import { redactSecrets } from "../redact.js";
+import { findSecretsInFile, redactSecrets } from "../redact.js";
 import { MAX_MEMORY_BYTES, MEMORY_PATH, MEMORY_TEMPLATE, applyMemoryUpdate, memoryIsEmpty } from "../memory.js";
 import { Store, type HubEvent } from "./store.js";
 
@@ -117,6 +117,11 @@ class LocalRoomApi implements RoomApi {
     return out;
   }
 
+  async retract(seqs: number[]): Promise<{ removed: number[] }> {
+    if (!Array.isArray(seqs) || seqs.some((s) => !Number.isInteger(s))) throw new HubError(400, "seqs must be event numbers");
+    return { removed: this.store.retract(this.room, this.me, seqs) };
+  }
+
   async chatHistory(opts: { limit?: number; author?: string } = {}): Promise<HubEvent[]> {
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 500);
     return this.store.latestOfTypes(this.room, ["chat_user", "chat_ai", "message"], limit, opts.author || undefined);
@@ -142,6 +147,14 @@ class LocalRoomApi implements RoomApi {
     path = normalizePath(path);
     if (typeof content !== "string") throw new HubError(400, "content must be a string");
     if (Buffer.byteLength(content) > MAX_FILE_BYTES) throw new HubError(413, "file too large (max 1 MiB)");
+    const secrets = findSecretsInFile(content);
+    if (secrets.length) {
+      throw new HubError(
+        422,
+        `${path} looks like it contains a secret (${secrets.join(", ")}), so it was not shared. Move the secret to .env ` +
+          `(never synced), or if it is a fake/test value add a "collab:allow-secrets" comment to the file.`,
+      );
+    }
     const before = this.store.getFile(this.room, path);
     const meta = this.store.putFile(this.room, path, content, this.me, opts.baseVersion);
     if (!before || before.version !== meta.version) {
@@ -178,7 +191,7 @@ class LocalRoomApi implements RoomApi {
       const cur = this.store.getFile(this.room, MEMORY_PATH);
       let next: string;
       try {
-        next = applyMemoryUpdate(cur?.content ?? null, u, this.client ? `${this.me} (${this.client})` : this.me);
+        next = applyMemoryUpdate(cur?.content ?? null, { ...u, text: redactSecrets(u.text) }, this.client ? `${this.me} (${this.client})` : this.me);
       } catch (e: any) {
         throw new HubError(400, e.message);
       }

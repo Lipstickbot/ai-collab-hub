@@ -6,6 +6,7 @@ import { readFile, readdir, stat, writeFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative, isAbsolute } from "node:path";
 import type { ChatEntry } from "./api.js";
+import { isPrivate } from "./redact.js";
 
 const EDIT_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const SYSTEM_PROMPT_PREFIX = /^\s*<(command-|local-command|bash-|user-memory|system-reminder|task-notification)/;
@@ -14,6 +15,7 @@ const SYSTEM_PROMPT_PREFIX = /^\s*<(command-|local-command|bash-|user-memory|sys
 export function transcriptToEntries(lines: string[], root: string): ChatEntry[] {
   const out: ChatEntry[] = [];
   let ai: { text: string[]; files: string[] } | null = null;
+  let privateTurn = false; // the person marked this exchange #private
   const flushAi = () => {
     if (!ai) return;
     let t = ai.text.join("\n\n").trim();
@@ -42,8 +44,9 @@ export function transcriptToEntries(lines: string[], root: string): ChatEntry[] 
       }
       if (!text?.trim() || SYSTEM_PROMPT_PREFIX.test(text)) continue;
       flushAi();
-      out.push({ role: "user", text: text.trim() });
-    } else if (d.type === "assistant" && Array.isArray(content)) {
+      privateTurn = isPrivate(text);
+      if (!privateTurn) out.push({ role: "user", text: text.trim() });
+    } else if (d.type === "assistant" && Array.isArray(content) && !privateTurn) {
       ai ??= { text: [], files: [] };
       for (const b of content) {
         if (b?.type === "text" && b.text?.trim()) ai.text.push(b.text.trim());

@@ -117,6 +117,16 @@ export class Store {
     return rows.reverse();
   }
 
+  /** Blank out events written by `author` (only chat turns and messages). Returns the seqs changed. */
+  retract(room: string, author: string, seqs: number[]): number[] {
+    const done: number[] = [];
+    const st = this.db.prepare(
+      "UPDATE events SET text = '(removed by its author)' WHERE room = ? AND seq = ? AND author = ? AND type IN ('chat_user', 'chat_ai', 'message')",
+    );
+    for (const s of seqs) if (Number(st.run(room, s, author).changes) > 0) done.push(s);
+    return done;
+  }
+
   recentEvents(room: string, limit: number): HubEvent[] {
     const rows = this.db
       .prepare("SELECT * FROM events WHERE room = ? ORDER BY seq DESC LIMIT ?")

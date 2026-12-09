@@ -1,15 +1,51 @@
 // Where connection details live: <project>/.collab/config.json (written by `collab-hub join`),
 // overridable with environment variables. The file contains the room key: never commit it.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parseInvite, type Connection } from "./client.js";
+import { looksRandom } from "./redact.js";
 
 export interface ProjectConfig extends Connection {
   /** Folder that is synced with the room (the one containing .collab/). */
   root: string;
   /** Share my conversation with my AI with the room (default true). */
   shareChat: boolean;
+  /** Secret values from this project's .env files: masked in everything shared, files containing them aren't synced. */
+  secrets: string[];
+  /** AI tools whose chat is shared automatically by hooks in this folder (set by `setup`). */
+  captured: string[];
+}
+
+const SECRET_KEY_NAME = /(key|token|secret|pass|pwd|auth|credential|private|dsn|cookie|session|salt|signing|webhook)/i;
+
+/** Collect secret-looking values from .env, .env.local, .env.production, ... in the project root. */
+export function loadLocalSecrets(root: string): string[] {
+  const out = new Set<string>();
+  let names: string[] = [];
+  try {
+    names = readdirSync(root).filter((n) => /^\.env(\..+)?$/.test(n) || n === ".dev.vars");
+  } catch {
+    return [];
+  }
+  for (const n of names) {
+    let text = "";
+    try {
+      text = readFileSync(join(root, n), "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/);
+      if (!m) continue;
+      let v = m[2].trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      else v = v.replace(/\s+#.*$/, "");
+      if (v.length < 6) continue;
+      if (SECRET_KEY_NAME.test(m[1]) || looksRandom(v) || /:\/\/[^\s:/@]+:[^\s@]+@/.test(v)) out.add(v);
+    }
+  }
+  return [...out].sort((a, b) => b.length - a.length);
 }
 
 export function findProjectRoot(start: string): string | null {
@@ -25,7 +61,7 @@ export function findProjectRoot(start: string): string | null {
 export function loadConfig(start = process.cwd()): ProjectConfig {
   const env = process.env;
   const root = env.COLLAB_DIR ? resolve(env.COLLAB_DIR) : findProjectRoot(start);
-  let file: Partial<Connection> & { shareChat?: boolean } = {};
+  let file: Partial<Connection> & { shareChat?: boolean; captured?: string[] } = {};
   if (root && existsSync(join(root, ".collab", "config.json"))) {
     file = JSON.parse(readFileSync(join(root, ".collab", "config.json"), "utf8"));
   }
@@ -46,12 +82,17 @@ export function loadConfig(start = process.cwd()): ProjectConfig {
     );
   }
   const shareChat = env.COLLAB_SHARE_CHAT ? !/^(0|false|off|no)$/i.test(env.COLLAB_SHARE_CHAT) : file.shareChat !== false;
-  return { hub: c.hub, room: c.room, key: c.key, name: c.name, client: c.client, root: root ?? resolve(start), shareChat };
+  const dir = root ?? resolve(start);
+  return { hub: c.hub, room: c.room, key: c.key, name: c.name, client: c.client, root: dir, shareChat, secrets: loadLocalSecrets(dir), captured: file.captured ?? [] };
 }
 
-export async function saveConfig(root: string, c: Connection & { shareChat?: boolean }) {
+export async function saveConfig(root: string, c: Omit<Connection, "secrets"> & { shareChat?: boolean }) {
   await mkdir(join(root, ".collab"), { recursive: true });
-  const data = { hub: c.hub, room: c.room, key: c.key, name: c.name, shareChat: c.shareChat !== false };
+  let prev: any = {};
+  try {
+    prev = JSON.parse(readFileSync(join(root, ".collab", "config.json"), "utf8"));
+  } catch { /* new */ }
+  const data = { ...prev, hub: c.hub, room: c.room, key: c.key, name: c.name, shareChat: c.shareChat !== false };
   await writeFile(join(root, ".collab", "config.json"), JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
   await writeFile(join(root, ".collab", ".gitignore"), "*\n");
 }

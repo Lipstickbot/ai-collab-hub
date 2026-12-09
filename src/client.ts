@@ -1,4 +1,5 @@
 // HTTP implementation of RoomApi.
+import { redactSecrets } from "./redact.js";
 import { ConflictError, HubError, type ChatEntry, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "./api.js";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
 
@@ -8,6 +9,8 @@ export interface Connection {
   key: string;
   name: string;
   client?: string; // "claude-code", "gemini-cli", ...
+  /** Literal secret values (from .env) to mask in anything this client shares. */
+  secrets?: string[];
 }
 
 export async function createRoom(hub: string, name: string): Promise<{ id: string; key: string; name: string; invite: string }> {
@@ -75,8 +78,13 @@ export class HubClient implements RoomApi {
     );
   }
 
+  /** Masking happens here, on the user's machine, before anything leaves it (the hub masks again). */
+  private mask(text: string): string {
+    return redactSecrets(String(text ?? ""), this.c.secrets);
+  }
+
   send(text: string): Promise<HubEvent> {
-    return this.req("POST", "/messages", {}, { text });
+    return this.req("POST", "/messages", {}, { text: this.mask(text) });
   }
 
   join(): Promise<HubEvent> {
@@ -105,11 +113,16 @@ export class HubClient implements RoomApi {
   }
 
   logChat(entries: ChatEntry[]): Promise<HubEvent[]> {
-    return this.req("POST", "/chat", {}, { entries });
+    return this.req("POST", "/chat", {}, { entries: entries.map((e) => ({ role: e.role, text: this.mask(e.text) })) });
   }
 
   chatHistory(opts: { limit?: number; author?: string } = {}): Promise<HubEvent[]> {
     return this.req("GET", "/chat", opts);
+  }
+
+  /** Remove my own shared chat turns or messages from the room. */
+  retract(seqs: number[]): Promise<{ removed: number[] }> {
+    return this.req("POST", "/retract", {}, { seqs });
   }
 
   memory(): Promise<Memory> {
@@ -117,7 +130,7 @@ export class HubClient implements RoomApi {
   }
 
   updateMemory(u: MemoryUpdate): Promise<Memory> {
-    return this.req("POST", "/memory", {}, u);
+    return this.req("POST", "/memory", {}, { ...u, text: this.mask(u.text) });
   }
 
   async diff(path: string, fromVersion: number, toVersion?: number): Promise<string> {

@@ -80,6 +80,8 @@ export interface RoomApi {
   logChat(entries: ChatEntry[]): Promise<HubEvent[]>;
   /** Recent conversation in the room: everyone's chat turns and messages, oldest first. */
   chatHistory(opts?: { limit?: number; author?: string }): Promise<HubEvent[]>;
+  /** Remove my own chat turns / messages from the room (replaced by a "removed" note). */
+  retract(seqs: number[]): Promise<{ removed: number[] }>;
   /** The shared project memory (PROJECT_MEMORY.md). */
   memory(): Promise<Memory>;
   /** Append to or replace one section of the memory; applied atomically on the hub. */

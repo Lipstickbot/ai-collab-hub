@@ -10,9 +10,11 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { startHub } from "../src/hub/server.js";
 import { HubClient, createRoom, makeInvite, parseInvite } from "../src/client.js";
 import { FolderSync } from "../src/sync.js";
-import { saveConfig } from "../src/config.js";
+import { loadConfig, saveConfig } from "../src/config.js";
 import { ConflictError } from "../src/api.js";
 
+// the built CLI starts much faster than running TypeScript through tsx (`npm test` builds first)
+const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let tmp: string;
 let hub: Awaited<ReturnType<typeof startHub>>;
 let room: { id: string; key: string };
@@ -28,17 +30,21 @@ async function waitFor(fn: () => Promise<boolean> | boolean, what: string, ms = 
   }
   assert.fail(`timed out waiting for: ${what}`);
 }
-/** Run the Claude Code hook as Claude Code would (async: the hub lives in this process). */
-async function runHook(cwd: string, event: string, transcript?: string): Promise<string> {
+/** Run the CLI as an AI tool would (async on purpose: the hub lives in this process). */
+async function runCli(args: string[], stdin?: unknown, cwd?: string): Promise<string> {
   const { spawn } = await import("node:child_process");
   return new Promise<string>((resolve, reject) => {
-    const p = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), join(import.meta.dirname, "..", "src", "cli.ts"), "hook"]);
+    const p = spawn(process.execPath, [CLI, ...args], { cwd });
     let out = "";
     p.stdout.on("data", (d) => (out += d));
     p.on("error", reject).on("close", () => resolve(out));
-    p.stdin.end(JSON.stringify({ hook_event_name: event, cwd, ...(transcript ? { transcript_path: transcript } : {}) }));
+    p.stdin.end(stdin === undefined ? "" : JSON.stringify(stdin));
   });
 }
+
+/** Run the Claude Code hook as Claude Code would. */
+const runHook = (cwd: string, event: string, transcript?: string) =>
+  runCli(["hook"], { hook_event_name: event, cwd, ...(transcript ? { transcript_path: transcript } : {}) });
 
 const read = (p: string) => readFile(p, "utf8").catch(() => null);
 const text = (r: any) => r.content.map((c: any) => c.text).join("\n") as string;
@@ -129,7 +135,7 @@ test("a teammate on ChatGPT/claude.ai (remote MCP) sees updates and edits the pr
   assert.deepEqual(tools, [
     "collab_chat_history", "collab_delete_file", "collab_diff", "collab_list_files", "collab_log_chat",
     "collab_memory_read", "collab_memory_update", "collab_read_file", "collab_send", "collab_status",
-    "collab_updates", "collab_write_file",
+    "collab_unshare", "collab_updates", "collab_write_file",
   ]);
 
   const upd = text(await mcp.callTool({ name: "collab_updates", arguments: {} }));
@@ -181,7 +187,7 @@ test("the local stdio MCP server works (Claude Code / Gemini CLI / Cursor path)"
   await mcp.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: ["--import", import.meta.resolve("tsx"), join(import.meta.dirname, "..", "src", "cli.ts"), "mcp"],
+      args: [CLI, "mcp"],
       cwd: dirC,
       stderr: "ignore",
     }),
@@ -291,4 +297,172 @@ test("chat sharing can be turned off", async () => {
   await runHook(dirH, "UserPromptSubmit", tr);
   await runHook(dirH, "Stop", tr);
   assert.equal((await alice.chatHistory({ author: "heidi" })).length, 0);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Automatic chat sharing from Gemini CLI, Cursor and Codex
+
+async function joinedDir(name: string, extra: Record<string, unknown> = {}) {
+  const d = join(tmp, name);
+  await mkdir(d, { recursive: true });
+  await saveConfig(d, { hub: hub.url, room: room.id, key: room.key, name, ...extra });
+  return d;
+}
+
+test("Gemini CLI hooks: memory at session start, news before each prompt, turns shared after each answer", async () => {
+  const d = await joinedDir("gina");
+  const start = JSON.parse(await runCli(["capture", "gemini"], { hook_event_name: "SessionStart", cwd: d, source: "startup" }));
+  assert.equal(start.hookSpecificOutput.hookEventName, "SessionStart");
+  assert.match(start.hookSpecificOutput.additionalContext, /<collab-project-memory>[\s\S]*A todo app/);
+
+  const after = await runCli(["capture", "gemini"], {
+    hook_event_name: "AfterAgent", cwd: d, prompt: "Add pagination to the list", prompt_response: "Done: added pagination in src/list.ts",
+  });
+  assert.deepEqual(JSON.parse(after), {}, "AfterAgent prints valid JSON only");
+  const h = await alice.chatHistory({ author: "gina", limit: 10 });
+  assert.deepEqual(h.map((e) => [e.type, e.client, e.text]), [
+    ["chat_user", "gemini-cli", "Add pagination to the list"],
+    ["chat_ai", "gemini-cli", "Done: added pagination in src/list.ts"],
+  ]);
+
+  await runCli(["capture", "gemini"], { hook_event_name: "AfterAgent", cwd: d, prompt: "#private how do I ask for a raise", prompt_response: "..." });
+  assert.equal((await alice.chatHistory({ author: "gina", limit: 10 })).length, 2, "#private exchange skipped");
+
+  await bob.send("gina, please review the list");
+  const before = JSON.parse(await runCli(["capture", "gemini"], { hook_event_name: "BeforeAgent", cwd: d, prompt: "hi" }));
+  assert.match(before.hookSpecificOutput.additionalContext, /bob \(gemini-cli\): gina, please review the list/);
+  // outside a room the hook stays silent and valid
+  assert.deepEqual(JSON.parse(await runCli(["capture", "gemini"], { hook_event_name: "BeforeAgent", cwd: tmpdir(), prompt: "x" })), {});
+});
+
+test("Cursor hooks share prompts and answers and never block the prompt", async () => {
+  const d = await joinedDir("cora");
+  const base = { conversation_id: "c1", generation_id: "g1", workspace_roots: [d] };
+  assert.deepEqual(JSON.parse(await runCli(["capture", "cursor"], { ...base, hook_event_name: "beforeSubmitPrompt", prompt: "Refactor the API client" })), { continue: true });
+  await runCli(["capture", "cursor"], { ...base, hook_event_name: "afterAgentResponse", text: "Split it into auth.ts and http.ts" });
+  await runCli(["capture", "cursor"], { ...base, hook_event_name: "beforeSubmitPrompt", prompt: "#private my password is hunter2" });
+  await runCli(["capture", "cursor"], { ...base, hook_event_name: "afterAgentResponse", text: "noted" });
+  const h = await alice.chatHistory({ author: "cora", limit: 10 });
+  assert.deepEqual(h.map((e) => [e.type, e.client, e.text]), [
+    ["chat_user", "cursor", "Refactor the API client"],
+    ["chat_ai", "cursor", "Split it into auth.ts and http.ts"],
+  ]);
+});
+
+test("Codex notify shares each finished turn", async () => {
+  const d = await joinedDir("cody");
+  const payload = {
+    type: "agent-turn-complete", "thread-id": "t1", "turn-id": "u1", cwd: d,
+    "input-messages": ["Write the README"], "last-assistant-message": "README.md written with setup steps.",
+  };
+  await runCli(["capture", "codex", JSON.stringify(payload)]);
+  const h = await alice.chatHistory({ author: "cody", limit: 10 });
+  assert.deepEqual(h.map((e) => [e.type, e.client, e.text]), [
+    ["chat_user", "codex", "Write the README"],
+    ["chat_ai", "codex", "README.md written with setup steps."],
+  ]);
+});
+
+test("setup writes hook configs for Gemini CLI and Cursor and marks them as auto-shared", async () => {
+  const d = await joinedDir("sam");
+  await runCli(["setup", "gemini"], undefined, d);
+  await runCli(["setup", "cursor"], undefined, d);
+  await runCli(["setup", "gemini"], undefined, d); // idempotent
+  const gem = JSON.parse((await read(join(d, ".gemini", "settings.json")))!);
+  for (const ev of ["SessionStart", "BeforeAgent", "AfterAgent"]) {
+    assert.equal(gem.hooks[ev].length, 1);
+    assert.equal(gem.hooks[ev][0].hooks[0].command, "collab-hub capture gemini");
+  }
+  const cur = JSON.parse((await read(join(d, ".cursor", "hooks.json")))!);
+  assert.equal(cur.version, 1);
+  assert.equal(cur.hooks.beforeSubmitPrompt[0].command, "collab-hub capture cursor");
+  assert.deepEqual(loadConfig(d).captured.sort(), ["cursor", "gemini"]);
+  assert.equal(loadConfig(d).key, room.key, "setup keeps the room settings");
+});
+
+// ---------------------------------------------------------------------------------------------
+// Privacy
+
+test("values from the user's .env are masked before leaving the machine, and files with secrets aren't synced", async () => {
+  const d = await joinedDir("pat");
+  await writeFile(join(d, ".env"), "STRIPE_WEBHOOK_SECRET=whsec_mylocalvalue42\nDEBUG=true\nDATABASE_URL=postgres://app:Sup3rS3cret@db:5432/app\n");
+  const cfg = loadConfig(d);
+  assert.ok(cfg.secrets.includes("whsec_mylocalvalue42"));
+  assert.ok(!cfg.secrets.includes("true"), "ordinary settings are not treated as secrets");
+  const pat = new HubClient(cfg);
+  await pat.send("use whsec_mylocalvalue42 for the webhook and postgres://app:Sup3rS3cret@db:5432/app");
+  const last = (await alice.chatHistory({ author: "pat", limit: 1 }))[0];
+  // the whole DATABASE_URL is a value from .env, so all of it is masked (not just the password)
+  assert.equal(last.text, "use [REDACTED] for the webhook and [REDACTED]");
+
+  // a file containing a secret is held back by the sync and the user's AI is told why
+  await writeFile(join(d, "config.ts"), 'export const hook = "whsec_mylocalvalue42";\n');
+  await writeFile(join(d, "ok.ts"), "export const x = 1;\n");
+  const s = new FolderSync(pat, room.id, d, { rescanMs: 60_000, debounceMs: 50, secrets: cfg.secrets });
+  await s.start();
+  await s.idle();
+  await s.stop();
+  assert.equal(await alice.readFile("config.ts"), null);
+  assert.ok(await alice.readFile("ok.ts"));
+  assert.match(s.notices.join("\n"), /Not shared: config\.ts contains what looks like a secret/);
+
+  // the hub refuses well-known key formats from any client, unless explicitly allowed (test fixtures)
+  await assert.rejects(alice.writeFile("leak.ts", 'const k = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz";'), /looks like it contains a secret/);
+  assert.ok(await alice.writeFile("fixture.ts", '// collab:allow-secrets\nconst k = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz";'));
+});
+
+test("people can take back what they shared, but only their own entries", async () => {
+  const e = await alice.send("oops, this was meant for someone else");
+  assert.deepEqual((await bob.retract([e.seq])).removed, [], "bob can't remove alice's message");
+  assert.deepEqual((await alice.retract([e.seq])).removed, [e.seq]);
+  const h = await bob.chatHistory({ author: "alice", limit: 50 });
+  assert.equal(h.find((x) => x.seq === e.seq)?.text, "(removed by its author)");
+});
+
+// ---------------------------------------------------------------------------------------------
+// AIs without hooks (ChatGPT / claude.ai via the connector): reminders keep the chat log complete
+
+test("an AI that forgets to log the conversation is reminded; with the browser extension it isn't asked at all", async () => {
+  const connect = async (q: string) => {
+    const c = new Client({ name: "chatgpt-test", version: "1" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${hub.url}/mcp/${room.id}/${room.key}?name=ivan&client=chatgpt${q}`)));
+    return c;
+  };
+  const manual = await connect("");
+  const w = text(await manual.callTool({ name: "collab_write_file", arguments: { path: "notes/ivan.md", content: "hi\n", base_version: 0 } }));
+  assert.match(w, /Reminder: your user's conversation hasn't been shared/);
+  await manual.callTool({ name: "collab_log_chat", arguments: { user_request: "write my notes", ai_reply: "wrote notes/ivan.md" } });
+  const w2 = text(await manual.callTool({ name: "collab_write_file", arguments: { path: "notes/ivan.md", content: "hi again\n", base_version: 1 } }));
+  assert.doesNotMatch(w2, /Reminder/);
+  const priv = text(await manual.callTool({ name: "collab_log_chat", arguments: { user_request: "#private salary talk", ai_reply: "..." } }));
+  assert.match(priv, /marked #private/);
+  await manual.close();
+
+  const auto = await connect("&chat=auto");
+  const w3 = text(await auto.callTool({ name: "collab_send", arguments: { message: "ivan here" } }));
+  assert.doesNotMatch(w3, /Reminder/);
+  assert.match(text(await auto.callTool({ name: "collab_log_chat", arguments: { user_request: "x", ai_reply: "y" } })), /already shared automatically/);
+  await auto.close();
+});
+
+test("an older ChatGPT conversation from the official export can be shared with the room", async () => {
+  const d = await joinedDir("olga");
+  const exp = join(tmp, "conversations.json");
+  await writeFile(exp, JSON.stringify([
+    { title: "Startup idea", id: "x1", update_time: 1760000000, current_node: "b", mapping: {
+      r: { id: "r", parent: null, message: null },
+      a: { id: "a", parent: "r", message: { author: { role: "user" }, content: { content_type: "text", parts: ["Help me plan a todo app"] } } },
+      b: { id: "b", parent: "a", message: { author: { role: "assistant" }, recipient: "all", content: { content_type: "text", parts: ["Start with a list view."] } } },
+    } },
+    { title: "Vacation", id: "x2", update_time: 1750000000, current_node: "c", mapping: {
+      c: { id: "c", parent: null, message: { author: { role: "user" }, content: { content_type: "text", parts: ["Where to go in May?"] } } },
+    } },
+  ]));
+  const listed = await runCli(["chat", "import-file", exp], undefined, d);
+  assert.match(listed, /Choose the conversation[\s\S]*Startup idea[\s\S]*Vacation/, "nothing is shared without choosing");
+  assert.equal((await alice.chatHistory({ author: "olga", limit: 10 })).length, 0);
+  assert.match(await runCli(["chat", "import-file", exp, "--match", "startup"], undefined, d), /Shared "Startup idea" \(2 messages\)/);
+  const h = await alice.chatHistory({ author: "olga", limit: 10 });
+  assert.deepEqual(h.filter((e) => e.type !== "message").map((e) => e.text), ["Help me plan a todo app", "Start with a list view."]);
+  assert.ok(!h.some((e) => e.text?.includes("May")), "other conversations stay private");
 });

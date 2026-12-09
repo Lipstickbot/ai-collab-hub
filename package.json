@@ -1,13 +1,13 @@
 {
   "name": "ai-collab-hub",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Connect several AI chats (Claude, ChatGPT, Gemini, Cursor...) to one shared, live project room via MCP.",
   "main": "dist/cli.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/copy-extension-lib.mjs",
     "dev": "tsx src/cli.ts",
-    "test": "tsx --test test/unit.test.ts test/e2e.test.ts",
-    "prepare": "tsc"
+    "test": "npm run build && tsx --test test/unit.test.ts test/e2e.test.ts test/extension.test.ts",
+    "prepare": "npm run build"
   },
   "keywords": [
     "mcp",
@@ -34,7 +34,9 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "extension",
+    "README.md",
+    "README.ru.md"
   ],
   "engines": {
     "node": ">=22.13"

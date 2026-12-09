@@ -24,7 +24,7 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
 
   let sync: FolderSync | undefined;
   if (opts.sync) {
-    sync = new FolderSync(api, cfg.room, cfg.root, { log });
+    sync = new FolderSync(api, cfg.room, cfg.root, { log, secrets: cfg.secrets });
     sync.start().catch((e) => log(`sync failed to start: ${e?.message ?? e}`));
   }
 
@@ -34,6 +34,8 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
     takeNotices: () => (sync ? sync.notices.splice(0) : []),
     memoryOnFirstUpdate: true,
     shareChat: cfg.shareChat,
+    // hooks set up by `collab-hub setup` share the chat of these clients automatically
+    autoChat: () => !!conn.client && cfg.captured.some((k) => conn.client!.toLowerCase().includes(k)),
   };
   const server = new McpServer({ name: "ai-collab-hub", version: VERSION }, { instructions: serverInstructions(api, toolOpts) });
   registerCollabTools(server, api, toolOpts);

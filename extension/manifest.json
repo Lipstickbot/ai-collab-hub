@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "ai-collab-hub: share AI chats with your team",
+  "short_name": "ai-collab-hub",
+  "version": "0.4.0",
+  "description": "Share a ChatGPT, Claude or Gemini conversation with your ai-collab-hub room, so teammates and their AIs can continue where you stopped.",
+  "permissions": ["storage"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "ai-collab-hub" },
+  "content_scripts": [
+    {
+      "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*", "https://claude.ai/*", "https://gemini.google.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

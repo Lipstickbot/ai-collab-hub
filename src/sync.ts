@@ -9,7 +9,8 @@ import { watch, type FSWatcher } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type { HubEvent, RoomApi } from "./api.js";
-import { ConflictError, MAX_FILE_BYTES, sha256 } from "./api.js";
+import { ConflictError, HubError, MAX_FILE_BYTES, sha256 } from "./api.js";
+import { findSecretsInFile } from "./redact.js";
 import { Ignore } from "./ignore.js";
 
 interface Entry { version: number; sha: string }
@@ -20,6 +21,8 @@ export interface SyncOptions {
   /** Full rescan interval as a safety net for missed watcher events (ms). Default 15000. */
   rescanMs?: number;
   debounceMs?: number;
+  /** Secret values from the user's .env: files containing them are never uploaded. */
+  secrets?: string[];
 }
 
 /** The subset of RoomApi the sync agent needs, with long-poll cancellation. */
@@ -35,6 +38,7 @@ export class FolderSync {
   private abort = new AbortController();
   private rescanTimer?: NodeJS.Timeout;
   private skipped = new Set<string>();
+  private blocked = new Map<string, string>(); // path -> sha of the version held back because of a secret
   /** Human-readable notes about conflicts etc., drained by the MCP server into collab_updates. */
   readonly notices: string[] = [];
   private log: (m: string) => void;
@@ -180,13 +184,31 @@ export class FolderSync {
     this.log(`↓ ${rel} v${f.version} (${f.updatedBy})`);
   }
 
+  private holdBack(rel: string, sha: string, why: string) {
+    if (this.blocked.get(rel) === sha) return;
+    this.blocked.set(rel, sha);
+    this.notices.push(why);
+    this.log(why);
+  }
+
   private async upload(rel: string, local: { content: string; sha: string }) {
+    const found = findSecretsInFile(local.content, this.opts.secrets);
+    if (found.length) {
+      return this.holdBack(
+        rel,
+        local.sha,
+        `Not shared: ${rel} contains what looks like a secret (${found.join(", ")}). Move it to .env (never synced) ` +
+          `or, if it's a fake/test value, add a "collab:allow-secrets" comment to the file.`,
+      );
+    }
+    this.blocked.delete(rel);
     const base = this.state.files[rel]?.version ?? 0;
     try {
       const m = await this.api.writeFile(rel, local.content, { baseVersion: base });
       this.state.files[rel] = { version: m.version, sha: m.sha };
       this.log(`↑ ${rel} v${m.version}`);
     } catch (e) {
+      if (e instanceof HubError && e.status === 422) return this.holdBack(rel, local.sha, `Not shared: ${e.message}`);
       if (!(e instanceof ConflictError)) throw e;
       // someone else changed it first: take theirs, keep ours aside
       await this.download(rel, local);

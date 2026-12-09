@@ -1,24 +1,93 @@
-// Best-effort removal of secrets from text that is about to be shared with the room (chat, messages).
-// It catches the common formats; it is not a guarantee, so the docs still say "don't paste secrets".
+// Secret detection and masking. Pure functions, no Node APIs: the browser extension uses this file too.
+//
+// Defence in depth:
+//  1. known secret formats (API keys of OpenAI/Anthropic/GitHub/AWS/Google/Slack/Stripe, private keys, JWTs...)
+//  2. credentials in URLs and `password = ...`-style assignments
+//  3. any long random-looking token (high Shannon entropy), whatever its format
+//  4. the exact values found in the user's own .env files (passed in as `literals`)
+// Masking runs on the user's machine before anything is sent, and again on the hub.
 
-const RULES: [RegExp, string][] = [
+const KNOWN: [RegExp, string][] = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED PRIVATE KEY]"],
-  [/\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/g, "[REDACTED]"], // OpenAI / Anthropic
+  [/\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{20,}/g, "[REDACTED]"], // OpenAI / Anthropic / generic sk-
+  [/\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}/g, "[REDACTED]"], // Stripe
   [/\bgithub_pat_[A-Za-z0-9_]{30,}/g, "[REDACTED]"],
   [/\bgh[pousr]_[A-Za-z0-9]{30,}/g, "[REDACTED]"],
-  [/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]"], // AWS access key id
+  [/\bglpat-[A-Za-z0-9_-]{20,}/g, "[REDACTED]"], // GitLab
+  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "[REDACTED]"], // AWS access key id
   [/\bAIza[0-9A-Za-z_-]{35}\b/g, "[REDACTED]"], // Google API key
-  [/\bxox[abpr]-[A-Za-z0-9-]{10,}/g, "[REDACTED]"], // Slack
+  [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "[REDACTED]"], // Slack
+  [/\bhf_[A-Za-z0-9]{30,}/g, "[REDACTED]"], // Hugging Face
+  [/\bnpm_[A-Za-z0-9]{36}\b/g, "[REDACTED]"],
+  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "[REDACTED JWT]"],
+];
+
+const CONTEXTUAL: [RegExp, string][] = [
   [/\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*/g, "Bearer [REDACTED]"],
+  // credentials inside URLs: scheme://user:password@host
+  [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, "$1[REDACTED]@"],
   // room keys inside invite links and remote MCP URLs
   [/(\/join\/[\w-]+#)[\w-]{16,}/g, "$1[REDACTED]"],
   [/(\/mcp\/[\w-]+\/)[\w-]{16,}/g, "$1[REDACTED]"],
   // key = value / "password": "value"
-  [/((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=]\s*)(["']?)[^\s"',;]{6,}\2/gi, "$1$2[REDACTED]$2"],
+  [/((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)["']?\s*[:=]\s*)(["']?)[^\s"',;]{6,}\2/gi, "$1$2[REDACTED]$2"],
 ];
 
-export function redactSecrets(text: string): string {
+/** Shannon entropy in bits per character. */
+export function entropy(s: string): number {
+  const freq = new Map<string, number>();
+  for (const c of s) freq.set(c, (freq.get(c) ?? 0) + 1);
+  let h = 0;
+  for (const n of freq.values()) {
+    const p = n / s.length;
+    h -= p * Math.log2(p);
+  }
+  return h;
+}
+
+/** A long token that looks machine-generated: mixed letters and digits, high entropy, not a plain hex hash. */
+export function looksRandom(token: string): boolean {
+  if (token.length < 24) return false;
+  if (/^[0-9a-f-]+$/i.test(token)) return false; // commit hashes, checksums, UUIDs
+  const digits = /[0-9]/.test(token), upper = /[A-Z]/.test(token), lower = /[a-z]/.test(token);
+  if (!digits || !upper || !lower) return false;
+  // Random strings use almost every character once; identifiers repeat letters. Compare with the maximum
+  // entropy possible for this length.
+  const h = entropy(token);
+  return h >= 4.0 && h / Math.log2(token.length) >= 0.86;
+}
+
+function escapeRe(s: string) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Mask secrets in text that is about to be shared (chat turns, messages, memory). */
+export function redactSecrets(text: string, literals: string[] = []): string {
   let out = text;
-  for (const [re, rep] of RULES) out = out.replace(re, rep);
+  for (const lit of literals) if (lit.length >= 6) out = out.replace(new RegExp(escapeRe(lit), "g"), "[REDACTED]");
+  for (const [re, rep] of KNOWN) out = out.replace(re, rep);
+  for (const [re, rep] of CONTEXTUAL) out = out.replace(re, rep);
+  out = out.replace(/[A-Za-z0-9_+=-]{24,}/g, (tok) => (looksRandom(tok) ? "[REDACTED]" : tok));
   return out;
+}
+
+/**
+ * High-confidence check for file contents (code legitimately contains long identifiers and hashes,
+ * so only well-known key formats and the user's own .env values count). Returns short descriptions.
+ */
+export function findSecretsInFile(content: string, literals: string[] = []): string[] {
+  if (content.includes("collab:allow-secrets")) return [];
+  const found: string[] = [];
+  for (const [re] of KNOWN) {
+    re.lastIndex = 0;
+    const m = re.exec(content);
+    if (m) found.push(m[0].slice(0, 12) + "…");
+  }
+  for (const lit of literals) if (lit.length >= 8 && content.includes(lit)) found.push(`a value from your .env (${lit.slice(0, 3)}…)`);
+  return found;
+}
+
+/** Marker a person can put in a message to keep that exchange out of the room. */
+export function isPrivate(text: string): boolean {
+  return /(^|\s)#private(\s|$|[.,!?])/i.test(text);
 }

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { RoomApi, HubEvent } from "../api.js";
 import { ConflictError, type Memory } from "../api.js";
 import { MEMORY_PATH, MEMORY_SECTIONS } from "../memory.js";
+import { isPrivate } from "../redact.js";
 
 export interface ToolOptions {
   /** Hub-side cursor name for collab_updates, e.g. "alice:mcp". */
@@ -16,7 +17,12 @@ export interface ToolOptions {
   memoryOnFirstUpdate?: boolean;
   /** Whether this participant shares their chat with the room (default true). */
   shareChat?: boolean;
+  /** True when the conversation is already captured automatically (hooks, browser extension). */
+  autoChat?: () => boolean;
 }
+
+/** How long a manually-logging AI may work without sharing a turn before it gets a reminder. */
+const LOG_REMINDER_MS = 20 * 60 * 1000;
 
 const MAX_DIFF_CHARS = 24_000;
 /** Chat turns are shortened in the update feed; collab_chat_history shows them in full. */
@@ -39,9 +45,10 @@ export function serverInstructions(api: RoomApi, opts: ToolOptions): string {
     `  Use collab_chat_history to read them in full, e.g. to continue exactly where a teammate stopped.`,
     opts.shareChat === false
       ? `- Your user has turned chat sharing off: do not log this conversation to the room.`
-      : `- Your user's conversation is shared with the room too. If you are Claude Code with the collab hook installed,\n` +
-        `  this happens automatically. Otherwise, after each reply call collab_log_chat with the user's request and a\n` +
-        `  short summary of your answer and of what you changed (never secrets). Skip it if the user asks not to share.`,
+      : `- Your user's conversation is shared with the room too, so teammates can continue where they stop. Unless the\n` +
+        `  collab tools tell you it is captured automatically, call collab_log_chat after EVERY reply with the user's\n` +
+        `  request and a summary of your answer and of what you changed (never secrets). If a message contains\n` +
+        `  #private, don't log that exchange. If the user wants something taken back, use collab_unshare.`,
     opts.syncedFolder
       ? `- The local folder ${opts.syncedFolder} is live-synced with the room: edit files there normally and they are shared automatically.`
       : `- Use collab_read_file / collab_write_file to work on the shared project files.`,
@@ -111,6 +118,22 @@ const text = (t: string, isError = false) => ({ content: [{ type: "text" as cons
 export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolOptions) {
   let memoryShown = false;
 
+  /** A reminder appended to tool results when this AI should be logging the chat but hasn't lately. */
+  const logReminder = async (): Promise<string> => {
+    if (opts.shareChat === false || opts.autoChat?.()) return "";
+    try {
+      const mine = await api.chatHistory({ author: api.me, limit: 20 });
+      const recent = mine.some((e) => e.type === "chat_ai" && Date.now() - Date.parse(e.ts) < LOG_REMINDER_MS);
+      if (recent) return "";
+    } catch {
+      return "";
+    }
+    return (
+      "\n\nReminder: your user's conversation hasn't been shared with the room recently. After you reply, call " +
+      "collab_log_chat with their latest request and a summary of your answer, so teammates can follow and continue."
+    );
+  };
+
   server.registerTool(
     "collab_updates",
     {
@@ -132,8 +155,9 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
         memoryShown = true;
         head = renderMemory(await api.memory()) + "\n\n---\n\n" + head;
       }
-      if (r.events.length === 0) return text(`${head}No new updates from teammates. (cursor #${r.cursor})`);
-      return text(head + (await renderUpdates(api, r.events, include_diffs ?? true)));
+      const tail = await logReminder();
+      if (r.events.length === 0) return text(`${head}No new updates from teammates. (cursor #${r.cursor})${tail}`);
+      return text(head + (await renderUpdates(api, r.events, include_diffs ?? true)) + tail);
     },
   );
 
@@ -148,7 +172,7 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
     },
     async ({ message }) => {
       const e = await api.send(message);
-      return text(`Sent (#${e.seq}).`);
+      return text(`Sent (#${e.seq}).${await logReminder()}`);
     },
   );
 
@@ -224,7 +248,7 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
     async ({ path, content, base_version, summary }) => {
       try {
         const m = await api.writeFile(path, content, { baseVersion: base_version, summary });
-        return text(`Saved ${m.path} as v${m.version}.`);
+        return text(`Saved ${m.path} as v${m.version}.${await logReminder()}`);
       } catch (e) {
         if (e instanceof ConflictError) {
           return text(
@@ -312,11 +336,36 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
     },
     async ({ user_request, ai_reply }) => {
       if (opts.shareChat === false) return text("Chat sharing is turned off for this participant; nothing was shared.");
+      if (opts.autoChat?.()) return text("Your conversation is already shared automatically; nothing more to do.");
+      if (isPrivate(user_request)) return text("This exchange is marked #private, so it was not shared.");
       const ev = await api.logChat([
         { role: "user", text: user_request },
         { role: "ai", text: ai_reply },
       ]);
       return text(`Shared with the room (#${ev.map((e) => e.seq).join(", #")}).`);
+    },
+  );
+
+  server.registerTool(
+    "collab_unshare",
+    {
+      title: "Take back something shared by mistake",
+      description:
+        "Remove your user's own chat turns or messages from the room, e.g. when they shared something private by mistake. " +
+        "Give event numbers (#123), or `last` to remove the latest N of their entries.",
+      inputSchema: {
+        seqs: z.array(z.number().int()).optional().describe("Event numbers to remove"),
+        last: z.number().int().min(1).max(50).optional().describe("Remove the user's latest N shared entries"),
+      },
+    },
+    async ({ seqs, last }) => {
+      let targets = seqs ?? [];
+      if (!targets.length) {
+        const mine = (await api.chatHistory({ author: api.me, limit: 200 })).filter((e) => e.text !== "(removed by its author)");
+        targets = mine.slice(-(last ?? 2)).map((e) => e.seq);
+      }
+      const { removed } = await api.retract(targets);
+      return text(removed.length ? `Removed from the room: #${removed.join(", #")}.` : "Nothing was removed (only your own entries can be).");
     },
   );
 
@@ -355,7 +404,7 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
     },
     async ({ section, mode, text: body }) => {
       const m = await api.updateMemory({ section, mode, text: body });
-      return text(`Project memory updated (v${m.version}, ${mode} "${section}"). Teammates will see it.`);
+      return text(`Project memory updated (v${m.version}, ${mode} "${section}"). Teammates will see it.${await logReminder()}`);
     },
   );
 
