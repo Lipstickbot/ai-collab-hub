@@ -57,7 +57,8 @@ and the AI's internal reasoning are left out. Wherever the AI tool allows it, sh
 | ChatGPT, claude.ai, Gemini in the browser | the [browser extension](extension/README.md): click the badge on a chat to connect it | connecting a chat shares its whole history; or `collab-hub chat import-file` with the official data export |
 | any other MCP client | the AI calls `collab_log_chat` after each reply, and the hub reminds it if it hasn't for a while | `save_context` prompt |
 
-`collab-hub setup <client>` installs the hooks. Teammates' AIs see new turns in `collab_updates` and read them
+`collab-hub setup <client>` installs the hooks. Gemini CLI runs project hooks only in folders you trust, so
+answer yes if it asks. Teammates' AIs see new turns in `collab_updates` and read them
 in full with `collab_chat_history`. Claude Code and Gemini CLI also get them in context automatically.
 
 ### Privacy
@@ -229,6 +230,7 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 npm install
 npm test          # unit + end-to-end tests: hub, syncing folders, remote and local MCP clients, hooks of
                   # every AI tool, and the browser extension in real Chromium (skipped without Playwright)
+npm run test:real # runs the real `claude` CLI against a scripted local model: hooks, MCP server, chat sharing
 npm run build
 npm run dev -- serve
 ```

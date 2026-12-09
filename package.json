@@ -7,7 +7,8 @@
     "build": "tsc && node scripts/copy-extension-lib.mjs",
     "dev": "tsx src/cli.ts",
     "test": "npm run build && tsx --test test/unit.test.ts test/e2e.test.ts test/extension.test.ts",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "test:real": "npm run build && tsx --test test/real-claude-code.test.ts"
   },
   "keywords": [
     "mcp",

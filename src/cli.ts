@@ -378,7 +378,8 @@ async function setup(client: string | undefined, command: string, dir?: string) 
       console.log(
         `Gemini CLI configured in .gemini/settings.json:\n  MCP server "collab" (tools + live folder sync)\n` +
           `  hooks: project memory at session start, teammates' news before each prompt, your chat shared after each answer\n` +
-          `Restart gemini in ${root}.`,
+          `Restart gemini in ${root}. If Gemini asks whether you trust this folder, answer yes: Gemini runs\n` +
+          `project hooks only in trusted folders (it also shows a one-time notice listing them).`,
       );
       return;
     case "cursor":

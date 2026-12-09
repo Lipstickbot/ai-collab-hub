@@ -62,7 +62,8 @@ collab-hub setup claude-code    # или gemini | cursor | claude-desktop | code
 | ChatGPT, claude.ai, Gemini в браузере | [расширение для браузера](extension/README.md): щелчок по значку на странице чата | при подключении чата уходит вся его история; или `collab-hub chat import-file` с официальной выгрузкой |
 | другие MCP-клиенты | ИИ вызывает `collab_log_chat`, сервер напоминает, если ИИ забыл | промпт `save_context` |
 
-Хуки ставит `collab-hub setup <клиент>`.
+Хуки ставит `collab-hub setup <клиент>`. Gemini CLI запускает хуки только в доверенных папках: если он
+спросит, доверяете ли вы папке, ответьте «да».
 
 ### Приватность
 
