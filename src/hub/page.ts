@@ -2,36 +2,45 @@
 // connect each AI. The key stays in the URL fragment and is only read by the browser, never sent in the URL.
 
 import { RUN } from "../version.js";
+import { FAVICON, markSvg } from "../brand.js";
 
 export function joinPage(room: string, baseUrl: string): string {
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ai-collab-hub room</title>
+<link rel="icon" href="${FAVICON}">
 <style>
-  :root { color-scheme: light dark; --b: #8884; --soft: #8881; --accent: #2457c5; }
-  body { font: 15px/1.5 system-ui, sans-serif; max-width: 980px; margin: 1.5rem auto; padding: 0 1rem; }
+  :root { color-scheme: light dark; --b: #8884; --soft: #8881; --accent: #e8366f; }
+  .brand { display: flex; align-items: center; gap: .5rem; font-weight: 650; letter-spacing: -.01em; margin-bottom: .75rem; }
+  .brand a { color: inherit; text-decoration: none; }
+  body { font: 15px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 980px; margin: 1.5rem auto; padding: 0 1rem; }
   code, pre { font: 13px ui-monospace, monospace; }
-  pre { background: var(--soft); border: 1px solid var(--b); border-radius: 6px; padding: .75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
-  h1 { font-size: 1.35rem; margin: 0; } h2 { margin-top: 1.5rem; font-size: 1.05rem; }
+  pre { background: var(--soft); border: 1px solid var(--b); border-radius: 10px; padding: .75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+  h1 { font-size: 1.45rem; margin: 0; letter-spacing: -.02em; } h2 { margin-top: 1.5rem; font-size: 1.05rem; }
   header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
   .muted, .meta { opacity: .65; font-size: 13px; }
   nav { display: flex; gap: .25rem; margin: 1rem 0; border-bottom: 1px solid var(--b); }
   nav button { font: inherit; background: none; border: 0; padding: .5rem .9rem; cursor: pointer; border-bottom: 2px solid transparent; color: inherit; }
   nav button[aria-selected="true"] { border-color: var(--accent); font-weight: 600; }
   .panel[hidden] { display: none; }
-  #feed { border: 1px solid var(--b); border-radius: 6px; padding: .5rem .75rem; height: 55vh; overflow-y: auto; }
+  #feed { border: 1px solid var(--b); border-radius: 12px; padding: .5rem .75rem; height: 55vh; overflow-y: auto; }
   .ev { padding: .3rem 0; border-bottom: 1px solid #8882; white-space: pre-wrap; }
   .ev.chat_ai { padding-left: 1rem; } .ev.file_put .t, .ev.file_delete .t { font-family: ui-monospace, monospace; font-size: 13px; }
   form { display: flex; gap: .5rem; margin-top: .5rem; flex-wrap: wrap; }
-  input { font: inherit; padding: .35rem .5rem; } #msg { flex: 1; min-width: 12rem; }
-  button.act { font: inherit; padding: .35rem .8rem; cursor: pointer; }
+  input { font: inherit; padding: .45rem .7rem; border: 1px solid var(--b); border-radius: 10px; background: transparent; color: inherit; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; } #msg { flex: 1; min-width: 12rem; }
+  button.act { font: inherit; font-weight: 600; padding: .45rem 1rem; cursor: pointer; border: 0; border-radius: 10px; background: #111118; color: #fff; }
+  button.act:hover { background: linear-gradient(135deg, #ff8a3d, #ff3d7f 50%, #8b5cff); }
+  @media (prefers-color-scheme: dark) { button.act { background: #f5f5f7; color: #111118; } button.act:hover { color: #fff; } }
   table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #8882; }
   tr.file { cursor: pointer; } tr.file:hover { background: var(--soft); }
   #memory h3 { margin: 1.2rem 0 .3rem; font-size: 1rem; } #memory ul { margin: .2rem 0; }
-  .people span { display: inline-block; margin: 0 .5rem .3rem 0; padding: .1rem .55rem; border: 1px solid var(--b); border-radius: 999px; font-size: 13px; }
+  .people i { width: .5rem; height: .5rem; border-radius: 50%; display: inline-block; }
+  .people span { display: inline-flex; align-items: center; gap: .4rem; margin: 0 .5rem .3rem 0; padding: .15rem .65rem; border: 1px solid var(--b); border-radius: 999px; font-size: 13px; }
 </style></head>
 <body>
+<div class="brand">${markSvg(26)}<a href="https://github.com/Lipstickbot/ai-collab-hub">collab hub</a></div>
 <header><h1>Room <span id="roomName"><code>${esc(room)}</code></span></h1><div class="muted" id="me"></div></header>
 <p id="nokey" hidden>This link has no room key (the part after <code>#</code>). Ask the room owner for the full invite link.</p>
 <p id="bad" hidden>This link doesn't work (anymore). Ask the room owner for a new one.</p>
@@ -58,7 +67,10 @@ export function joinPage(room: string, baseUrl: string): string {
 </section>
 
 <section class="panel" id="connect" hidden>
-  <h2>Claude Code, Gemini CLI, Cursor, Codex: one command in your project folder</h2>
+  <h2>Claude Code: the plugin</h2>
+  <pre id="plugin"></pre>
+  <p class="muted">Type these in Claude Code, in an empty project folder. Gemini CLI: <code>gemini extensions install https://github.com/Lipstickbot/ai-collab-hub</code>, then <code>/collab:join</code> with this page's link.</p>
+  <h2>Any AI tool (Claude Code, Gemini CLI, Cursor, Codex): one command in your project folder</h2>
   <pre id="cli"></pre>
   <p class="muted">Joins the room, connects the AI tools on your computer, and keeps the folder in sync. Needs Node.js 22.13+.</p>
   <h2>ChatGPT, claude.ai, Gemini in the browser</h2>
@@ -104,6 +116,7 @@ async function start() {
   if (me.name) who.hidden = true;
   const invite = base + "/join/" + room + "#" + key;
   $("cli").textContent = RUN + " start '" + invite + "'" + (me.name ? "" : " --name YourName");
+  $("plugin").textContent = "/plugin marketplace add Lipstickbot/ai-collab-hub\n/plugin install collab@ai-collab-hub\n/collab:join " + invite;
   $("remote").textContent = base + "/mcp/" + room + "/" + key + (me.name ? "" : "?name=YourName");
   if (me.role === "owner") { $("owner").hidden = false; loadInvites(); }
 
@@ -124,7 +137,13 @@ async function people() {
   try {
     const s = await (await api("/status")).json();
     const box = $("people"); box.replaceChildren();
-    for (const m of s.members.filter((m) => m.name !== "hub" && m.name !== "viewer")) box.append(el("span", "", m.name + (m.client ? " · " + m.client : "")));
+    for (const m of s.members.filter((m) => m.name !== "hub" && m.name !== "viewer")) {
+      const dot = el("i", "");
+      let h = 0; for (const c of m.name) h = (h * 31 + c.charCodeAt(0)) % 360; // a steady color per person
+      dot.style.background = "hsl(" + h + " 75% 58%)";
+      const pill = el("span", "", m.name + (m.client ? " · " + m.client : ""));
+      pill.prepend(dot); box.append(pill);
+    }
   } catch {}
 }
 

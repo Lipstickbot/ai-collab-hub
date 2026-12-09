@@ -530,7 +530,7 @@ test("web chats get the room's news on demand, once per chat, without the hub ma
 
 test("the room page has the dashboard and the project downloads as a zip", async () => {
   const page = await (await fetch(`${hub.url}/join/${room.id}`)).text();
-  for (const t of ["Activity", "Project memory", "Files", "Connect your AI", "Download the project (.zip)", "github:Lipstickbot/ai-collab-hub"]) assert.ok(page.includes(t), t);
+  for (const t of ["Activity", "Project memory", "Files", "Connect your AI", "Download the project (.zip)", "github:Lipstickbot/ai-collab-hub", "/plugin install collab@ai-collab-hub", "rel=\"icon\""]) assert.ok(page.includes(t), t);
   assert.ok(!page.includes(room.key), "the key is never in the page");
 
   await alice.writeFile("zipme/hello.txt", "héllo zip\n".repeat(50));
@@ -730,4 +730,8 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
     assert.ok(existsSync(join(root, "plugin", "skills", c, "SKILL.md")), c);
     assert.match(await readFile(join(root, "commands", "collab", `${c}.toml`), "utf8"), /^description = .+\nprompt = """\n[\s\S]+"""\n$/);
   }
+  // the logo: the browser extension's icons and the README images exist
+  const ext = JSON.parse(await readFile(join(root, "extension", "manifest.json"), "utf8"));
+  for (const f of [...Object.values(ext.icons), ...Object.values(ext.action.default_icon)] as string[]) assert.ok(existsSync(join(root, "extension", f)), f);
+  for (const f of ["assets/logo.svg", "assets/logo-dark.svg", "assets/icon.svg", "plugin/.claude-plugin/icon.png"]) assert.ok(existsSync(join(root, f)), f);
 });

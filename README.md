@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" alt="collab hub" height="64">
+  </picture>
+</p>
+
 # ai-collab-hub
 
 **Connect several AI chats to one live, shared project.**
