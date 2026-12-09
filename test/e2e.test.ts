@@ -532,6 +532,7 @@ test("the room page has the dashboard and the project downloads as a zip", async
   const page = await (await fetch(`${hub.url}/join/${room.id}`)).text();
   for (const t of ["Activity", "Project memory", "Files", "Connect your AI", "Download the project (.zip)", "github:Lipstickbot/ai-collab-hub", "/plugin install collab@ai-collab-hub", "rel=\"icon\""]) assert.ok(page.includes(t), t);
   assert.ok(!page.includes(room.key), "the key is never in the page");
+  new Function(page.split("<script>")[1].split("</script>")[0]); // the page's script parses (a stray newline or backtick breaks it)
 
   await alice.writeFile("zipme/hello.txt", "héllo zip\n".repeat(50));
   const res = await fetch(`${hub.url}/api/rooms/${room.id}/archive.zip`, { headers: { authorization: `Bearer ${room.key}` } });

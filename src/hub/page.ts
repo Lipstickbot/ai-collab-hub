@@ -26,7 +26,7 @@ export function joinPage(room: string, baseUrl: string): string {
   .panel[hidden] { display: none; }
   #feed { border: 1px solid var(--b); border-radius: 12px; padding: .5rem .75rem; height: 55vh; overflow-y: auto; }
   .ev { padding: .3rem 0; border-bottom: 1px solid #8882; white-space: pre-wrap; }
-  .ev.chat_ai { padding-left: 1rem; } .ev.file_put .t, .ev.file_delete .t { font-family: ui-monospace, monospace; font-size: 13px; }
+  .ev.chat_ai { padding-left: 1rem; } .ev .who { opacity: .65; } .ev code { background: var(--soft); padding: 0 .25rem; border-radius: 4px; } .ev.file_put .t, .ev.file_delete .t { font-family: ui-monospace, monospace; font-size: 13px; }
   form { display: flex; gap: .5rem; margin-top: .5rem; flex-wrap: wrap; }
   input { font: inherit; padding: .45rem .7rem; border: 1px solid var(--b); border-radius: 10px; background: transparent; color: inherit; }
   input:focus { outline: 2px solid var(--accent); outline-offset: -1px; } #msg { flex: 1; min-width: 12rem; }
@@ -116,7 +116,7 @@ async function start() {
   if (me.name) who.hidden = true;
   const invite = base + "/join/" + room + "#" + key;
   $("cli").textContent = RUN + " start '" + invite + "'" + (me.name ? "" : " --name YourName");
-  $("plugin").textContent = "/plugin marketplace add Lipstickbot/ai-collab-hub\n/plugin install collab@ai-collab-hub\n/collab:join " + invite;
+  $("plugin").textContent = "/plugin marketplace add Lipstickbot/ai-collab-hub\\n/plugin install collab@ai-collab-hub\\n/collab:join " + invite;
   $("remote").textContent = base + "/mcp/" + room + "/" + key + (me.name ? "" : "?name=YourName");
   if (me.role === "owner") { $("owner").hidden = false; loadInvites(); }
 
@@ -149,15 +149,27 @@ async function people() {
 
 // ---- activity ----
 const feed = $("feed");
+// **bold** and code spans in AI text, built as DOM nodes (never innerHTML)
+function rich(text) {
+  const f = document.createDocumentFragment();
+  for (const part of String(text).split(/(\\*\\*[^*\\n]+\\*\\*|\\x60[^\\x60\\n]+\\x60)/)) {
+    if (/^\\*\\*[^*]+\\*\\*$/.test(part)) f.append(el("b", "", part.slice(2, -2)));
+    else if (/^\\x60[^\\x60]+\\x60$/.test(part)) f.append(el("code", "", part.slice(1, -1)));
+    else if (part) f.append(part);
+  }
+  return f;
+}
 function add(e) {
   const d = el("div", "ev " + e.type);
   d.append(el("div", "meta", "#" + e.seq + " " + when(e.ts) + " " + e.author + (e.client ? " (" + e.client + ")" : "")));
-  d.append(el("div", "t",
-    e.type === "message" ? e.text
-    : e.type === "chat_user" ? "asked their AI: " + e.text
-    : e.type === "chat_ai" ? "their AI: " + e.text
-    : e.type === "file_put" ? "updated " + e.path + " → v" + e.version + (e.text ? " (" + e.text + ")" : "")
-    : e.type === "file_delete" ? "deleted " + e.path : "joined the room"));
+  const t = el("div", "t");
+  if (e.type === "message" || e.type === "chat_user" || e.type === "chat_ai") {
+    if (e.type !== "message") t.append(el("span", "who", e.type === "chat_user" ? "asked their AI: " : "their AI: "));
+    t.append(rich(e.text));
+  } else t.textContent =
+    e.type === "file_put" ? "updated " + e.path + " → v" + e.version + (e.text ? " (" + e.text + ")" : "")
+    : e.type === "file_delete" ? "deleted " + e.path : "joined the room";
+  d.append(t);
   const atEnd = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 30;
   feed.append(d);
   if (atEnd) feed.scrollTop = feed.scrollHeight;
@@ -189,11 +201,11 @@ async function loadMemory() {
     if (m.empty) box.append(el("p", "muted", "The project memory is still empty. Ask any connected AI to \\"save our project context to the collab project memory\\"."));
     let list = null, quote = null;
     // a line wrapped in _underscores_ is a hint or a signature: show it quietly, without the markers
-    const para = (t) => { const it = /^_(.+)_$/.exec(t.trim()); return el("p", it ? "muted" : "", it ? it[1] : t); };
+    const para = (t) => { const it = /^_(.+)_$/.exec(t.trim()); const p = el("p", it ? "muted" : ""); p.append(rich(it ? it[1] : t)); return p; };
     for (const line of m.content.split("\\n")) {
       if (/^#{1,2} /.test(line)) { box.append(el("h3", "", line.replace(/^#+ /, ""))); list = quote = null; }
       else if (/^>/.test(line)) { if (!quote) box.append(quote = el("p", "muted", "")); else quote.textContent += " "; quote.textContent += line.replace(/^>\\s?/, ""); list = null; }
-      else if (/^\\s*[-*] /.test(line)) { if (!list) box.append(list = el("ul")); list.append(el("li", "", line.replace(/^\\s*[-*] /, ""))); quote = null; }
+      else if (/^\\s*[-*] /.test(line)) { if (!list) box.append(list = el("ul")); const li = el("li"); li.append(rich(line.replace(/^\\s*[-*] /, ""))); list.append(li); quote = null; }
       else if (line.trim() && !line.startsWith("<!--")) { box.append(para(line)); list = quote = null; }
       else quote = null;
     }

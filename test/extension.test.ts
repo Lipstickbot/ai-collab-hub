@@ -238,3 +238,24 @@ test("selectors served by the hub (newer version) are used without updating the 
   await waitFor(async () => (await reader.chatHistory({ author: "alice", limit: 500 })).some((e) => e.text === "hello from the new markup"), "message read with the hub's selector");
   await p.close();
 });
+
+test("the room page works in a real browser: feed, memory, connect instructions, no script errors", { skip: !playwright && "playwright not installed" }, async () => {
+  await team.send("page check message with **bold** and `code`");
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (e: Error) => errors.push(e.message));
+  try {
+    await page.goto(makeInvite(hub.url, room.id, room.key));
+    await page.waitForSelector(".ev", { timeout: 10_000 });
+    assert.match(await page.textContent("#feed"), /page check message with bold and code/);
+    assert.equal(await page.locator("#feed b").last().textContent(), "bold");
+    await page.click('nav button[data-tab="memory"]');
+    await page.waitForFunction(() => (document.getElementById("memory")?.textContent ?? "").length > 20);
+    await page.click('nav button[data-tab="connect"]');
+    const plugin = await page.textContent("#plugin");
+    assert.match(plugin, /^\/plugin marketplace add Lipstickbot\/ai-collab-hub\n\/plugin install collab@ai-collab-hub\n\/collab:join http/);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
