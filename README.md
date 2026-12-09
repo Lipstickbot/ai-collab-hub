@@ -1,33 +1,53 @@
-<p align="center">
+<h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" alt="collab hub" height="64">
+    <img src="assets/logo.svg" alt="collab hub" height="72">
   </picture>
+</h1>
+
+<h3 align="center">Connect several AI chats to one live, shared project.</h3>
+
+<p align="center">
+  You start building with Claude. A friend continues with ChatGPT, another with Gemini or Cursor,<br>
+  and each AI picks up exactly where the last one stopped.
 </p>
 
-# ai-collab-hub
+<p align="center">
+  <img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude_Code-plugin-FF3D7F">
+  <img alt="Gemini CLI extension" src="https://img.shields.io/badge/Gemini_CLI-extension-8B5CFF">
+  <img alt="MCP" src="https://img.shields.io/badge/MCP-any_client-FF8A3D">
+  <img alt="Node.js 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-111118">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-111118">
+</p>
 
-**Connect several AI chats to one live, shared project.**
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#what-gets-shared">What gets shared</a> ·
+  <a href="#claude-code-plugin-and-gemini-cli-extension">Commands</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="README.ru.md">По-русски</a>
+</p>
 
-You start building an app in a chat with Claude. A friend picks it up later with ChatGPT, another one with
-Gemini or Cursor, and they continue exactly where you stopped:
+<p align="center">
+  <img src="assets/demo.jpg" alt="Alice starts a game with Claude; Bob joins with the plugin and his Claude continues from where she stopped" width="880">
+</p>
 
-- **the files**: every change anyone's AI makes shows up in everyone's project folder within a second,
-  without commits or pushes;
-- **the conversation**: what you asked your AI and what it answered is shared with the room, so your
-  friend's AI can read it and carry on;
-- **the project memory**: a shared summary of the goal, decisions, current state and next steps.
+## What gets shared
 
-```
-   You + Claude Code ──┐                       ┌── Friend + ChatGPT (remote MCP URL)
-                       │      ┌───────────┐    │
-   Folder ⇄ live sync ─┼────▶ │    hub    │ ◀──┼── Friend + Gemini CLI / Cursor
-                       │      │  (room)   │    │
-   Teammate + Codex ───┘      └───────────┘    └── Anyone in a browser (live feed page)
-```
+- **The files.** Every change anyone's AI makes shows up in everyone's project folder within a second,
+  without commits or pushes.
+- **The conversation.** What you asked your AI and what it answered is shared with the room, so your
+  friend's AI can read it and carry on.
+- **The project memory.** A shared summary of the goal, decisions, current state and next steps that every AI reads first.
+
+<p align="center">
+  <img src="assets/how-it-works.png" alt="Claude Code, Gemini CLI, Cursor, Codex, ChatGPT, claude.ai and Gemini web all connect to one room" width="820">
+</p>
 
 It is built on the **Model Context Protocol (MCP)**, the open standard that Claude, ChatGPT, Gemini CLI,
 Cursor, Codex, VS Code and others use to plug in tools. One small server works with all of them.
+
+## Install
 
 In **Claude Code**, install the plugin and do everything from the chat:
 
@@ -47,6 +67,9 @@ commands. From a terminal, for any AI:
 cd my-project && npx -y github:Lipstickbot/ai-collab-hub start --tunnel     # you: prints a link
 cd friends-folder && npx -y github:Lipstickbot/ai-collab-hub start '<link>'  # your friend
 ```
+
+For ChatGPT, claude.ai and Gemini in the browser, add the [browser extension](extension/README.md).
+Everything needs Node.js 22.13 or newer.
 
 ## Why this one
 
@@ -85,6 +108,19 @@ for a team where **everyone keeps their own AI**:
 - **Shared project memory** (`PROJECT_MEMORY.md`): goal, decisions and the reasons behind them, current
   state, next steps, conventions and open questions. Every AI reads it at the start and records what
   matters, so context carries over between people, between different AIs, and from one chat session to the next.
+- **A room page** in any browser: live activity, the project memory, the files with a zip download, and
+  how to connect each AI. Owners create and revoke personal invites there.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/room-activity.png" alt="Room page: live activity of Alice's and Bob's AIs"></td>
+    <td width="50%"><img src="assets/screenshots/room-memory.png" alt="Room page: the shared project memory written by both AIs"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Activity: what each person asked their AI and what it did</sub></td>
+    <td align="center"><sub>Project memory, kept up to date by both AIs</sub></td>
+  </tr>
+</table>
 
 ## Shared conversation
 

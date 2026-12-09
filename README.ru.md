@@ -1,13 +1,27 @@
-<p align="center">
+<h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" alt="collab hub" height="64">
+    <img src="assets/logo.svg" alt="collab hub" height="72">
   </picture>
+</h1>
+
+<h3 align="center">Подключите несколько ИИ-чатов к одному живому общему проекту.</h3>
+
+<p align="center">
+  <img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude_Code-plugin-FF3D7F">
+  <img alt="Gemini CLI extension" src="https://img.shields.io/badge/Gemini_CLI-extension-8B5CFF">
+  <img alt="MCP" src="https://img.shields.io/badge/MCP-any_client-FF8A3D">
+  <img alt="Node.js 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-111118">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-111118">
 </p>
 
-# ai-collab-hub — кратко по-русски
+<p align="center">
+  <a href="README.md">English</a> · полная документация на английском, здесь кратко по-русски
+</p>
 
-**Подключите несколько ИИ-чатов к одному живому общему проекту.**
+<p align="center">
+  <img src="assets/demo.jpg" alt="Алиса начинает игру с Claude; Боб входит через плагин, и его Claude продолжает с того места, где она остановилась" width="880">
+</p>
 
 Вы начинаете делать приложение в чате с Claude. Друг продолжает с того места, где вы остановились, из ChatGPT, Gemini или Cursor.
 Ему доступны три вещи:
@@ -18,6 +32,10 @@
 
 Всё построено на **MCP (Model Context Protocol)**. Это открытый стандарт подключения инструментов,
 его поддерживают Claude, ChatGPT, Gemini CLI, Cursor, Codex и другие.
+
+<p align="center">
+  <img src="assets/how-it-works.png" alt="Claude Code, Gemini CLI, Cursor, Codex, ChatGPT, claude.ai и Gemini в браузере подключаются к одной комнате" width="820">
+</p>
 
 ## Проще всего: плагин для Claude Code и расширение для Gemini CLI
 
