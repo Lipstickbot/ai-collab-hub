@@ -36,7 +36,7 @@ Requires Node.js 22.13 or newer.
 
 ```bash
 # install (until it's on npm, install straight from GitHub)
-npm install -g github:<you>/ai-collab-hub
+npm install -g github:Lipstickbot/ai-collab-hub
 ```
 
 ### 1. Run a hub (one per team)

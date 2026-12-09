@@ -14,7 +14,7 @@
 Нужен Node.js 22.13+.
 
 ```bash
-npm install -g github:<you>/ai-collab-hub
+npm install -g github:Lipstickbot/ai-collab-hub
 
 # 1. Хаб: один на команду, должен быть доступен всем (VPS, Fly.io, Render, или cloudflared/ngrok с ноутбука)
 collab-hub serve --port 8787 --public-url https://hub.example.com
