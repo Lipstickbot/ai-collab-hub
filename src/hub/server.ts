@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { HubError } from "../api.js";
 import { registerCollabTools, serverInstructions } from "../mcp/tools.js";
 import { joinPage } from "./page.js";
+import { MEMORY_PATH, MEMORY_TEMPLATE } from "../memory.js";
 import { RoomService } from "./service.js";
 import { ConflictError, Store } from "./store.js";
 import { VERSION } from "../version.js";
@@ -65,6 +66,8 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
       const body = await readJson(req);
       const name = String(body?.name ?? "").trim().slice(0, 100) || "untitled";
       const { id, key } = store.createRoom(name);
+      // start every room with an empty memory file, so it shows up in everyone's folder
+      await svc.api(id, "hub", "hub").writeFile(MEMORY_PATH, MEMORY_TEMPLATE, { summary: "project memory created" });
       log(`room created: ${id} "${name}"`);
       return sendJson(res, 201, { id, key, name, invite: `${baseUrl}/join/${id}#${key}` });
     }
@@ -123,6 +126,10 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
           if (e instanceof ConflictError) return sendJson(res, 409, { error: "conflict", current: e.current });
           throw e;
         }
+      case "GET /memory":
+        return sendJson(res, 200, await api.memory());
+      case "POST /memory":
+        return sendJson(res, 200, await api.updateMemory(await readJson(req)));
       case "GET /diff":
         return sendJson(res, 200, { diff: await api.diff(q.get("path") ?? "", num("from") ?? 0, num("to")) });
     }

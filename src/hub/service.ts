@@ -1,7 +1,8 @@
 // In-process implementation of RoomApi on top of the Store, plus long-poll wakeups.
 import { EventEmitter } from "node:events";
-import { HubError, MAX_FILE_BYTES, MAX_MESSAGE_CHARS, normalizePath, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "../api.js";
+import { ConflictError, HubError, MAX_FILE_BYTES, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "../api.js";
 import { unifiedDiff, diffStats } from "../diff.js";
+import { MAX_MEMORY_BYTES, MEMORY_PATH, MEMORY_TEMPLATE, applyMemoryUpdate, memoryIsEmpty } from "../memory.js";
 import { Store, type HubEvent } from "./store.js";
 
 const NEW_READER_BACKLOG = 50;
@@ -67,8 +68,10 @@ class LocalRoomApi implements RoomApi {
   async updates(opts: UpdatesOptions = {}): Promise<UpdatesResult> {
     const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
     let since = opts.since;
+    let fresh = false;
     if (since === undefined && opts.reader) {
       const stored = this.store.getCursor(this.room, opts.reader);
+      fresh = stored === null;
       since = stored ?? Math.max(0, this.store.lastSeq(this.room) - NEW_READER_BACKLOG);
     }
     since ??= 0;
@@ -89,7 +92,7 @@ class LocalRoomApi implements RoomApi {
       r = fetch();
     }
     if (opts.reader) this.store.setCursor(this.room, opts.reader, r.cursor);
-    return { events: r.events, cursor: r.cursor };
+    return { events: r.events, cursor: r.cursor, ...(fresh ? { fresh } : {}) };
   }
 
   async send(text: string): Promise<HubEvent> {
@@ -139,6 +142,37 @@ class LocalRoomApi implements RoomApi {
     const meta = this.store.deleteFile(this.room, path, this.me, opts.baseVersion);
     if (meta) this.event({ type: "file_delete", path, version: meta.version, text: opts.summary ?? null });
     return meta;
+  }
+
+  async memory(): Promise<Memory> {
+    const f = this.store.getFile(this.room, MEMORY_PATH);
+    const content = f?.content ?? MEMORY_TEMPLATE;
+    return { content, version: f?.version ?? 0, empty: memoryIsEmpty(content) };
+  }
+
+  async updateMemory(u: MemoryUpdate): Promise<Memory> {
+    if (u?.mode !== "append" && u?.mode !== "replace") throw new HubError(400, 'mode must be "append" or "replace"');
+    if (typeof u.section !== "string" || typeof u.text !== "string") throw new HubError(400, "section and text are required");
+    // Read-modify-write runs without any await in between, so it is atomic within the hub process.
+    for (let attempt = 0; ; attempt++) {
+      const cur = this.store.getFile(this.room, MEMORY_PATH);
+      let next: string;
+      try {
+        next = applyMemoryUpdate(cur?.content ?? null, u, this.client ? `${this.me} (${this.client})` : this.me);
+      } catch (e: any) {
+        throw new HubError(400, e.message);
+      }
+      if (Buffer.byteLength(next) > MAX_MEMORY_BYTES) {
+        throw new HubError(413, `project memory would exceed ${MAX_MEMORY_BYTES / 1024} KiB: condense a section with mode "replace" first`);
+      }
+      const verb = u.mode === "append" ? "added to" : "rewrote";
+      try {
+        await this.writeFile(MEMORY_PATH, next, { baseVersion: cur?.version ?? 0, summary: `memory: ${verb} "${u.section.trim()}"` });
+        return this.memory();
+      } catch (e) {
+        if (!(e instanceof ConflictError) || attempt >= 3) throw e;
+      }
+    }
   }
 
   async diff(path: string, fromVersion: number, toVersion?: number): Promise<string> {

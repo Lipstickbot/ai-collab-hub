@@ -2,7 +2,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { RoomApi, HubEvent } from "../api.js";
-import { ConflictError } from "../api.js";
+import { ConflictError, type Memory } from "../api.js";
+import { MEMORY_PATH, MEMORY_SECTIONS } from "../memory.js";
 
 export interface ToolOptions {
   /** Hub-side cursor name for collab_updates, e.g. "alice:mcp". */
@@ -11,6 +12,8 @@ export interface ToolOptions {
   syncedFolder?: string;
   /** Pending local notices (e.g. sync conflicts) to show in collab_updates; drained on read. */
   takeNotices?: () => string[];
+  /** Show the project memory on the first collab_updates call of this server instance (local servers). */
+  memoryOnFirstUpdate?: boolean;
 }
 
 const MAX_DIFF_CHARS = 24_000;
@@ -19,8 +22,12 @@ export function serverInstructions(api: RoomApi, opts: ToolOptions): string {
   return [
     `You are connected to a shared collaboration room as "${api.me}". Other people — each with their own AI`,
     `(Claude, ChatGPT, Gemini, ...) — work on the same project in this room.`,
+    `- At the start of a session, call collab_memory_read: it is the shared project memory (goal, decisions,`,
+    `  current state, next steps) that carries context between people, AIs and sessions.`,
     `- Call collab_updates at the start of each task and before editing shared files, to see teammates'`,
     `  messages and file changes. Relay anything relevant to your user.`,
+    `- When something important is decided, finished or discovered, record it with collab_memory_update`,
+    `  (short, factual, no secrets). Keep the memory current: replace outdated sections rather than piling up.`,
     `- After meaningful changes, call collab_send with a short note (what changed, why, what's next).`,
     opts.syncedFolder
       ? `- The local folder ${opts.syncedFolder} is live-synced with the room: edit files there normally and they are shared automatically.`
@@ -64,9 +71,21 @@ export async function renderUpdates(api: RoomApi, events: HubEvent[], withDiffs:
   return lines.join("\n");
 }
 
+export function renderMemory(m: Memory): string {
+  if (m.empty) {
+    return (
+      `The project memory (${MEMORY_PATH}) is still empty. If you know context from earlier conversations ` +
+      `(goal, stack, decisions, progress, next steps), fill it in with collab_memory_update.`
+    );
+  }
+  return `Project memory (${MEMORY_PATH}, v${m.version}):\n\n${m.content.trim()}`;
+}
+
 const text = (t: string, isError = false) => ({ content: [{ type: "text" as const, text: t }], isError });
 
 export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolOptions) {
+  let memoryShown = false;
+
   server.registerTool(
     "collab_updates",
     {
@@ -83,7 +102,11 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
     async ({ include_diffs, wait_seconds, since }) => {
       const r = await api.updates({ reader: opts.reader, since, wait: wait_seconds ?? 0 });
       const notices = opts.takeNotices?.() ?? [];
-      const head = notices.length ? `Local sync notices:\n${notices.map((n) => `- ${n}`).join("\n")}\n\n` : "";
+      let head = notices.length ? `Local sync notices:\n${notices.map((n) => `- ${n}`).join("\n")}\n\n` : "";
+      if (r.fresh || (opts.memoryOnFirstUpdate && !memoryShown)) {
+        memoryShown = true;
+        head = renderMemory(await api.memory()) + "\n\n---\n\n" + head;
+      }
       if (r.events.length === 0) return text(`${head}No new updates from teammates. (cursor #${r.cursor})`);
       return text(head + (await renderUpdates(api, r.events, include_diffs ?? true)));
     },
@@ -227,5 +250,95 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
       const d = await api.diff(path, from_version, to_version);
       return text(d ? "```diff\n" + d.trimEnd() + "\n```" : "No differences.");
     },
+  );
+
+  server.registerTool(
+    "collab_memory_read",
+    {
+      title: "Read the project memory",
+      description:
+        "Read the shared project memory: the project's goal, key decisions and why, current state, next steps, " +
+        "conventions and open questions, kept up to date by everyone's AI. Read it at the start of every session.",
+      inputSchema: {},
+    },
+    async () => {
+      const m = await api.memory();
+      memoryShown = true;
+      return text(renderMemory(m) + (m.empty ? "" : `\n\n(To change it: collab_memory_update.)`));
+    },
+  );
+
+  const sections = MEMORY_SECTIONS.map((s) => `"${s.title}" (${s.hint.replace(/\.$/, "")})`).join("; ");
+  server.registerTool(
+    "collab_memory_update",
+    {
+      title: "Update the project memory",
+      description:
+        "Record something in the shared project memory, so every teammate's AI (and your own future sessions) knows it. " +
+        "Use it when a decision is made, a piece of work is finished, the plan changes, or you learn something others need. " +
+        `Standard sections: ${sections}. ` +
+        'mode "append" adds one bullet (signed with your name and date); mode "replace" rewrites the whole section: ' +
+        "use it to condense or to remove outdated information. Never store secrets.",
+      inputSchema: {
+        section: z.string().describe('Section name, e.g. "Decisions" or "Current state" (a new section is created if needed)'),
+        mode: z.enum(["append", "replace"]).describe('"append" a bullet, or "replace" the whole section'),
+        text: z.string().describe("Markdown text; for append, one concise point"),
+      },
+    },
+    async ({ section, mode, text: body }) => {
+      const m = await api.updateMemory({ section, mode, text: body });
+      return text(`Project memory updated (v${m.version}, ${mode} "${section}"). Teammates will see it.`);
+    },
+  );
+
+  server.registerPrompt(
+    "save_context",
+    {
+      title: "Save this chat's context to the project memory",
+      description: "Summarise what this conversation established and store it in the shared project memory for your teammates.",
+      argsSchema: { focus: z.string().optional().describe("Anything in particular to capture") },
+    },
+    ({ focus }) => ({
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text:
+              "Teammates working on this project with their own AI can't see our conversation. Hand over its context:\n" +
+              "1. Call collab_memory_read to see what the shared project memory already says.\n" +
+              "2. From everything in our conversation so far, work out what a teammate's AI needs to know: the goal, the stack " +
+              "and how to run it, decisions made and why, what is done, what is in progress, next steps, conventions, open questions.\n" +
+              "3. Update the memory with collab_memory_update, section by section. Merge with what is there: use \"replace\" to " +
+              "rewrite a section into a better complete version, \"append\" for single new points. Be concise and factual.\n" +
+              "4. Never include secrets (keys, passwords, tokens), personal data, or private details not needed for the work.\n" +
+              "5. Post a one-line note with collab_send, then tell me briefly what you saved." +
+              (focus ? `\n\nPay special attention to: ${focus}` : ""),
+          },
+        },
+      ],
+    }),
+  );
+
+  server.registerPrompt(
+    "catch_up",
+    {
+      title: "Catch up on the shared project",
+      description: "Read the project memory and the latest activity, then brief me.",
+      argsSchema: {},
+    },
+    () => ({
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text:
+              "Catch me up on the shared project: call collab_memory_read, collab_status and collab_updates, then give me a short " +
+              "briefing: what the project is, where it stands, what teammates did recently, and what I could pick up next.",
+          },
+        },
+      ],
+    }),
   );
 }

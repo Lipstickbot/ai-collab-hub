@@ -32,6 +32,7 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
     reader: `${cfg.name}:agent`, // shared with the Claude Code hook, so updates are shown once
     syncedFolder: sync ? cfg.root : undefined,
     takeNotices: () => (sync ? sync.notices.splice(0) : []),
+    memoryOnFirstUpdate: true,
   };
   const server = new McpServer({ name: "ai-collab-hub", version: VERSION }, { instructions: serverInstructions(api, toolOpts) });
   registerCollabTools(server, api, toolOpts);

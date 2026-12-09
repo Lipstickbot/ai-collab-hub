@@ -4,6 +4,9 @@
 // This module must not import the hub's storage (node:sqlite): clients load it too.
 import { createHash } from "node:crypto";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
+import type { MemoryUpdate } from "./memory.js";
+
+export type { MemoryUpdate };
 
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_MESSAGE_CHARS = 20_000;
@@ -33,6 +36,15 @@ export interface UpdatesOptions {
 export interface UpdatesResult {
   events: HubEvent[];
   cursor: number;
+  /** True the first time this reader ever reads the room (a good moment to show the project memory). */
+  fresh?: boolean;
+}
+
+export interface Memory {
+  content: string;
+  /** 0 if the memory file does not exist yet (content is then the empty template). */
+  version: number;
+  empty: boolean;
 }
 
 export interface RoomStatus {
@@ -56,6 +68,10 @@ export interface RoomApi {
   writeFile(path: string, content: string, opts?: { baseVersion?: number; summary?: string }): Promise<FileMeta>;
   deleteFile(path: string, opts?: { baseVersion?: number; summary?: string }): Promise<FileMeta | null>;
   diff(path: string, fromVersion: number, toVersion?: number): Promise<string>;
+  /** The shared project memory (PROJECT_MEMORY.md). */
+  memory(): Promise<Memory>;
+  /** Append to or replace one section of the memory; applied atomically on the hub. */
+  updateMemory(u: MemoryUpdate): Promise<Memory>;
 }
 
 export class HubError extends Error {

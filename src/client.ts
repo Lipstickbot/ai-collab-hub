@@ -1,5 +1,5 @@
 // HTTP implementation of RoomApi.
-import { ConflictError, HubError, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "./api.js";
+import { ConflictError, HubError, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "./api.js";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
 
 export interface Connection {
@@ -102,6 +102,14 @@ export class HubClient implements RoomApi {
 
   deleteFile(path: string, opts: { baseVersion?: number; summary?: string } = {}): Promise<FileMeta | null> {
     return this.req("DELETE", "/file", { path, ...opts });
+  }
+
+  memory(): Promise<Memory> {
+    return this.req("GET", "/memory");
+  }
+
+  updateMemory(u: MemoryUpdate): Promise<Memory> {
+    return this.req("POST", "/memory", {}, u);
   }
 
   async diff(path: string, fromVersion: number, toVersion?: number): Promise<string> {

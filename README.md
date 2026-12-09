@@ -29,6 +29,27 @@ Cursor, Codex, VS Code and others use to plug in tools. One small server works w
   `file.conflict-<you>-<time>`, and your AI is told to merge.
 - **Works without local installs**: ChatGPT, claude.ai or any remote-MCP client connects with a URL.
 - **History**: every version of every file is kept, so `collab_diff` can compare any two.
+- **Shared project memory** (`PROJECT_MEMORY.md`): goal, decisions and the reasons behind them, current
+  state, next steps, conventions and open questions. Every AI reads it at the start and records what
+  matters, so context carries over between people, between different AIs, and from one chat session to the next.
+
+## Project memory
+
+Your chats with your own AI stay private: teammates can't see them, and the hub can't read them either.
+What *is* shared is the room: messages, file changes, and the project memory.
+
+The memory is a normal markdown file in the room (so it is also in everyone's folder and anyone can
+edit it by hand), with sections: **Overview, Decisions, Current state, Next steps, Conventions, Open questions**.
+
+- **Reading**: the AI is told to call `collab_memory_read` at the start of a session; it is also shown on
+  the first `collab_updates`. In Claude Code a `SessionStart` hook puts it into context automatically.
+- **Writing**: `collab_memory_update` appends a signed bullet to a section or rewrites a section. Edits are
+  applied on the hub one section at a time, so several AIs updating it at once never overwrite each other.
+  The file is capped at 32 KiB to keep it a summary; when it's full, AIs condense sections with "replace".
+- **Carrying over an earlier chat**: run the `save_context` prompt in that chat (Claude Code:
+  `/mcp__collab__save_context`; elsewhere just ask *"save our project context to the collab project memory"*).
+  Your AI summarises the conversation into the memory, without secrets.
+- **Joining late**: the `catch_up` prompt reads the memory and recent activity and briefs you.
 
 ## Quick start
 
@@ -68,7 +89,7 @@ collab-hub setup claude-code      # or: gemini | cursor | claude-desktop | codex
 
 | Client | `setup` target | What it configures |
 |---|---|---|
-| Claude Code | `claude-code` | `.mcp.json` server + `UserPromptSubmit` hook (automatic updates in context) |
+| Claude Code | `claude-code` | `.mcp.json` server + hooks: project memory at session start, teammates' news on every prompt |
 | Gemini CLI | `gemini` | `.gemini/settings.json` |
 | Cursor | `cursor` | `.cursor/mcp.json` |
 | Claude Desktop | `claude-desktop` | global `claude_desktop_config.json` |
@@ -91,6 +112,10 @@ work normally: it is told to check the room before editing and to post a note af
 | `collab_list_files` / `collab_read_file` | Browse and read the shared project, including old versions |
 | `collab_write_file` / `collab_delete_file` | Change shared files, with optimistic locking via `base_version` |
 | `collab_diff` | Diff any two versions of a file |
+| `collab_memory_read` / `collab_memory_update` | Read and update the shared project memory |
+
+Prompts (slash commands in Claude Code, Gemini CLI and others): `save_context` hands this chat's context over
+to the project memory; `catch_up` gives you a briefing on the project.
 
 ## CLI
 
@@ -102,6 +127,7 @@ collab-hub setup        configure an AI client
 collab-hub status       who's in the room
 collab-hub log [-f]     recent activity, -f to follow live
 collab-hub send <msg>   post a message as yourself
+collab-hub memory       show the shared project memory
 collab-hub sync         live-sync this folder without an AI attached (e.g. for your editor)
 collab-hub mcp          the stdio MCP server (started by your AI client)
 collab-hub hook         Claude Code hook (started by Claude Code)

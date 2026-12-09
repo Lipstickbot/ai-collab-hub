@@ -4,7 +4,7 @@ import { homedir, platform } from "node:os";
 import { join, resolve } from "node:path";
 import { HubClient, makeInvite, parseInvite } from "./client.js";
 import { findProjectRoot, loadConfig, saveConfig, updateJson } from "./config.js";
-import { formatEvent, renderUpdates } from "./mcp/tools.js";
+import { formatEvent, renderMemory, renderUpdates } from "./mcp/tools.js";
 import { VERSION } from "./version.js";
 
 const HELP = `ai-collab-hub ${VERSION} — connect several AI chats to one live, shared project room.
@@ -22,6 +22,7 @@ Join a room from your project folder, then hook up your AI:
 Day to day:
   collab-hub status                 who is in the room
   collab-hub log [-n 20] [-f]       recent activity (-f: follow live)
+  collab-hub memory                 show the shared project memory (PROJECT_MEMORY.md)
   collab-hub send <message...>      post a message to the room
   collab-hub sync                   live-sync this folder without any AI attached
 
@@ -102,6 +103,10 @@ async function main() {
       console.log(`Joined room "${st.room.name}" as ${name}. Config saved to ${join(root, ".collab", "config.json")} (git-ignored).`);
       console.log(`${st.fileCount} shared files, ${st.members.length} members so far.\n`);
       console.log(`Next: connect your AI, e.g.\n  collab-hub setup claude-code\n  collab-hub setup gemini\n  collab-hub setup cursor\n  collab-hub setup remote     (ChatGPT / claude.ai connector URL)`);
+      console.log(
+        `\nThen hand over what your AI already knows: in your chat, use the "save_context" prompt ` +
+          `(Claude Code: /mcp__collab__save_context) or just ask: "save our project context to the collab project memory".`,
+      );
       return;
     }
 
@@ -148,6 +153,12 @@ async function main() {
       return;
     }
 
+    case "memory": {
+      const cfg = loadConfig(o.dir);
+      console.log(renderMemory(await new HubClient(cfg).memory()));
+      return;
+    }
+
     case "log": {
       const cfg = loadConfig(o.dir);
       const api = new HubClient(cfg);
@@ -176,9 +187,14 @@ async function main() {
   }
 }
 
-/** Claude Code UserPromptSubmit hook: whatever we print is added to the model's context. */
+/**
+ * Claude Code hook. Whatever we print is added to the model's context.
+ *  - SessionStart: the project memory plus anything new, so every session starts with the shared context.
+ *  - UserPromptSubmit: teammates' activity since the last turn.
+ */
 async function hook() {
   let cwd = process.cwd();
+  let event = "";
   try {
     const input = JSON.parse(await new Promise<string>((ok) => {
       let s = "";
@@ -186,12 +202,20 @@ async function hook() {
       setTimeout(() => ok(s), 500);
     }));
     if (input?.cwd) cwd = input.cwd;
+    event = String(input?.hook_event_name ?? "");
   } catch { /* no stdin */ }
   if (!findProjectRoot(cwd) && !env("COLLAB_INVITE")) return;
   const cfg = loadConfig(cwd);
   const api = new HubClient(cfg);
   const timeout = setTimeout(() => process.exit(0), 4000); // never block the user's prompt for long
   const r = await api.updates({ reader: `${cfg.name}:agent` });
+  if (event === "SessionStart" || r.fresh) {
+    console.log(
+      `<collab-project-memory>\nYou are "${cfg.name}" in a shared collaboration room; other people and their AIs work on this ` +
+        `project too. This is the shared project memory. Keep it current with collab_memory_update.\n\n` +
+        `${renderMemory(await api.memory())}\n</collab-project-memory>`,
+    );
+  }
   if (r.events.length) {
     const body = await renderUpdates(api, r.events, true, 8000);
     console.log(
@@ -223,10 +247,12 @@ async function setup(client: string | undefined, command: string, dir?: string) 
       await updateJson(join(root, ".claude", "settings.local.json"), (d) => {
         d.enabledMcpjsonServers = [...new Set([...(d.enabledMcpjsonServers ?? []), "collab"])];
         d.hooks ??= {};
-        const list = (d.hooks.UserPromptSubmit ??= []);
-        if (!JSON.stringify(list).includes(" hook")) list.push({ hooks: [{ type: "command", command: hookCmd, timeout: 10 }] });
+        for (const ev of ["SessionStart", "UserPromptSubmit"]) {
+          const list = (d.hooks[ev] ??= []);
+          if (!JSON.stringify(list).includes(" hook")) list.push({ hooks: [{ type: "command", command: hookCmd, timeout: 10 }] });
+        }
       });
-      console.log(`Claude Code configured:\n  .mcp.json                    -> MCP server "collab" (tools + live folder sync)\n  .claude/settings.local.json  -> hook that shows teammates' news on every prompt\nRestart Claude Code in ${root}.`);
+      console.log(`Claude Code configured:\n  .mcp.json                    -> MCP server "collab" (tools + live folder sync)\n  .claude/settings.local.json  -> hooks: project memory at session start, teammates' news on every prompt\nRestart Claude Code in ${root}.`);
       return;
     }
     case "gemini":

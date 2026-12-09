@@ -78,7 +78,9 @@ test("existing local files are shared on start; secrets and ignored files are no
   assert.equal(existsSync(join(dirB, ".env")), false);
   assert.equal(existsSync(join(dirB, "build", "out.js")), false);
   const files = (await bob.listFiles()).map((f) => f.path).sort();
-  assert.deepEqual(files, [".gitignore", "src/app.ts"]);
+  assert.deepEqual(files, [".gitignore", "PROJECT_MEMORY.md", "src/app.ts"]);
+  // every new room starts with an (empty) project memory file, synced to everyone
+  assert.match((await read(join(dirB, "PROJECT_MEMORY.md"))) ?? "", /^# Project memory/);
 });
 
 test("a local edit by bob appears in alice's folder", async () => {
@@ -113,11 +115,12 @@ test("a teammate on ChatGPT/claude.ai (remote MCP) sees updates and edits the pr
 
   const tools = (await mcp.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(tools, [
-    "collab_delete_file", "collab_diff", "collab_list_files", "collab_read_file",
-    "collab_send", "collab_status", "collab_updates", "collab_write_file",
+    "collab_delete_file", "collab_diff", "collab_list_files", "collab_memory_read", "collab_memory_update",
+    "collab_read_file", "collab_send", "collab_status", "collab_updates", "collab_write_file",
   ]);
 
   const upd = text(await mcp.callTool({ name: "collab_updates", arguments: {} }));
+  assert.match(upd, /project memory \(PROJECT_MEMORY.md\) is still empty/, "a new reader is shown the memory first");
   assert.match(upd, /alice \(claude-code\): I'm refactoring app.ts/);
   assert.match(upd, /bob \(gemini-cli\) updated src\/app.ts/);
   assert.match(upd, /-export const x = 1;\n\+export const x = 2;/);
@@ -179,4 +182,58 @@ test("the local stdio MCP server works (Claude Code / Gemini CLI / Cursor path)"
   const ev = (await alice.updates({ reader: "alice:agent" })).events.find((e) => e.text === "hi from dave");
   assert.equal(ev?.client, "claude-code", "client name is taken from the MCP handshake");
   await mcp.close();
+});
+
+test("project memory: section updates from several AIs at once are all kept, and reach everyone's folder", async () => {
+  const mcp = new Client({ name: "chatgpt-test", version: "1" });
+  await mcp.connect(new StreamableHTTPClientTransport(new URL(`${hub.url}/mcp/${room.id}/${room.key}?name=carol&client=chatgpt`)));
+  assert.deepEqual((await mcp.listPrompts()).prompts.map((p) => p.name).sort(), ["catch_up", "save_context"]);
+  const prompt = await mcp.getPrompt({ name: "save_context", arguments: { focus: "the auth design" } });
+  assert.match((prompt.messages[0].content as any).text, /collab_memory_update[\s\S]*the auth design/);
+
+  await Promise.all([
+    alice.updateMemory({ section: "Overview", mode: "replace", text: "A todo app. Stack: Node + SQLite. Run: npm start" }),
+    ...[1, 2, 3, 4].map((i) => bob.updateMemory({ section: "Decisions", mode: "append", text: `decision ${i}` })),
+    mcp.callTool({ name: "collab_memory_update", arguments: { section: "Next steps", mode: "append", text: "write tests" } }),
+    mcp.callTool({ name: "collab_memory_update", arguments: { section: "Deployment", mode: "append", text: "Fly.io" } }),
+  ]);
+  const m = await bob.memory();
+  assert.equal(m.empty, false);
+  assert.match(m.content, /## Overview\n\nA todo app\. Stack: Node \+ SQLite\. Run: npm start\n\n_Last updated by alice \(claude-code\), \d{4}-\d\d-\d\d_/);
+  for (let i = 1; i <= 4; i++) assert.match(m.content, new RegExp(`- decision ${i} — bob \\(gemini-cli\\)`));
+  assert.match(m.content, /## Next steps\n\n- write tests — carol \(chatgpt\)/);
+  assert.match(m.content, /## Deployment\n\n- Fly\.io/);
+  assert.doesNotMatch(m.content, /_Important decisions and the reasons/, "the hint line is replaced by real content");
+
+  const r = text(await mcp.callTool({ name: "collab_memory_read", arguments: {} }));
+  assert.match(r, /decision 4/);
+  await waitFor(async () => ((await read(join(dirA, "PROJECT_MEMORY.md"))) ?? "").includes("Fly.io"), "memory in alice's folder");
+  await waitFor(async () => ((await read(join(dirB, "PROJECT_MEMORY.md"))) ?? "").includes("Fly.io"), "memory in bob's folder");
+
+  // the memory has a size cap, so it stays a summary rather than a dump
+  await assert.rejects(alice.updateMemory({ section: "Overview", mode: "replace", text: "x".repeat(40_000) }), /condense/);
+  await mcp.close();
+});
+
+test("Claude Code SessionStart hook puts the project memory into context", async () => {
+  const dirE = join(tmp, "e");
+  await mkdir(dirE, { recursive: true });
+  await saveConfig(dirE, { hub: hub.url, room: room.id, key: room.key, name: "erin" });
+  const { spawn } = await import("node:child_process");
+  // async on purpose: the hub runs in this process, a sync spawn would block it
+  const run = (event: string) =>
+    new Promise<string>((resolve, reject) => {
+      const p = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), join(import.meta.dirname, "..", "src", "cli.ts"), "hook"]);
+      let out = "";
+      p.stdout.on("data", (d) => (out += d));
+      p.on("error", reject).on("close", () => resolve(out));
+      p.stdin.end(JSON.stringify({ hook_event_name: event, cwd: dirE }));
+    });
+  const start = await run("SessionStart");
+  assert.match(start, /<collab-project-memory>[\s\S]*A todo app[\s\S]*<\/collab-project-memory>/);
+  assert.match(start, /<collab-room-updates>/, "first session also gets recent activity");
+  const next = await run("UserPromptSubmit");
+  assert.doesNotMatch(next, /collab-project-memory/, "memory is not repeated on every prompt");
+  await bob.send("ping erin");
+  assert.match(await run("UserPromptSubmit"), /bob \(gemini-cli\): ping erin/);
 });
