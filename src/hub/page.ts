@@ -1,5 +1,7 @@
-// The page behind an invite link: how to connect each AI client, plus a live feed of the room.
-// The room key stays in the URL fragment and is only read by the browser.
+// The page behind an invite link: the room's dashboard (activity, project memory, files, download) and how to
+// connect each AI. The key stays in the URL fragment and is only read by the browser, never sent in the URL.
+
+import { RUN } from "../version.js";
 
 export function joinPage(room: string, baseUrl: string): string {
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -7,80 +9,227 @@ export function joinPage(room: string, baseUrl: string): string {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ai-collab-hub room</title>
 <style>
-  :root { color-scheme: light dark; --b: #8884; }
-  body { font: 15px/1.5 system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; }
+  :root { color-scheme: light dark; --b: #8884; --soft: #8881; --accent: #2457c5; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 980px; margin: 1.5rem auto; padding: 0 1rem; }
   code, pre { font: 13px ui-monospace, monospace; }
-  pre { background: #8881; border: 1px solid var(--b); border-radius: 6px; padding: .75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
-  h2 { margin-top: 2rem; font-size: 1.1rem; }
-  #feed { border: 1px solid var(--b); border-radius: 6px; padding: .5rem .75rem; max-height: 50vh; overflow-y: auto; }
-  .ev { padding: .2rem 0; border-bottom: 1px solid #8882; white-space: pre-wrap; }
-  .meta { opacity: .65; font-size: 13px; }
-  form { display: flex; gap: .5rem; margin-top: .5rem; }
-  input { font: inherit; padding: .35rem .5rem; } #msg { flex: 1; }
+  pre { background: var(--soft); border: 1px solid var(--b); border-radius: 6px; padding: .75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+  h1 { font-size: 1.35rem; margin: 0; } h2 { margin-top: 1.5rem; font-size: 1.05rem; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+  .muted, .meta { opacity: .65; font-size: 13px; }
+  nav { display: flex; gap: .25rem; margin: 1rem 0; border-bottom: 1px solid var(--b); }
+  nav button { font: inherit; background: none; border: 0; padding: .5rem .9rem; cursor: pointer; border-bottom: 2px solid transparent; color: inherit; }
+  nav button[aria-selected="true"] { border-color: var(--accent); font-weight: 600; }
+  .panel[hidden] { display: none; }
+  #feed { border: 1px solid var(--b); border-radius: 6px; padding: .5rem .75rem; height: 55vh; overflow-y: auto; }
+  .ev { padding: .3rem 0; border-bottom: 1px solid #8882; white-space: pre-wrap; }
+  .ev.chat_ai { padding-left: 1rem; } .ev.file_put .t, .ev.file_delete .t { font-family: ui-monospace, monospace; font-size: 13px; }
+  form { display: flex; gap: .5rem; margin-top: .5rem; flex-wrap: wrap; }
+  input { font: inherit; padding: .35rem .5rem; } #msg { flex: 1; min-width: 12rem; }
+  button.act { font: inherit; padding: .35rem .8rem; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #8882; }
+  tr.file { cursor: pointer; } tr.file:hover { background: var(--soft); }
+  #memory h3 { margin: 1.2rem 0 .3rem; font-size: 1rem; } #memory ul { margin: .2rem 0; }
+  .people span { display: inline-block; margin: 0 .5rem .3rem 0; padding: .1rem .55rem; border: 1px solid var(--b); border-radius: 999px; font-size: 13px; }
 </style></head>
 <body>
-<h1>Room <code id="room">${esc(room)}</code></h1>
+<header><h1>Room <span id="roomName"><code>${esc(room)}</code></span></h1><div class="muted" id="me"></div></header>
 <p id="nokey" hidden>This link has no room key (the part after <code>#</code>). Ask the room owner for the full invite link.</p>
+<p id="bad" hidden>This link doesn't work (anymore). Ask the room owner for a new one.</p>
 <div id="main" hidden>
-<p>Anyone with this link can join the room. Treat it like a password.</p>
+<div class="people" id="people"></div>
+<nav role="tablist">
+  <button role="tab" data-tab="activity" aria-selected="true">Activity</button>
+  <button role="tab" data-tab="memory">Project memory</button>
+  <button role="tab" data-tab="files">Files</button>
+  <button role="tab" data-tab="connect">Connect your AI</button>
+</nav>
 
-<h2>Claude Code, Gemini CLI, Cursor, Claude Desktop (local install)</h2>
-<pre id="cli"></pre>
+<section class="panel" id="activity">
+  <div id="feed"></div>
+  <form id="send"><input id="who" placeholder="your name" size="12" required><input id="msg" placeholder="message to the room" required><button class="act">Send</button></form>
+</section>
 
-<h2>ChatGPT, claude.ai or any client that takes a remote MCP URL</h2>
-<p>Add a custom connector / MCP server with this URL (replace <code>YourName</code>):</p>
-<pre id="remote"></pre>
+<section class="panel" id="memory" hidden><p class="muted">Loading…</p></section>
 
-<h2>Live feed</h2>
-<div id="feed"></div>
-<form id="send"><input id="who" placeholder="your name" size="12" required><input id="msg" placeholder="message to the room" required><button>Send</button></form>
+<section class="panel" id="files" hidden>
+  <p><button class="act" id="zip">Download the project (.zip)</button> <span class="muted" id="fileCount"></span></p>
+  <table><thead><tr><th>File</th><th>Version</th><th>Last change</th></tr></thead><tbody id="fileList"></tbody></table>
+  <h2 id="viewName" hidden></h2><pre id="view" hidden></pre>
+</section>
+
+<section class="panel" id="connect" hidden>
+  <h2>Claude Code, Gemini CLI, Cursor, Codex: one command in your project folder</h2>
+  <pre id="cli"></pre>
+  <p class="muted">Joins the room, connects the AI tools on your computer, and keeps the folder in sync. Needs Node.js 22.13+.</p>
+  <h2>ChatGPT, claude.ai, Gemini in the browser</h2>
+  <p>Install the ai-collab-hub browser extension and paste this page's link into it. Click <b>⤵ Team</b> on a chat to give that AI your team's news; click the badge to share that chat with the room.</p>
+  <p>To let ChatGPT or claude.ai also read and edit the shared files, add a custom connector (MCP) with this URL:</p>
+  <pre id="remote"></pre>
+  <div id="owner" hidden>
+    <h2>Invite someone</h2>
+    <p class="muted">A personal link: they always appear under that name, and you can revoke it at any time.</p>
+    <form id="inviteForm"><input id="inviteName" placeholder="their name" required><button class="act">Create link</button></form>
+    <pre id="inviteOut" hidden></pre>
+    <table id="invites"></table>
+  </div>
+  <p class="muted">Anyone with this page's link can read and change the project. Treat it like a password.</p>
+</section>
 </div>
 <script>
 const room = ${JSON.stringify(room)};
+const RUN = ${JSON.stringify(RUN)};
 const base = ${JSON.stringify(baseUrl)} || location.origin;
 const key = location.hash.slice(1);
-if (!key) { document.getElementById("nokey").hidden = false; }
-else {
-  document.getElementById("main").hidden = false;
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const when = (ts) => ts.replace("T", " ").slice(0, 16);
+let me = null;
+const headers = (n) => ({ authorization: "Bearer " + key, "x-collab-name": encodeURIComponent(n || "viewer"), "x-collab-client": "web" });
+const api = async (path, opts = {}) => {
+  const r = await fetch(base + "/api/rooms/" + room + path, { ...opts, headers: { ...headers(opts.name ?? $("who").value), ...(opts.body ? { "content-type": "application/json" } : {}) } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+  return r;
+};
+
+if (!key) $("nokey").hidden = false;
+else start();
+
+async function start() {
+  try { me = await (await api("/whoami", { name: "" })).json(); } catch { $("bad").hidden = false; return; }
+  $("main").hidden = false;
+  $("roomName").textContent = me.room.name;
+  $("me").textContent = me.name ? "You are " + me.name : me.role === "owner" ? "Room owner link" : "";
+  const who = $("who");
+  who.value = me.name || localStorage.getItem("collab-name") || "";
+  if (me.name) who.hidden = true;
   const invite = base + "/join/" + room + "#" + key;
-  document.getElementById("cli").textContent =
-    "npx ai-collab-hub join '" + invite + "' --name YourName\\n" +
-    "npx ai-collab-hub setup claude-code   # or: gemini, cursor, claude-desktop";
-  document.getElementById("remote").textContent = base + "/mcp/" + room + "/" + key + "?name=YourName";
-  const who = document.getElementById("who");
-  who.value = localStorage.getItem("collab-name") || "";
-  const headers = (n) => ({ authorization: "Bearer " + key, "x-collab-name": encodeURIComponent(n), "x-collab-client": "web" });
-  const feed = document.getElementById("feed");
-  const add = (e) => {
-    const d = document.createElement("div"); d.className = "ev";
-    const m = document.createElement("div"); m.className = "meta";
-    m.textContent = "#" + e.seq + " " + e.ts.replace("T", " ").slice(0, 16) + " " + e.author + (e.client ? " (" + e.client + ")" : "");
-    const t = document.createElement("div");
-    t.textContent = e.type === "message" ? e.text
-      : e.type === "chat_user" ? "asked their AI: " + e.text
-      : e.type === "chat_ai" ? "their AI: " + e.text
-      : e.type === "file_put" ? "updated " + e.path + " -> v" + e.version + (e.text ? " (" + e.text + ")" : "")
-      : e.type === "file_delete" ? "deleted " + e.path : "joined the room";
-    d.append(m, t); feed.append(d); feed.scrollTop = feed.scrollHeight;
-  };
-  let since = 0;
-  (async function poll() {
-    for (;;) {
-      try {
-        const r = await fetch(base + "/api/rooms/" + room + "/events?includeOwn=1&wait=25&since=" + since, { headers: headers("viewer") });
-        if (!r.ok) throw new Error(r.status);
-        const j = await r.json(); j.events.forEach(add); since = j.cursor;
-      } catch { await new Promise((ok) => setTimeout(ok, 3000)); }
-    }
-  })();
-  document.getElementById("send").onsubmit = async (ev) => {
-    ev.preventDefault();
-    const msg = document.getElementById("msg");
-    localStorage.setItem("collab-name", who.value);
-    await fetch(base + "/api/rooms/" + room + "/messages", { method: "POST", headers: { ...headers(who.value), "content-type": "application/json" }, body: JSON.stringify({ text: msg.value }) });
-    msg.value = "";
-  };
+  $("cli").textContent = RUN + " start '" + invite + "'" + (me.name ? "" : " --name YourName");
+  $("remote").textContent = base + "/mcp/" + room + "/" + key + (me.name ? "" : "?name=YourName");
+  if (me.role === "owner") { $("owner").hidden = false; loadInvites(); }
+
+  for (const b of document.querySelectorAll("nav button")) b.onclick = () => show(b.dataset.tab);
+  people();
+  setInterval(people, 30000);
+  poll();
 }
+
+function show(tab) {
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+  for (const p of document.querySelectorAll(".panel")) p.hidden = p.id !== tab;
+  if (tab === "memory") loadMemory();
+  if (tab === "files") loadFiles();
+}
+
+async function people() {
+  try {
+    const s = await (await api("/status")).json();
+    const box = $("people"); box.replaceChildren();
+    for (const m of s.members.filter((m) => m.name !== "hub" && m.name !== "viewer")) box.append(el("span", "", m.name + (m.client ? " · " + m.client : "")));
+  } catch {}
+}
+
+// ---- activity ----
+const feed = $("feed");
+function add(e) {
+  const d = el("div", "ev " + e.type);
+  d.append(el("div", "meta", "#" + e.seq + " " + when(e.ts) + " " + e.author + (e.client ? " (" + e.client + ")" : "")));
+  d.append(el("div", "t",
+    e.type === "message" ? e.text
+    : e.type === "chat_user" ? "asked their AI: " + e.text
+    : e.type === "chat_ai" ? "their AI: " + e.text
+    : e.type === "file_put" ? "updated " + e.path + " → v" + e.version + (e.text ? " (" + e.text + ")" : "")
+    : e.type === "file_delete" ? "deleted " + e.path : "joined the room"));
+  const atEnd = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 30;
+  feed.append(d);
+  if (atEnd) feed.scrollTop = feed.scrollHeight;
+}
+async function poll() {
+  const s = await (await api("/status")).json().catch(() => ({ lastSeq: 0 }));
+  let since = Math.max(0, (s.lastSeq || 0) - 200);
+  for (;;) {
+    try {
+      const j = await (await api("/events?includeOwn=1&wait=25&limit=500&since=" + since)).json();
+      j.events.forEach(add); since = j.cursor;
+    } catch { await new Promise((ok) => setTimeout(ok, 3000)); }
+  }
+}
+$("send").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const msg = $("msg");
+  if (!me.name) localStorage.setItem("collab-name", $("who").value);
+  await api("/messages", { method: "POST", body: JSON.stringify({ text: msg.value }) });
+  msg.value = "";
+};
+
+// ---- memory: a tiny markdown view (headings, bullets, paragraphs) ----
+async function loadMemory() {
+  const box = $("memory");
+  try {
+    const m = await (await api("/memory")).json();
+    box.replaceChildren();
+    if (m.empty) box.append(el("p", "muted", "The project memory is still empty. Ask any connected AI to \\"save our project context to the collab project memory\\"."));
+    let list = null, quote = null;
+    // a line wrapped in _underscores_ is a hint or a signature: show it quietly, without the markers
+    const para = (t) => { const it = /^_(.+)_$/.exec(t.trim()); return el("p", it ? "muted" : "", it ? it[1] : t); };
+    for (const line of m.content.split("\\n")) {
+      if (/^#{1,2} /.test(line)) { box.append(el("h3", "", line.replace(/^#+ /, ""))); list = quote = null; }
+      else if (/^>/.test(line)) { if (!quote) box.append(quote = el("p", "muted", "")); else quote.textContent += " "; quote.textContent += line.replace(/^>\\s?/, ""); list = null; }
+      else if (/^\\s*[-*] /.test(line)) { if (!list) box.append(list = el("ul")); list.append(el("li", "", line.replace(/^\\s*[-*] /, ""))); quote = null; }
+      else if (line.trim() && !line.startsWith("<!--")) { box.append(para(line)); list = quote = null; }
+      else quote = null;
+    }
+  } catch (e) { box.textContent = "Couldn't load the memory: " + e.message; }
+}
+
+// ---- files ----
+async function loadFiles() {
+  const files = await (await api("/files")).json();
+  $("fileCount").textContent = files.length + " files";
+  const body = $("fileList"); body.replaceChildren();
+  for (const f of files) {
+    const tr = el("tr", "file");
+    tr.append(el("td", "", f.path), el("td", "", "v" + f.version), el("td", "meta", f.updatedBy + ", " + when(f.updatedAt)));
+    tr.onclick = async () => {
+      const r = await (await api("/file?path=" + encodeURIComponent(f.path))).json();
+      $("viewName").hidden = $("view").hidden = false;
+      $("viewName").textContent = f.path + " (v" + r.version + ")";
+      $("view").textContent = r.content;
+      $("viewName").scrollIntoView({ behavior: "smooth" });
+    };
+    body.append(tr);
+  }
+}
+$("zip").onclick = async () => {
+  const blob = await (await api("/archive.zip")).blob();
+  const a = el("a"); a.href = URL.createObjectURL(blob); a.download = (me.room.name || "project").replace(/[^\\w.-]+/g, "_") + ".zip";
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+
+// ---- invites (owner) ----
+async function loadInvites() {
+  const list = await (await api("/invites")).json();
+  const t = $("invites"); t.replaceChildren();
+  for (const i of list) {
+    const tr = el("tr");
+    tr.append(el("td", "", i.name), el("td", "meta", i.active ? "active" : "revoked " + (i.revokedAt || "").slice(0, 10)));
+    const td = el("td");
+    if (i.active) {
+      const b = el("button", "act", "Revoke");
+      b.onclick = async () => { if (confirm("Revoke " + i.name + "'s access now?")) { await api("/revoke", { method: "POST", body: JSON.stringify({ name: i.name }) }); loadInvites(); } };
+      td.append(b);
+    }
+    tr.append(td); t.append(tr);
+  }
+}
+$("inviteForm").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const r = await (await api("/invites", { method: "POST", body: JSON.stringify({ name: $("inviteName").value }) })).json();
+  const link = base + "/join/" + room + "#" + r.token;
+  $("inviteOut").hidden = false;
+  $("inviteOut").textContent = "Send this to " + r.name + " (only to them):\\n\\n" + link + "\\n\\nThey run:  " + RUN + " start '" + link + "'";
+  $("inviteName").value = "";
+  loadInvites();
+};
 </script>
 </body></html>`;
 }

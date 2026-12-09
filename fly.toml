@@ -1,0 +1,30 @@
+# Host the hub on Fly.io (a small machine with a 1 GB volume costs a few dollars a month):
+#   fly launch --copy-config --no-deploy      (pick a unique app name)
+#   fly volumes create collab_data --size 1
+#   fly secrets set COLLAB_ADMIN_TOKEN=$(openssl rand -hex 24)   # only people with it can create rooms
+#   fly deploy
+# Then set COLLAB_PUBLIC_URL to https://<app>.fly.dev (fly secrets set ...) so invite links use it.
+app = "ai-collab-hub"
+primary_region = "fra"
+
+[build]
+
+[env]
+  PORT = "8787"
+  COLLAB_DB = "/data/collab-hub.db"
+
+[[mounts]]
+  source = "collab_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  # one machine that stays up: rooms long-poll and live in one SQLite file
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

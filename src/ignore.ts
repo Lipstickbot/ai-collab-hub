@@ -7,6 +7,8 @@ import { join } from "node:path";
 export const DEFAULT_IGNORES = [
   ".git/", ".collab/", "node_modules/", ".DS_Store", "Thumbs.db",
   ".env", ".env.*", "*.pem", "*.key", "*.conflict-*",
+  // per-computer AI tool settings written by `collab-hub setup` (they hold local paths and personal choices)
+  "/.mcp.json", ".claude/settings.local.json", ".gemini/settings.json", ".cursor/mcp.json", ".cursor/hooks.json",
 ];
 
 interface Rule { re: RegExp; negate: boolean; dirOnly: boolean }

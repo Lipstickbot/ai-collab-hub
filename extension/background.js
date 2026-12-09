@@ -33,9 +33,50 @@ function withoutPrivate(entries, state) {
   const out = [];
   for (const e of entries) {
     if (e.role === "user") state.skip = isPrivate(e.text);
-    if (!state.skip) out.push({ role: e.role, text: redactSecrets(e.text) });
+    const text = e.role === "user" ? stripRoomContext(e.text) : e.text;
+    if (!state.skip && text) out.push({ role: e.role, text: redactSecrets(text) });
   }
   return out;
+}
+
+/** A prompt that starts with the room's news (inserted by the "Team" button) is shared without it: the room has it. */
+export function stripRoomContext(text) {
+  if (!text.startsWith("[Context from my team's shared project room")) return text;
+  const end = Math.max(text.lastIndexOf("</team-updates>") + 15, text.lastIndexOf("</project-memory>") + 17);
+  return end > 16 ? text.slice(end).trim() : text;
+}
+
+// ---- which selectors to use on each chat site: the bundled sites.json, or the hub's copy if newer ----
+
+const SITES_REFRESH_MS = 6 * 3600 * 1000;
+
+function validSites(j) {
+  if (!j || typeof j.version !== "number" || typeof j.sites !== "object") return false;
+  const strs = (a) => Array.isArray(a) && a.every((x) => typeof x === "string");
+  const rules = (a) => Array.isArray(a) && a.every((r) => r && typeof r.match === "string" && (r.inner === undefined || typeof r.inner === "string"));
+  return Object.values(j.sites).every((s) => s && strs(s.hosts) && rules(s.user) && rules(s.ai) && strs(s.streaming ?? []) && strs(s.composer ?? []));
+}
+
+async function sites(cfg) {
+  const bundled = await fetch(chrome.runtime.getURL("sites.json")).then((r) => r.json());
+  let remote = await get("remoteSites");
+  const fetchedAt = (await get("remoteSitesAt")) ?? 0;
+  if (cfg && Date.now() - fetchedAt > SITES_REFRESH_MS) {
+    try {
+      const r = await fetch(`${cfg.hub}/extension/sites.json`);
+      const j = r.ok ? await r.json() : null;
+      if (validSites(j)) remote = j;
+    } catch { /* offline or an older hub: keep what we have */ }
+    await set({ remoteSites: remote ?? null, remoteSitesAt: Date.now() });
+  }
+  return validSites(remote) && remote.version > bundled.version ? remote : bundled;
+}
+
+/** One read cursor per chat on the hub, so each chat gets the news it hasn't seen yet. */
+function chatId(convKey) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < convKey.length; i++) h = Math.imul(h ^ convKey.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(36);
 }
 
 async function handle(msg) {
@@ -47,12 +88,28 @@ async function handle(msg) {
 
     case "configure": {
       const inv = parseInvite(msg.invite);
-      const name = String(msg.name ?? "").trim();
+      // a personal invite comes with its name; with the shared room link the person picks one
+      const who = await api({ ...inv, name: "" }, "GET", "/whoami"); // also checks the key
+      const name = who.name ?? String(msg.name ?? "").trim();
       if (!name) throw new Error("enter your name");
       const next = { ...inv, name, client: "browser" };
-      await api(next, "GET", "/status"); // checks the key
-      await set({ config: next });
-      return { ok: true };
+      await set({ config: next, remoteSitesAt: 0 });
+      return { ok: true, name };
+    }
+
+    case "sites":
+      return sites(cfg);
+
+    case "pending": {
+      if (!cfg) return { ok: false };
+      const r = await api(cfg, "GET", `/context?peek=1&chat=${chatId(msg.convKey)}`);
+      return { ok: true, count: r.count };
+    }
+
+    case "catchup": {
+      if (!cfg) throw new Error("set up the room in the extension first");
+      const r = await api(cfg, "GET", `/context?chat=${chatId(msg.convKey)}`);
+      return { ok: true, text: r.text, count: r.count };
     }
 
     case "link": {

@@ -22,6 +22,29 @@ Gemini or Cursor, and they continue exactly where you stopped:
 It is built on the **Model Context Protocol (MCP)**, the open standard that Claude, ChatGPT, Gemini CLI,
 Cursor, Codex, VS Code and others use to plug in tools. One small server works with all of them.
 
+```bash
+cd my-project && npx -y github:Lipstickbot/ai-collab-hub start --tunnel     # you: prints a link
+cd friends-folder && npx -y github:Lipstickbot/ai-collab-hub start '<link>'  # your friend
+```
+
+## Why this one
+
+Plenty of tools cover one piece: team memory servers for coding agents, tools to share one Claude Code
+session, bridges between agents on one machine, browser extensions that carry *your own* memory between
+ChatGPT, Claude and Gemini, and each vendor's own shared projects. ai-collab-hub puts the pieces together
+for a team where **everyone keeps their own AI**:
+
+| | ai-collab-hub |
+|---|---|
+| Different AIs in one project | Claude Code, Gemini CLI, Cursor, Codex, Claude Desktop **and** ChatGPT, claude.ai, Gemini in the browser |
+| Both directions in web chats | the extension shares the chat you choose, and the **⤵ Team** button gives that AI your team's news |
+| The project itself | live folder sync without git, every version kept, conflicts never lose work |
+| What happened and why | shared conversations + a shared project memory every AI reads first |
+| Getting started | one command for you, one for your friend; it finds and connects the AI tools on each computer |
+| Who gets in | personal invite links with fixed names, revocable at any time |
+| Privacy | secrets masked on your machine, files with secrets held back, `#private`, take back what you shared |
+| Ownership | open source (MIT), your own hub: one Node.js process and one SQLite file |
+
 ## What you get
 
 - **Rooms**: one per project. A secret invite link lets people in.
@@ -54,7 +77,7 @@ and the AI's internal reasoning are left out. Wherever the AI tool allows it, sh
 | Gemini CLI | `AfterAgent` hook gets each prompt and answer | `save_context` prompt |
 | Cursor | `beforeSubmitPrompt` / `afterAgentResponse` hooks | `save_context` prompt |
 | Codex CLI | the `notify` program receives each finished turn | `save_context` prompt |
-| ChatGPT, claude.ai, Gemini in the browser | the [browser extension](extension/README.md): click the badge on a chat to connect it | connecting a chat shares its whole history; or `collab-hub chat import-file` with the official data export |
+| ChatGPT, claude.ai, Gemini in the browser | the [browser extension](extension/README.md): click the badge on a chat to connect it; **⤵ Team** gives that AI the others' news | connecting a chat shares its whole history; or `collab-hub chat import-file` with the official data export |
 | any other MCP client | the AI calls `collab_log_chat` after each reply, and the hub reminds it if it hasn't for a while | `save_context` prompt |
 
 `collab-hub setup <client>` installs the hooks. Gemini CLI runs project hooks only in folders you trust, so
@@ -96,38 +119,57 @@ edit it by hand), with sections: **Overview, Decisions, Current state, Next step
 
 ## Quick start
 
-Requires Node.js 22.13 or newer.
+Requires Node.js 22.13 or newer. Until it is on npm, run it straight from GitHub (`npx -y github:Lipstickbot/ai-collab-hub …`)
+or install it once with `npm install -g github:Lipstickbot/ai-collab-hub` and use `collab-hub …`.
 
-```bash
-# install (until it's on npm, install straight from GitHub)
-npm install -g github:Lipstickbot/ai-collab-hub
-```
-
-### 1. Run a hub (one per team)
-
-```bash
-collab-hub serve --port 8787 --public-url https://hub.example.com
-```
-
-The hub must be reachable by everybody: a small VPS, Fly.io, Render, Railway (see the `Dockerfile`),
-or `cloudflared tunnel --url http://localhost:8787` / `ngrok http 8787` for a quick session from your laptop.
-Use HTTPS for anything beyond local testing.
-
-### 2. Create a room and invite people
-
-```bash
-collab-hub create "My project" --hub https://hub.example.com
-# → Invite link: https://hub.example.com/join/Ab3dE#k3y...   (treat it like a password)
-```
-
-Opening the invite link in a browser shows connection instructions and a live feed of the room.
-
-### 3. Everyone joins from their project folder and connects their AI
+### You
 
 ```bash
 cd my-project
-collab-hub join 'https://hub.example.com/join/Ab3dE#k3y...' --name Alice
+collab-hub start --tunnel
+```
+
+That one command:
+
+1. starts a hub on your computer (the room's server; your data stays in `~/.collab-hub/hub.db`);
+2. with `--tunnel`, gives it a public HTTPS address through a free Cloudflare quick tunnel
+   (needs the [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
+   program, no account). Without it, the link works for people on the same network;
+3. creates a room for the folder and uploads its files (`.gitignore` is respected, `.env` and keys never leave);
+4. connects the AI tools it finds on your computer: Claude Code, Gemini CLI, Cursor (Codex: it prints the two lines to add);
+5. keeps the folder in sync while it runs, and prints the link to send.
+
+Invite each friend with a personal link (they always appear under that name, and you can revoke it):
+
+```bash
+collab-hub invite Bob
+```
+
+Run `collab-hub start` again later to resume. A quick tunnel gets a new address each time, so for a team that
+works together every day, [host a hub online](#host-a-hub-online) and use `collab-hub start --hub https://your-hub`.
+
+### Your friend
+
+```bash
+mkdir our-project && cd our-project
+npx -y github:Lipstickbot/ai-collab-hub start '<the link you got>'
+```
+
+The project files arrive in the folder, their AI tools get connected, and from then on both folders stay in
+sync. Using ChatGPT, claude.ai or Gemini in the browser instead? Install the [browser extension](extension/README.md)
+and paste the link into it. Opening the link in a browser also shows the **room page**: live activity, the project memory,
+the files (and a .zip download), and how to connect each AI.
+
+### Doing it step by step
+
+`start` is a shortcut for these commands, which you can also run yourself:
+
+```bash
+collab-hub serve --port 8787 --public-url https://hub.example.com   # a hub
+collab-hub create "My project" --hub https://hub.example.com          # a room → owner link
+collab-hub join '<link>' --name Alice                                 # connect a folder (asks about chat sharing)
 collab-hub setup claude-code      # or: gemini | cursor | claude-desktop | codex | remote
+collab-hub sync                   # keep the folder in sync (the MCP server also does this while your AI runs)
 ```
 
 | Client | `setup` target | What it configures |
@@ -144,6 +186,28 @@ work normally: it is told to check the room before editing and to post a note af
 
 > **ChatGPT / claude.ai** can't see your disk, so they read and write the shared files through the hub.
 > If you want those edits in a local folder too, run `collab-hub sync` there.
+
+## Who can get in
+
+- **Personal invites** (`collab-hub invite <name>`, or the room page's *Connect* tab): the person always appears under
+  that name, whatever they type, so nobody can post as someone else. `collab-hub revoke <name>` cuts them off
+  at once, including their AI's connector URL.
+- **The owner link** (from `start` / `create`) holds the room key: it can manage invites and lets people choose
+  their name. Keep it to yourself. If it leaks, `collab-hub rotate-key` replaces it; personal invites keep working.
+- `collab-hub members` lists who has been active and the personal invites.
+
+## Host a hub online
+
+For a team that works together regularly, run the hub on a small server so its address never changes:
+
+- **Fly.io**: `fly launch --copy-config --no-deploy`, `fly volumes create collab_data --size 1`, `fly deploy`
+  (see [`fly.toml`](fly.toml)).
+- **Render**: New → Blueprint with this repository ([`render.yaml`](render.yaml); a persistent disk needs a paid instance).
+- **Any server with Docker**: `docker build -t ai-collab-hub . && docker run -d -p 8787:8787 -v collab:/data
+  -e COLLAB_PUBLIC_URL=https://hub.example.com ai-collab-hub`, behind HTTPS.
+
+Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub create … --admin-token`), and
+`COLLAB_PUBLIC_URL` so links use your address. Then everyone uses `collab-hub start --hub https://hub.example.com`.
 
 ## Tools your AI gets
 
@@ -166,8 +230,10 @@ to the project memory; `catch_up` gives you a briefing on the project.
 ## CLI
 
 ```
+collab-hub start        one command: host or join, connect your AI tools, sync (see Quick start)
+collab-hub invite <name> / revoke <name> / members / rotate-key   who can get in
 collab-hub serve        run a hub
-collab-hub create       create a room, print the invite link
+collab-hub create       create a room, print the owner link
 collab-hub join         connect this folder to a room
 collab-hub setup        configure an AI client
 collab-hub status       who's in the room
@@ -185,7 +251,7 @@ collab-hub hook         Claude Code hook (started by Claude Code)
 ```
 
 Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `PORT`, `COLLAB_DB`,
-`COLLAB_PUBLIC_URL`, `COLLAB_ADMIN_TOKEN` (hub). With `--admin-token`, only people who have it can create rooms.
+`COLLAB_PUBLIC_URL`, `COLLAB_ADMIN_TOKEN`, `COLLAB_SITES_FILE` (hub). With `--admin-token`, only people who have it can create rooms.
 
 ## How it works
 
@@ -194,42 +260,55 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 - **Local MCP server** (`collab-hub mcp`): your AI client starts it. It exposes the tools above and runs
   the folder sync in the background. It reports your client's name (e.g. `claude-code`) to the room.
 - **Remote MCP endpoint** (`/mcp/<room>/<key>?name=You`): stateless Streamable HTTP, for clients that only take a URL.
+- **Browser extension**: reads the chats you connect and, with **⤵ Team**, pastes the room's news (and, the first
+  time in a chat, the project memory) into your message box; you read it and press send. It finds messages with CSS
+  selectors kept as data in [`extension/sites.json`](extension/sites.json). The hub serves its own copy at
+  `/extension/sites.json`, and the extension uses whichever is newer, so when a site changes its layout, upgrading
+  the hub (or `serve --sites-file`) fixes it for everyone without waiting for a new extension release. If the
+  extension can't find any message on a chat page, its badge says so instead of failing silently.
 - **Sync**: `fs.watch` plus a periodic rescan as a safety net. The last-synced version and hash of each
   file are kept in `.collab/sync-state.json`, so changes made while offline reconcile correctly on the next start.
 
 ## Security notes
 
-- The invite link and the remote MCP URL contain the room key. Anyone who has them can read and write the room.
+- Links and remote MCP URLs contain a key. Anyone who has one can read and write the room: use personal
+  invites, and revoke or rotate when someone leaves. The key sits after `#`, so browsers never send it to the
+  server in the URL.
 - `.collab/` (with the key) is git-ignored automatically.
 - `.env*`, `*.pem`, `*.key`, `.git/` and `node_modules/` are never synced, even if `.gitignore` says otherwise.
+  Neither are the per-computer AI settings that `setup` writes (`.mcp.json`, `.claude/settings.local.json`,
+  `.gemini/settings.json`, `.cursor/mcp.json`, `.cursor/hooks.json`).
 - The hub stores files unencrypted. Host it yourself, and put it behind HTTPS.
 - Your AI acts on content written by other people's AIs. Only invite people you trust, and review what lands in your folder.
 
 ## Limitations
 
 - Text files up to 1 MiB; binary files are skipped.
-- Browser chat sharing depends on the page layout of ChatGPT, claude.ai and Gemini. If a site redesign breaks
-  it, the selectors to update are in one table at the top of `extension/content.js`.
+- The browser extension depends on the page layout of ChatGPT, claude.ai and Gemini. It is tested against
+  pages with their markup, not the live sites. When a redesign breaks it, the badge shows it and the fix is
+  a selector change in `sites.json`, deliverable through the hub.
 - MCP clients without hooks or the extension rely on the AI calling `collab_log_chat`; the hub reminds it,
   but can't force it.
-- One shared key per room; there are no per-member tokens or revocation yet.
+- A quick tunnel (`--tunnel`) changes address on every restart; teammates then need the new link. Host a hub for a fixed address.
 - Secret detection is thorough but pattern-based: it can't recognise a secret that looks like an ordinary word.
 
 ## Roadmap
 
-- [ ] Per-member invite tokens and revocation
+- [x] Personal invites and revocation
+- [x] One-command start, room dashboard, web chats receive the team's news
 - [ ] End-to-end encryption of file contents
 - [ ] Binary files
 - [ ] Git bridge: export the room as a branch/commit, import a repo into a room
 - [ ] "Who's editing what" presence and soft locks
-- [ ] Publish to npm (`npx ai-collab-hub`)
+- [ ] Publish to npm (`npx ai-collab-hub`) and the extension to the Chrome Web Store
 
 ## Development
 
 ```bash
 npm install
 npm test          # unit + end-to-end tests: hub, syncing folders, remote and local MCP clients, hooks of
-                  # every AI tool, and the browser extension in real Chromium (skipped without Playwright)
+                  # every AI tool, one-command start, invites, and the browser extension in real Chromium
+                  # (skipped without Playwright)
 npm run test:real # runs the real `claude` CLI against a scripted local model: hooks, MCP server, chat sharing
 npm run build
 npm run dev -- serve

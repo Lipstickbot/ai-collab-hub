@@ -1,9 +1,15 @@
-// Runs on ChatGPT, claude.ai and Gemini. Reads the conversation from the page and, for chats the person has
-// connected to their room, hands new messages to the background worker (which masks secrets and sends them).
-// Nothing is sent from a chat until the person clicks the badge to connect it.
+// Runs on ChatGPT, claude.ai and Gemini.
+//  - Reads the conversation from the page and, for chats the person has connected to their room, hands new
+//    messages to the background worker (which masks secrets and sends them). Nothing is sent from a chat until
+//    the person clicks the badge to connect it.
+//  - Shows how much happened in the room, and on click puts teammates' news (and the project memory) into the
+//    message box, so this AI knows what the others did. The person reviews it and presses send themselves.
+// How to find messages on each site is data (sites.json), which the hub can update; see background.js.
 (() => {
   const POLL_MS = 2000;
   const STABLE_POLLS = 2; // an answer counts as finished once its text stops changing for this many polls
+  const PENDING_EVERY_MS = 15000; // how often to check the room for news
+  const BLIND_AFTER_MS = 10000; // on a conversation page with no readable messages for this long: say so
 
   const text = (el) =>
     (el?.innerText ?? el?.textContent ?? "")
@@ -11,74 +17,101 @@
       .filter((l) => !/^\s*(Copy|Copy code|Edit|Retry|Share|Show more|Show drafts)\s*$/i.test(l))
       .join("\n")
       .trim();
-  const inOrder = (els) => [...new Set(els)].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
-  const all = (sel) => [...document.querySelectorAll(sel)];
-
-  // Each site: how to find messages (in order) and whether an answer is still being written.
-  // Selectors live here only, so a site redesign means updating one place.
-  const SITES = {
-    chatgpt: {
-      service: "chatgpt",
-      messages: () =>
-        all("[data-message-author-role]").map((el) => ({
-          role: el.getAttribute("data-message-author-role") === "user" ? "user" : "ai",
-          el,
-        })).filter((m) => ["user", "assistant"].includes(m.el.getAttribute("data-message-author-role"))),
-      streaming: () => !!document.querySelector('[data-testid="stop-button"], button[aria-label*="Stop" i]'),
-    },
-    claude: {
-      service: "claude.ai",
-      messages: () => {
-        const users = all('[data-testid="user-message"]');
-        const ais = all(".font-claude-response, .font-claude-message, [data-testid='assistant-message']").filter(
-          (el) => !el.parentElement?.closest(".font-claude-response, .font-claude-message, [data-testid='assistant-message']"),
-        );
-        return inOrder([...users, ...ais]).map((el) => ({ role: users.includes(el) ? "user" : "ai", el }));
-      },
-      streaming: () => !!document.querySelector('[data-is-streaming="true"]'),
-    },
-    gemini: {
-      service: "gemini",
-      messages: () => {
-        const users = all("user-query");
-        const ais = all("model-response");
-        return inOrder([...users, ...ais]).map((el) => ({
-          role: el.tagName.toLowerCase() === "user-query" ? "user" : "ai",
-          el: el.querySelector(el.tagName.toLowerCase() === "user-query" ? ".query-text" : "message-content") ?? el,
-        }));
-      },
-      streaming: () => !!document.querySelector('button[aria-label*="Stop" i]'),
-    },
+  const inOrder = (items) =>
+    items.sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  const safeAll = (sel) => {
+    try {
+      return [...document.querySelectorAll(sel)];
+    } catch {
+      return []; // a bad selector from sites.json must not break the page
+    }
+  };
+  const safeOne = (sels) => {
+    for (const s of sels ?? []) {
+      const els = safeAll(s).filter((e) => !box.contains(e));
+      const el = els.find((e) => e.offsetParent !== null) ?? els[0];
+      if (el) return el;
+    }
+    return null;
   };
 
-  const host = location.hostname;
-  const site = host.includes("claude.ai") ? SITES.claude : host.includes("gemini.google") ? SITES.gemini : SITES.chatgpt;
+  let SITE = null; // this site's entry from sites.json
+
+  /** Messages in page order: { role, el (outer), textEl }. */
+  function readMessages() {
+    const items = [];
+    for (const role of ["user", "ai"]) {
+      const found = [];
+      for (const rule of SITE[role] ?? []) {
+        for (const el of safeAll(rule.match)) found.push({ el, rule });
+      }
+      const els = found.map((f) => f.el);
+      for (const f of found) {
+        // keep the outermost match only (a reply can contain elements that match again)
+        if (els.some((o) => o !== f.el && o.contains(f.el))) continue;
+        if (items.some((i) => i.el === f.el)) continue;
+        let inner = null;
+        try {
+          inner = f.rule.inner ? f.el.querySelector(f.rule.inner) : null;
+        } catch { /* bad selector */ }
+        items.push({ role, el: f.el, textEl: inner ?? f.el });
+      }
+    }
+    return inOrder(items);
+  }
+  const isStreaming = () => (SITE.streaming ?? []).some((s) => safeAll(s).length > 0);
+  const onConversationPage = () => {
+    try {
+      return !!SITE.conversationPath && new RegExp(SITE.conversationPath).test(location.pathname);
+    } catch {
+      return false;
+    }
+  };
   const convKey = () => location.hostname + location.pathname;
 
-  // ---- badge -------------------------------------------------------------------------------
-  const badge = document.createElement("div");
-  badge.id = "collab-hub-badge";
-  Object.assign(badge.style, {
-    position: "fixed", right: "16px", bottom: "16px", zIndex: 2147483647, padding: "6px 12px",
-    borderRadius: "999px", font: "12px/1.4 system-ui, sans-serif", cursor: "pointer",
-    boxShadow: "0 2px 8px rgba(0,0,0,.25)", userSelect: "none",
+  // ---- UI: [ ⤵ team news ] [ share toggle ] -----------------------------------------------------
+  const box = document.createElement("div");
+  box.id = "collab-hub";
+  Object.assign(box.style, {
+    position: "fixed", right: "16px", bottom: "16px", zIndex: 2147483647, display: "flex", gap: "6px",
+    font: "12px/1.4 system-ui, sans-serif", userSelect: "none",
   });
+  const pill = (id) => {
+    const b = document.createElement("div");
+    b.id = id;
+    Object.assign(b.style, { padding: "6px 12px", borderRadius: "999px", cursor: "pointer", boxShadow: "0 2px 8px rgba(0,0,0,.25)" });
+    return b;
+  };
+  const badge = pill("collab-hub-badge");
+  const news = pill("collab-hub-catchup");
+  Object.assign(news.style, { background: "#2457c5", color: "#fff", display: "none" });
+  news.title = "Put what your teammates did (and the project memory) into your message, so this AI knows it";
+  box.append(news, badge);
+
   const setBadge = (state) => {
     const s = {
-      off: ["Collab: not shared · click to share this chat", "#444", "#fff"],
-      on: ["Collab: sharing this chat ✓", "#16794a", "#fff"],
-      unconfigured: ["Collab: set up the room in the extension", "#8a5a00", "#fff"],
-      error: ["Collab: can't reach the room, retrying…", "#a32020", "#fff"],
+      off: ["Collab: not shared · click to share this chat", "#444"],
+      on: ["Collab: sharing this chat ✓", "#16794a"],
+      unconfigured: ["Collab: set up the room in the extension", "#8a5a00"],
+      error: ["Collab: can't reach the room, retrying…", "#a32020"],
+      blind: ["Collab: can't read this page (the site changed?) · update the hub or extension", "#a32020"],
     }[state];
     badge.textContent = s[0];
     badge.style.background = s[1];
-    badge.style.color = s[2];
+    badge.style.color = "#fff";
     badge.dataset.state = state;
+  };
+  const setNews = (count) => {
+    news.dataset.count = String(count);
+    news.textContent = count ? `⤵ Team: ${count} new` : "⤵ Team";
+    news.style.display = configured ? "block" : "none";
   };
 
   let linked = null; // { sharedCount } for the current conversation, or null
   let configured = false;
   let lastKey = convKey();
+  let pageSince = Date.now();
+  let lastPending = 0;
   const prev = new Map(); // element -> { text, stableFor }
 
   async function loadState() {
@@ -86,6 +119,7 @@
     configured = !!r?.configured;
     linked = r?.linked ?? null;
     setBadge(!configured ? "unconfigured" : linked ? "on" : "off");
+    setNews(Number(news.dataset.count ?? 0));
   }
 
   badge.addEventListener("click", async () => {
@@ -95,31 +129,84 @@
       await chrome.runtime.sendMessage({ type: "unlink", convKey: convKey() });
     } else {
       if (!confirm("Share this whole chat with your room, and keep sharing new messages?\n\nSecrets are masked automatically; exchanges marked #private are skipped.")) return;
-      await chrome.runtime.sendMessage({ type: "link", convKey: convKey(), title: document.title, service: site.service });
+      await chrome.runtime.sendMessage({ type: "link", convKey: convKey(), title: document.title, service: SITE.service });
     }
     await loadState();
     tick();
   });
 
+  news.addEventListener("click", async () => {
+    const r = await chrome.runtime.sendMessage({ type: "catchup", convKey: convKey() });
+    if (!r?.ok) return alert(`Couldn't get the room's news: ${r?.error ?? "unknown error"}`);
+    setNews(0);
+    if (!r.text) return alert("Nothing new from your team since you last added it to this chat.");
+    if (!insertIntoComposer(r.text + "\n\n")) {
+      await navigator.clipboard?.writeText(r.text).catch(() => {});
+      alert("Couldn't find the message box on this page. The team's news was copied: paste it into your message.");
+    }
+  });
+
+  /** Put text at the start of the message box, keeping what the person already typed. Returns success. */
+  function insertIntoComposer(t) {
+    const el = safeOne(SITE.composer);
+    if (!el) return false;
+    el.focus();
+    if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+      const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set;
+      set.call(el, t + el.value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    }
+    // rich editors (ProseMirror on ChatGPT / claude.ai, Quill on Gemini): caret to the start, then paste,
+    // which these editors turn into proper paragraphs; fall back to insertText, then to plain text
+    const before = el.innerText;
+    const sel = getSelection();
+    const range = document.createRange();
+    range.setStart(el, 0);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const dt = new DataTransfer();
+    dt.setData("text/plain", t);
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    if (el.innerText !== before) return true;
+    document.execCommand("insertText", false, t);
+    if (el.innerText !== before) return true;
+    el.textContent = t + el.textContent;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    return el.innerText !== before;
+  }
+
   // ---- reading and sharing -------------------------------------------------------------------
   let busy = false;
   async function tick() {
-    if (busy) return;
+    if (busy || !SITE) return;
     busy = true;
     try {
       if (convKey() !== lastKey) {
         lastKey = convKey();
+        pageSince = Date.now();
         prev.clear();
+        lastPending = 0;
         await loadState();
       }
+      if (configured && Date.now() - lastPending > PENDING_EVERY_MS) {
+        lastPending = Date.now();
+        chrome.runtime.sendMessage({ type: "pending", convKey: convKey() }).then((r) => r?.ok && setNews(r.count), () => {});
+      }
       if (!linked) return;
-      const msgs = site.messages();
-      const streaming = site.streaming();
+      const msgs = readMessages();
+      if (!msgs.length) {
+        if (onConversationPage() && Date.now() - pageSince > BLIND_AFTER_MS) setBadge("blind");
+        return;
+      }
+      if (badge.dataset.state === "blind") setBadge("on");
+      const streaming = isStreaming();
       // find how many leading messages are final
       let ready = 0;
       for (let i = 0; i < msgs.length; i++) {
         const m = msgs[i];
-        const t = text(m.el);
+        const t = text(m.textEl);
         const p = prev.get(m.el);
         const stableFor = p && p.text === t ? p.stableFor + 1 : 0;
         prev.set(m.el, { text: t, stableFor });
@@ -130,7 +217,7 @@
       }
       if (ready < linked.sharedCount) linked.sharedCount = ready; // the person edited or regenerated: continue from here
       if (ready > linked.sharedCount) {
-        const entries = msgs.slice(linked.sharedCount, ready).map((m) => ({ role: m.role, text: text(m.el) })).filter((e) => e.text);
+        const entries = msgs.slice(linked.sharedCount, ready).map((m) => ({ role: m.role, text: text(m.textEl) })).filter((e) => e.text);
         const r = await chrome.runtime.sendMessage({ type: "share", convKey: convKey(), entries, upTo: ready });
         if (r?.ok) {
           linked.sharedCount = ready;
@@ -144,8 +231,15 @@
     }
   }
 
-  document.documentElement.appendChild(badge);
-  loadState().then(tick, () => setBadge("unconfigured"));
-  setInterval(tick, POLL_MS);
-  chrome.storage.onChanged.addListener(() => loadState());
+  (async () => {
+    const r = await chrome.runtime.sendMessage({ type: "sites" });
+    const host = location.hostname;
+    SITE = Object.values(r?.sites ?? {}).find((s) => (s.hosts ?? []).some((h) => host === h || host.endsWith("." + h)));
+    if (!SITE) return;
+    document.documentElement.appendChild(box);
+    await loadState().catch(() => setBadge("unconfigured"));
+    tick();
+    setInterval(tick, POLL_MS);
+    chrome.storage.onChanged.addListener(() => loadState());
+  })();
 })();

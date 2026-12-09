@@ -79,7 +79,13 @@ export function formatEvent(e: HubEvent, chatChars = FEED_CHAT_CHARS): string {
 }
 
 /** Render a batch of events, optionally with the diff of each file change. */
-export async function renderUpdates(api: RoomApi, events: HubEvent[], withDiffs: boolean, budget = MAX_DIFF_CHARS): Promise<string> {
+export async function renderUpdates(
+  api: RoomApi,
+  events: HubEvent[],
+  withDiffs: boolean,
+  budget = MAX_DIFF_CHARS,
+  maxFeed = MAX_FEED_CHARS,
+): Promise<string> {
   const lines: string[] = [];
   for (const e of events) {
     lines.push(formatEvent(e));
@@ -97,7 +103,7 @@ export async function renderUpdates(api: RoomApi, events: HubEvent[], withDiffs:
   }
   // keep the newest part if a busy room produced too much
   let total = 0, start = lines.length;
-  while (start > 0 && total + lines[start - 1].length + 1 <= MAX_FEED_CHARS) total += lines[--start].length + 1;
+  while (start > 0 && total + lines[start - 1].length + 1 <= maxFeed) total += lines[--start].length + 1;
   const omitted = start;
   return (omitted ? `(${omitted} earlier entries omitted: use collab_chat_history or collab_updates with "since")\n` : "") +
     lines.slice(start).join("\n");

@@ -2,6 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { crc32, inflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -465,4 +466,160 @@ test("an older ChatGPT conversation from the official export can be shared with 
   const h = await alice.chatHistory({ author: "olga", limit: 10 });
   assert.deepEqual(h.filter((e) => e.type !== "message").map((e) => e.text), ["Help me plan a todo app", "Start with a list view."]);
   assert.ok(!h.some((e) => e.text?.includes("May")), "other conversations stay private");
+});
+
+// ---- access control, web catch-up, downloads, one-command start ----
+
+test("personal invites: fixed name, owner-only management, revocation; rotating the room key", async () => {
+  const r = await createRoom(hub.url, "access room");
+  const owner = new HubClient({ hub: hub.url, room: r.id, key: r.key, name: "owner" });
+  const inv = parseInvite((await owner.invite("Dana")).invite);
+  assert.match(inv.key, /^m_/);
+  // Dana can't pretend to be someone else
+  const dana = new HubClient({ hub: hub.url, room: r.id, key: inv.key, name: "owner" });
+  assert.deepEqual(await dana.whoami(), { role: "member", name: "Dana", room: { id: r.id, name: "access room" } });
+  assert.equal((await dana.send("hello")).author, "Dana");
+  // and can't hand out access
+  await assert.rejects(dana.invite("Eve"), /only the room owner/);
+  await assert.rejects(dana.rotateKey(), /only the room owner/);
+  assert.deepEqual((await owner.invites()).map((i) => [i.name, i.active]), [["Dana", 1]]);
+
+  assert.equal((await owner.revoke("Dana")).revoked, 1);
+  await assert.rejects(dana.status(), /revoked/);
+  assert.equal((await owner.invites())[0].active, 0);
+  assert.match((await owner.chatHistory()).pop()!.text!, /access of Dana to this room was revoked/);
+  // the remote MCP endpoint refuses the revoked token too
+  const res = await fetch(`${hub.url}/mcp/${r.id}/${inv.key}?name=x`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  assert.equal(res.status, 401);
+
+  const frank = new HubClient({ hub: hub.url, room: r.id, key: parseInvite((await owner.invite("Frank")).invite).key, name: "x" });
+  const newKey = await owner.rotateKey();
+  await assert.rejects(owner.status(), /invalid room key/, "the old shared link stops working");
+  assert.equal((await new HubClient({ hub: hub.url, room: r.id, key: newKey, name: "owner" }).whoami()).role, "owner");
+  assert.equal((await frank.whoami()).name, "Frank", "personal invites survive a key rotation");
+});
+
+test("web chats get the room's news on demand, once per chat, without the hub marking it read on a peek", async () => {
+  const r = await createRoom(hub.url, "catchup room");
+  const mk = (name: string) => new HubClient({ hub: hub.url, room: r.id, key: r.key, name });
+  const kim = mk("kim"), lee = mk("lee");
+  await lee.updateMemory({ section: "Overview", mode: "replace", text: "Recipe site in Next.js" });
+  await lee.send("I deployed the preview");
+  const ctx = (q: string) => fetch(`${hub.url}/api/rooms/${r.id}/context?${q}`, { headers: { authorization: `Bearer ${r.key}`, "x-collab-name": "kim" } }).then((x) => x.json());
+
+  const peek = await ctx("chat=c1&peek=1");
+  assert.ok(peek.count >= 2 && peek.text === "");
+  assert.equal((await ctx("chat=c1&peek=1")).count, peek.count, "peeking doesn't consume");
+  const first = await ctx("chat=c1");
+  assert.match(first.text, /^\[Context from my team's shared project room/);
+  assert.match(first.text, /<project-memory>\n[\s\S]*Recipe site in Next.js[\s\S]*<\/project-memory>/);
+  assert.match(first.text, /<team-updates>[\s\S]*lee[^\n]*: I deployed the preview[\s\S]*<\/team-updates>/);
+  assert.doesNotMatch(first.text, /collab_memory_update/, "no tool instructions for a chat that has no tools");
+  assert.deepEqual(await ctx("chat=c1"), { text: "", count: 0, fresh: false });
+  // another chat of the same person starts fresh
+  assert.match((await ctx("chat=c2")).text, /I deployed the preview/);
+  await kim.send("my own message is not news to me");
+  await lee.send("tests are green");
+  const next = await ctx("chat=c1");
+  assert.match(next.text, /tests are green/);
+  assert.doesNotMatch(next.text, /project-memory|my own message/);
+});
+
+test("the room page has the dashboard and the project downloads as a zip", async () => {
+  const page = await (await fetch(`${hub.url}/join/${room.id}`)).text();
+  for (const t of ["Activity", "Project memory", "Files", "Connect your AI", "Download the project (.zip)", "github:Lipstickbot/ai-collab-hub"]) assert.ok(page.includes(t), t);
+  assert.ok(!page.includes(room.key), "the key is never in the page");
+
+  await alice.writeFile("zipme/hello.txt", "héllo zip\n".repeat(50));
+  const res = await fetch(`${hub.url}/api/rooms/${room.id}/archive.zip`, { headers: { authorization: `Bearer ${room.key}` } });
+  assert.equal(res.headers.get("content-type"), "application/zip");
+  const files = unzip(Buffer.from(await res.arrayBuffer()));
+  assert.equal(files.get("zipme/hello.txt"), "héllo zip\n".repeat(50));
+  assert.ok(files.has("PROJECT_MEMORY.md"));
+  assert.equal((await fetch(`${hub.url}/api/rooms/${room.id}/archive.zip`)).status, 401);
+
+  const sites = await (await fetch(`${hub.url}/extension/sites.json`)).json();
+  assert.ok(sites.version >= 1 && sites.sites.chatgpt.hosts.includes("chatgpt.com"));
+});
+
+/** Read a zip with the central directory (enough for our own writer). */
+function unzip(b: Buffer): Map<string, string> {
+  const out = new Map<string, string>();
+  const end = b.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  let p = b.readUInt32LE(end + 16);
+  for (let i = 0; i < b.readUInt16LE(end + 10); i++) {
+    const method = b.readUInt16LE(p + 10), crc = b.readUInt32LE(p + 16), size = b.readUInt32LE(p + 20);
+    const nameLen = b.readUInt16LE(p + 28), off = b.readUInt32LE(p + 42);
+    const name = b.subarray(p + 46, p + 46 + nameLen).toString();
+    const data = b.subarray(off + 30 + b.readUInt16LE(off + 26) + b.readUInt16LE(off + 28)).subarray(0, size);
+    const raw = method === 8 ? inflateRawSync(data) : data;
+    assert.equal(crc32(raw), crc, `crc of ${name}`);
+    out.set(name, raw.toString());
+    p += 46 + nameLen;
+  }
+  return out;
+}
+
+test("one command each: `start` hosts, creates, syncs and prints a tunnel link; `start <invite>` joins and sets up the friend's AI", async () => {
+  const { spawn } = await import("node:child_process");
+  const { chmod } = await import("node:fs/promises");
+  const base = join(tmp, "start");
+  const bin = join(base, "bin"), binB = join(base, "binB");
+  const homeA = join(base, "homeA"), homeB = join(base, "homeB");
+  const host = join(base, "host"), friend = join(base, "friend");
+  for (const d of [bin, binB, homeA, homeB, host, friend]) await mkdir(d, { recursive: true });
+  await writeFile(join(host, "notes.md"), "# plan\n");
+  // a stand-in for cloudflared that reports a quick-tunnel address and waits
+  await writeFile(join(bin, "cloudflared"), `#!/bin/sh\necho "INF |  https://quiet-river-1234.trycloudflare.com  |" >&2\nexec sleep 120\n`);
+  // the friend has Gemini CLI installed
+  await writeFile(join(binB, "gemini"), "#!/bin/sh\nexit 0\n");
+  await chmod(join(bin, "cloudflared"), 0o755);
+  await chmod(join(binB, "gemini"), 0o755);
+
+  const run = (args: string[], cwd: string, home: string, path = bin) => {
+    const p = spawn(process.execPath, [CLI, ...args], {
+      cwd,
+      env: { ...process.env, HOME: home, USERPROFILE: home, COLLAB_HOME: join(home, ".collab-hub"), PATH: `${path}:/usr/bin:/bin` },
+    });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    return { p, out: () => out };
+  };
+  const a = run(["start", "--name", "Host", "--port", "0", "--tunnel", "--no-share-chat", "--command", `${process.execPath} ${CLI}`, "Start test"], host, homeA);
+  try {
+    await waitFor(() => a.out().includes("Syncing"), "host is live", 20000);
+    assert.match(a.out(), /Room "Start test" is live\. You are Host \(owner\)/);
+    assert.match(a.out(), /npx -y github:Lipstickbot\/ai-collab-hub start 'https:\/\/quiet-river-1234\.trycloudflare\.com\/join\//);
+    assert.match(a.out(), /tunnel address changes every time/);
+    assert.match(a.out(), /No AI coding tool found/);
+    const cfg = JSON.parse(await readFile(join(host, ".collab", "config.json"), "utf8"));
+    assert.equal(cfg.publicHub, "https://quiet-river-1234.trycloudflare.com");
+    assert.ok(cfg.hostedHub?.db.startsWith(homeA));
+
+    // personal invite uses the public address
+    const invOut = await runCli(["invite", "Friend"], undefined, host);
+    const invite = invOut.match(/https:\/\/quiet-river-1234\.trycloudflare\.com\/join\/\S+/)![0];
+    // (the tunnel is fake, so reach the same hub directly)
+    const local = invite.replace("https://quiet-river-1234.trycloudflare.com", cfg.hub);
+
+    const b = run(["start", local, "--name", "Mallory", "--no-share-chat", "--command", `${process.execPath} ${CLI}`], friend, homeB, binB);
+    try {
+      await waitFor(() => b.out().includes("Syncing"), "friend is live", 20000);
+      assert.match(b.out(), /this is Friend's personal invite, so you appear as Friend/);
+      assert.match(b.out(), /Gemini CLI configured/);
+      await waitFor(async () => (await read(join(friend, "notes.md"))) === "# plan\n", "host's file reaches the friend");
+      const gem = JSON.parse(await readFile(join(friend, ".gemini", "settings.json"), "utf8"));
+      assert.ok(gem.mcpServers.collab && gem.hooks.AfterAgent);
+      // the friend's machine-specific AI settings stay on the friend's machine
+      await writeFile(join(friend, "todo.md"), "- ship it\n");
+      await waitFor(async () => (await read(join(host, "todo.md"))) === "- ship it\n", "friend's file reaches the host");
+      assert.ok(!existsSync(join(host, ".gemini")), "per-computer AI settings aren't synced");
+    } finally {
+      b.p.kill("SIGINT");
+    }
+  } finally {
+    a.p.kill("SIGINT");
+  }
+  await waitFor(() => a.p.exitCode !== null || a.p.signalCode !== null, "host stops on Ctrl+C", 10000);
 });

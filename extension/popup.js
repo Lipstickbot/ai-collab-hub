@@ -25,7 +25,8 @@ $("save").addEventListener("click", async () => {
     }
     const r = await chrome.runtime.sendMessage({ type: "configure", invite: $("invite").value, name: $("name").value });
     if (!r?.ok) return status(r?.error ?? "Could not connect.", "err");
-    status("Saved. Open a chat and click the badge to share it.", "ok");
+    $("name").value = r.name;
+    status(`Saved: you are ${r.name}. Open a chat and click the badge to share it.`, "ok");
     showMcp();
   } catch (e) {
     status(String(e.message ?? e), "err");

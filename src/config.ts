@@ -15,6 +15,8 @@ export interface ProjectConfig extends Connection {
   secrets: string[];
   /** AI tools whose chat is shared automatically by hooks in this folder (set by `setup`). */
   captured: string[];
+  /** Address friends use to reach a hub this computer hosts (LAN or tunnel), if different from `hub`. */
+  publicHub?: string;
 }
 
 const SECRET_KEY_NAME = /(key|token|secret|pass|pwd|auth|credential|private|dsn|cookie|session|salt|signing|webhook)/i;
@@ -61,7 +63,7 @@ export function findProjectRoot(start: string): string | null {
 export function loadConfig(start = process.cwd()): ProjectConfig {
   const env = process.env;
   const root = env.COLLAB_DIR ? resolve(env.COLLAB_DIR) : findProjectRoot(start);
-  let file: Partial<Connection> & { shareChat?: boolean; captured?: string[] } = {};
+  let file: Partial<Connection> & { shareChat?: boolean; captured?: string[]; publicHub?: string } = {};
   if (root && existsSync(join(root, ".collab", "config.json"))) {
     file = JSON.parse(readFileSync(join(root, ".collab", "config.json"), "utf8"));
   }
@@ -83,7 +85,7 @@ export function loadConfig(start = process.cwd()): ProjectConfig {
   }
   const shareChat = env.COLLAB_SHARE_CHAT ? !/^(0|false|off|no)$/i.test(env.COLLAB_SHARE_CHAT) : file.shareChat !== false;
   const dir = root ?? resolve(start);
-  return { hub: c.hub, room: c.room, key: c.key, name: c.name, client: c.client, root: dir, shareChat, secrets: loadLocalSecrets(dir), captured: file.captured ?? [] };
+  return { hub: c.hub, room: c.room, key: c.key, name: c.name, client: c.client, root: dir, shareChat, secrets: loadLocalSecrets(dir), captured: file.captured ?? [], publicHub: file.publicHub };
 }
 
 export async function saveConfig(root: string, c: Omit<Connection, "secrets"> & { shareChat?: boolean }) {

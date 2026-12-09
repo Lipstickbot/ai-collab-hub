@@ -1,6 +1,6 @@
 // HTTP implementation of RoomApi.
 import { redactSecrets } from "./redact.js";
-import { ConflictError, HubError, type ChatEntry, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "./api.js";
+import { ConflictError, HubError, type ChatEntry, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult, type WhoAmI } from "./api.js";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
 
 export interface Connection {
@@ -72,7 +72,14 @@ export class HubClient implements RoomApi {
     return this.req(
       "GET",
       "/events",
-      { since: opts.since, reader: opts.reader, includeOwn: opts.includeOwn ? 1 : undefined, wait: opts.wait, limit: opts.limit },
+      {
+        since: opts.since,
+        reader: opts.reader,
+        includeOwn: opts.includeOwn ? 1 : undefined,
+        wait: opts.wait,
+        limit: opts.limit,
+        peek: opts.peek ? 1 : undefined,
+      },
       undefined,
       signal,
     );
@@ -135,5 +142,30 @@ export class HubClient implements RoomApi {
 
   async diff(path: string, fromVersion: number, toVersion?: number): Promise<string> {
     return (await this.req("GET", "/diff", { path, from: fromVersion, to: toVersion })).diff;
+  }
+
+  // ---- access (owner = holder of the room key) ----
+
+  whoami(): Promise<WhoAmI> {
+    return this.req("GET", "/whoami");
+  }
+
+  /** Owner only: a personal invite for `name` (they always appear under this name; revocable). */
+  async invite(name: string, publicHub?: string): Promise<{ name: string; invite: string }> {
+    const r = await this.req("POST", "/invites", {}, { name });
+    return { name: r.name, invite: makeInvite(publicHub ?? this.c.hub, this.c.room, r.token) };
+  }
+
+  invites(): Promise<{ name: string; active: number; createdAt: string; revokedAt: string | null }[]> {
+    return this.req("GET", "/invites");
+  }
+
+  revoke(name: string): Promise<{ revoked: number }> {
+    return this.req("POST", "/revoke", {}, { name });
+  }
+
+  /** Owner only: replace the room key. Returns the new key; links with the old key stop working. */
+  async rotateKey(): Promise<string> {
+    return (await this.req("POST", "/rotate-key")).key;
   }
 }

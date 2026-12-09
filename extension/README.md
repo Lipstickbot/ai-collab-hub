@@ -1,17 +1,24 @@
 # Browser extension (ChatGPT, claude.ai, Gemini)
 
-Shares the conversations **you choose** with your ai-collab-hub room. Your teammates and their AIs can
-then read them and continue where you stopped. This is the automatic option for AIs used in the browser,
-which offer no hooks of their own.
+Connects ChatGPT, claude.ai and Gemini in the browser to your ai-collab-hub room, in both directions:
+
+- **⤵ Team** puts what your teammates did (and, the first time in a chat, the project memory) into your message
+  box, so this AI knows it. You see the text and press send yourself.
+- **The badge** shares the conversations **you choose** with the room, so teammates and their AIs can read
+  them and continue where you stopped.
 
 ## Install (Chrome, Edge, Brave, Arc)
 
 1. Open `chrome://extensions`, turn on **Developer mode**.
 2. **Load unpacked** and pick this `extension` folder.
-3. Click the extension icon, paste the room's invite link and your name, **Save**.
+3. Click the extension icon, paste your invite link (with a personal invite your name is filled in), **Save**.
 
 ## Use
 
+- **⤵ Team** (bottom-right, next to the badge) shows how many new things happened in the room since this chat
+  last got them. Click it before you write: the news lands at the top of the message box, your own text stays
+  below. Each chat keeps track of what it has already received. When you send such a message from a shared
+  chat, only your own words are shared, not the news (the room already has it).
 - On a ChatGPT / claude.ai / Gemini chat page, a badge in the bottom-right corner shows whether this chat is
   shared. Click it to connect the chat: **the whole existing conversation is shared** (so older chats can be
   handed over too), then new messages are shared as soon as the AI finishes answering.
@@ -24,5 +31,11 @@ The popup also shows a remote MCP URL ending in `&chat=auto`. Add it as a custom
 claude.ai, and that AI can also read teammates' updates and edit the shared files. Because of `chat=auto`, it
 won't log the conversation a second time.
 
-If a site changes its layout and messages stop being picked up, the selectors to update are all in the
-`SITES` table at the top of `content.js`.
+## When a site changes its layout
+
+How to find messages, the "still answering" indicator and the message box on each site is data, not code:
+[`sites.json`](sites.json). Your hub serves its own copy at `/extension/sites.json`; the extension checks it
+every few hours and uses whichever has the higher `version`. So a fix reaches every user as soon as the hub is
+upgraded (or started with `collab-hub serve --sites-file my-sites.json`), without a new extension release.
+If the extension finds no messages on a chat page you shared, the badge turns red and says it can't read the
+page, instead of silently sharing nothing.

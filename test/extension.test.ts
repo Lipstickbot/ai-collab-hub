@@ -3,7 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startHub } from "../src/hub/server.js";
@@ -16,7 +16,7 @@ try {
 
 const EXT = join(import.meta.dirname, "..", "extension");
 let tmp: string, hub: Awaited<ReturnType<typeof startHub>>, room: { id: string; key: string };
-let ctx: any, reader: HubClient;
+let ctx: any, reader: HubClient, team: HubClient;
 
 const PAGES: Record<string, { url: string; html: string; addTurn: string; streamTo: string; finish: string }> = {
   chatgpt: {
@@ -24,7 +24,16 @@ const PAGES: Record<string, { url: string; html: string; addTurn: string; stream
     html: `<main id="t">
       <div data-message-author-role="user"><div>Build a todo app</div></div>
       <div data-message-author-role="assistant"><div>Sure. Here is the plan.</div><button>Copy code</button></div>
-    </main>`,
+    </main>
+    <div id="prompt-textarea" class="ProseMirror" contenteditable="true"><p>my question</p></div>
+    <script>
+      // like ProseMirror: a paste becomes paragraphs at the caret
+      document.getElementById("prompt-textarea").addEventListener("paste", (e) => {
+        e.preventDefault();
+        const ps = e.clipboardData.getData("text/plain").split("\\n").map((l) => { const p = document.createElement("p"); p.textContent = l; return p; });
+        e.currentTarget.prepend(...ps);
+      });
+    </script>`,
     addTurn: `(q, a) => { const t = document.getElementById("t");
       t.insertAdjacentHTML("beforeend", '<div data-message-author-role="user"><div></div></div><div data-message-author-role="assistant"><div id="live"></div></div><button data-testid="stop-button">Stop</button>');
       t.querySelectorAll('[data-message-author-role="user"] div')[t.querySelectorAll('[data-message-author-role="user"]').length - 1].textContent = q;
@@ -37,7 +46,8 @@ const PAGES: Record<string, { url: string; html: string; addTurn: string; stream
     html: `<div id="t">
       <div data-testid="user-message">Build a todo app</div>
       <div class="font-claude-response"><p>Sure. Here is the plan.</p></div>
-    </div>`,
+    </div>
+    <div class="ProseMirror" contenteditable="true">my question</div>`,
     addTurn: `(q, a) => { const t = document.getElementById("t");
       const u = document.createElement("div"); u.setAttribute("data-testid", "user-message"); u.textContent = q; t.append(u);
       const r = document.createElement("div"); r.className = "font-claude-response"; r.id = "live"; r.setAttribute("data-is-streaming", "true"); r.textContent = a; t.append(r); }`,
@@ -49,7 +59,8 @@ const PAGES: Record<string, { url: string; html: string; addTurn: string; stream
     html: `<div id="t">
       <user-query><div class="query-text">Build a todo app</div></user-query>
       <model-response><message-content>Sure. Here is the plan.</message-content></model-response>
-    </div>`,
+    </div>
+    <rich-textarea><div class="ql-editor" contenteditable="true">my question</div></rich-textarea>`,
     addTurn: `(q, a) => { const t = document.getElementById("t");
       t.insertAdjacentHTML("beforeend", '<user-query><div class="query-text"></div></user-query><model-response><message-content id="live"></message-content></model-response><button aria-label="Stop response">Stop</button>');
       const qs = t.querySelectorAll(".query-text"); qs[qs.length - 1].textContent = q; document.getElementById("live").textContent = a; }`,
@@ -79,7 +90,12 @@ async function openChat(site: keyof typeof PAGES) {
 before(async () => {
   if (!playwright) return;
   tmp = await mkdtemp(join(tmpdir(), "collab-ext-"));
-  hub = await startHub({ port: 0, host: "127.0.0.1", dbFile: join(tmp, "hub.db") });
+  // the hub serves newer selectors than the bundled ones: ChatGPT messages may also look like .custom-user-msg
+  const sites = JSON.parse(await readFile(join(EXT, "sites.json"), "utf8"));
+  sites.version = 99;
+  sites.sites.chatgpt.user.push({ match: ".custom-user-msg" });
+  await writeFile(join(tmp, "sites.json"), JSON.stringify(sites));
+  hub = await startHub({ port: 0, host: "127.0.0.1", dbFile: join(tmp, "hub.db"), sitesFile: join(tmp, "sites.json") });
   room = await createRoom(hub.url, "ext test");
   reader = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "reader" });
   ctx = await playwright.chromium.launchPersistentContext(join(tmp, "profile"), {
@@ -96,6 +112,7 @@ before(async () => {
   await popup.fill("#name", "alice");
   await popup.click("#save");
   await popup.waitForSelector("#status.ok");
+  team = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "bob", client: "claude-code" });
   assert.match(await popup.textContent("#mcpUrl"), /\/mcp\/.+&chat=auto$/);
   await popup.close();
 });
@@ -158,4 +175,66 @@ test("chats that were not connected are never shared", { skip: !playwright && "p
   const h = await reader.chatHistory({ limit: 500 });
   assert.ok(!h.some((e) => e.text?.includes("secret plans")));
   assert.equal(await p.locator("#collab-hub-badge").getAttribute("data-state"), "off");
+});
+
+for (const site of Object.keys(PAGES) as (keyof typeof PAGES)[]) {
+  test(`⤵ Team puts teammates' news and the memory into a ${site} message; it isn't shared back`, { skip: !playwright && "playwright not installed" }, async () => {
+    await team.updateMemory({ section: "Overview", mode: "replace", text: `Todo app for ${site} test, Express + SQLite` });
+    await team.send(`Bob here: I added login to api.ts for the ${site} test`);
+    const page = await openChat(site);
+    const news = page.locator("#collab-hub-catchup");
+    await waitFor(async () => Number(await news.getAttribute("data-count")) > 0, "news count shown");
+    await news.click();
+    const composer = page.locator('[contenteditable="true"]').last();
+    await waitFor(async () => (await composer.innerText()).includes("Bob here"), "news inserted into the message box");
+    const box = await composer.innerText();
+    assert.match(box, /team's shared project room/);
+    assert.match(box, /<project-memory>[\s\S]*Express \+ SQLite[\s\S]*<\/project-memory>/, "memory included the first time");
+    assert.match(box, new RegExp(`Bob here: I added login to api.ts for the ${site} test`));
+    assert.match(box.trim(), /my question$/, "what the person typed is kept, after the news");
+    assert.equal(await news.getAttribute("data-count"), "0");
+
+    // nothing new: the second click inserts nothing
+    await news.click();
+    await page.waitForTimeout(800);
+    assert.equal(await composer.innerText(), box);
+
+    // the person sends it: their prompt is shared without the inserted news (the room already has it)
+    const badge = page.locator("#collab-hub-badge");
+    if ((await badge.getAttribute("data-state")) !== "on") await badge.click();
+    await waitFor(async () => (await badge.getAttribute("data-state")) === "on", "sharing");
+    await page.evaluate(`(${PAGES[site].addTurn})(${JSON.stringify(box)}, "Login looks good")`);
+    await page.evaluate(`(${PAGES[site].finish})()`);
+    await waitFor(async () => (await reader.chatHistory({ author: "alice", limit: 500 })).some((e) => e.text === "Login looks good"), "answer shared");
+    const h = await reader.chatHistory({ author: "alice", limit: 500 });
+    const prompt = h.filter((e) => e.type === "chat_user").pop();
+    assert.equal(prompt?.text, "my question");
+    await page.close();
+  });
+}
+
+test("a chat page the extension can't read says so instead of failing silently", { skip: !playwright && "playwright not installed" }, async () => {
+  const p = await ctx.newPage();
+  const url = "https://claude.ai/chat/redesigned";
+  await p.route(url, (r: any) => r.fulfill({ contentType: "text/html", body: `<div class="new-design-message">hello</div>` }));
+  p.on("dialog", (d: any) => d.accept());
+  await p.goto(url);
+  const badge = p.locator("#collab-hub-badge");
+  await waitFor(async () => (await badge.getAttribute("data-state")) === "off", "badge");
+  await badge.click();
+  await waitFor(async () => (await badge.getAttribute("data-state")) === "blind", "badge says it can't read the page", 20000);
+  await p.close();
+});
+
+test("selectors served by the hub (newer version) are used without updating the extension", { skip: !playwright && "playwright not installed" }, async () => {
+  const p = await ctx.newPage();
+  const url = "https://chatgpt.com/c/custom-markup";
+  await p.route(url, (r: any) => r.fulfill({ contentType: "text/html", body: `<div class="custom-user-msg">hello from the new markup</div>` }));
+  p.on("dialog", (d: any) => d.accept());
+  await p.goto(url);
+  const badge = p.locator("#collab-hub-badge");
+  await waitFor(async () => (await badge.getAttribute("data-state")) === "off", "badge");
+  await badge.click();
+  await waitFor(async () => (await reader.chatHistory({ author: "alice", limit: 500 })).some((e) => e.text === "hello from the new markup"), "message read with the hub's selector");
+  await p.close();
 });

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { ChatEntry } from "./api.js";
 import { HubClient } from "./client.js";
 import { findProjectRoot, loadConfig, type ProjectConfig } from "./config.js";
-import { renderMemory, renderUpdates } from "./mcp/tools.js";
+import { buildContext } from "./context.js";
 import { isPrivate } from "./redact.js";
 
 export type CaptureSource = "claude-code" | "gemini" | "cursor" | "codex";
@@ -17,23 +17,8 @@ export type CaptureSource = "claude-code" | "gemini" | "cursor" | "codex";
 /** Text to put in the model's context: the project memory (optional) and teammates' new activity. */
 export async function roomContext(cfg: ProjectConfig, opts: { memory: boolean }): Promise<string> {
   const api = new HubClient(cfg);
-  const r = await api.updates({ reader: `${cfg.name}:agent` });
-  const parts: string[] = [];
-  if (opts.memory || r.fresh) {
-    parts.push(
-      `<collab-project-memory>\nYou are "${cfg.name}" in a shared collaboration room; other people and their AIs work on this ` +
-        `project too. This is the shared project memory. Keep it current with collab_memory_update.\n\n` +
-        `${renderMemory(await api.memory())}\n</collab-project-memory>`,
-    );
-  }
-  if (r.events.length) {
-    parts.push(
-      `<collab-room-updates>\nNew activity from teammates in the shared room since your last turn ` +
-        `(the project folder is live-synced, file changes are already on disk). Mention anything relevant to the user.\n\n` +
-        `${await renderUpdates(api, r.events, true, 8000)}\n</collab-room-updates>`,
-    );
-  }
-  return parts.join("\n\n");
+  const r = await buildContext(api, { reader: `${cfg.name}:agent`, memory: opts.memory ? "always" : "fresh", audience: "agent" });
+  return r.text;
 }
 
 export async function shareEntries(cfg: ProjectConfig, client: string, entries: ChatEntry[]) {

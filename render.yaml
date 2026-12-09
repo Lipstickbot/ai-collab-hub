@@ -1,0 +1,19 @@
+# Host the hub on Render: New > Blueprint, point it at this repository.
+# A persistent disk needs a paid instance type (Render's free instances lose their files on restart).
+services:
+  - type: web
+    name: ai-collab-hub
+    runtime: docker
+    plan: starter
+    healthCheckPath: /
+    disk:
+      name: collab-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: COLLAB_DB
+        value: /data/collab-hub.db
+      - key: COLLAB_ADMIN_TOKEN
+        generateValue: true
+      - key: COLLAB_PUBLIC_URL
+        sync: false

@@ -39,6 +39,8 @@ export interface UpdatesOptions {
   /** Long-poll: wait up to this many seconds for something new. */
   wait?: number;
   limit?: number;
+  /** Don't move the reader's cursor (just look). */
+  peek?: boolean;
 }
 
 export interface UpdatesResult {
@@ -53,6 +55,14 @@ export interface Memory {
   /** 0 if the memory file does not exist yet (content is then the empty template). */
   version: number;
   empty: boolean;
+}
+
+/** Who the key in use belongs to. */
+export interface WhoAmI {
+  role: "owner" | "member";
+  /** Fixed name for members (personal invites); owners choose their name. */
+  name: string | null;
+  room: { id: string; name: string };
 }
 
 export interface RoomStatus {

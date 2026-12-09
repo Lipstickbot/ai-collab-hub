@@ -92,7 +92,7 @@ class LocalRoomApi implements RoomApi {
       await this.svc.waitForEvent(this.room, deadline - Date.now());
       r = fetch();
     }
-    if (opts.reader) this.store.setCursor(this.room, opts.reader, r.cursor);
+    if (opts.reader && !opts.peek) this.store.setCursor(this.room, opts.reader, r.cursor);
     return { events: r.events, cursor: r.cursor, ...(fresh ? { fresh } : {}) };
   }
 

@@ -60,6 +60,10 @@ export class Store {
       CREATE TABLE IF NOT EXISTS cursors (
         room TEXT NOT NULL, reader TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (room, reader)
       );
+      CREATE TABLE IF NOT EXISTS members (
+        room TEXT NOT NULL, name TEXT NOT NULL, token_hash TEXT NOT NULL, created_at TEXT NOT NULL,
+        revoked_at TEXT, PRIMARY KEY (room, token_hash)
+      );
     `);
   }
 
@@ -84,8 +88,60 @@ export class Store {
   }
 
   checkKey(id: string, key: string): boolean {
+    return this.auth(id, key) !== null;
+  }
+
+  /**
+   * Who a key belongs to: the room key (owner: may use any name and manage invites) or a personal
+   * invite token (member: always appears under the name it was issued for, can be revoked).
+   */
+  auth(id: string, key: string): { role: "owner" } | { role: "member"; name: string } | null {
+    if (!key) return null;
+    const h = sha256(key);
     const r = this.db.prepare("SELECT key_hash FROM rooms WHERE id = ?").get(id) as any;
-    return !!r && r.key_hash === sha256(key);
+    if (!r) return null;
+    if (r.key_hash === h) return { role: "owner" };
+    const m = this.db
+      .prepare("SELECT name FROM members WHERE room = ? AND token_hash = ? AND revoked_at IS NULL")
+      .get(id, h) as any;
+    return m ? { role: "member", name: m.name } : null;
+  }
+
+  /** Issue a personal invite token for `name`. */
+  addMember(room: string, name: string): string {
+    const token = "m_" + randomBytes(24).toString("base64url");
+    this.db
+      .prepare("INSERT INTO members (room, name, token_hash, created_at) VALUES (?, ?, ?, ?)")
+      .run(room, name, sha256(token), new Date().toISOString());
+    return token;
+  }
+
+  /** Revoke every personal invite issued for `name`. Returns how many were active. */
+  revokeMember(room: string, name: string): number {
+    return Number(
+      this.db
+        .prepare("UPDATE members SET revoked_at = ? WHERE room = ? AND name = ? AND revoked_at IS NULL")
+        .run(new Date().toISOString(), room, name).changes,
+    );
+  }
+
+  listInvites(room: string): { name: string; active: number; createdAt: string; revokedAt: string | null }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT name, SUM(revoked_at IS NULL) AS active, MIN(created_at) AS created_at,
+             CASE WHEN SUM(revoked_at IS NULL) = 0 THEN MAX(revoked_at) END AS revoked_at
+           FROM members WHERE room = ? GROUP BY name ORDER BY name`,
+        )
+        .all(room) as any[]
+    ).map((r) => ({ name: r.name, active: Number(r.active), createdAt: r.created_at, revokedAt: r.revoked_at ?? null }));
+  }
+
+  /** Replace the room key (the old one, and every invite link containing it, stop working). */
+  rotateKey(room: string): string {
+    const key = randomBytes(24).toString("base64url");
+    this.db.prepare("UPDATE rooms SET key_hash = ? WHERE id = ?").run(sha256(key), room);
+    return key;
   }
 
   // ---- events ---------------------------------------------------------------

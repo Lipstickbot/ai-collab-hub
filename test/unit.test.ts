@@ -37,6 +37,10 @@ test("Ignore follows gitignore rules and always protects secrets", () => {
   assert.ok(ig.ignores("docs/draft.md"));
   assert.ok(ig.ignores("src/app.ts.conflict-bob-20260101T1200"));
   assert.ok(!ig.ignores("src/app.ts"));
+  // AI tool settings written by `setup` are per computer
+  for (const f of [".mcp.json", ".claude/settings.local.json", ".gemini/settings.json", ".cursor/mcp.json", ".cursor/hooks.json"]) assert.ok(ig.ignores(f), f);
+  assert.ok(!ig.ignores(".claude/commands/review.md"), "shared Claude commands still sync");
+  assert.ok(!ig.ignores("sub/.mcp.json"));
 });
 
 test("Ignore.forFolder re-applies default ignores after project files", () => {

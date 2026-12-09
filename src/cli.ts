@@ -1,16 +1,30 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { homedir, platform } from "node:os";
 import { join, resolve } from "node:path";
 import { HubClient, makeInvite, parseInvite } from "./client.js";
-import { findProjectRoot, loadConfig, saveConfig, updateJson } from "./config.js";
+import { loadConfig, saveConfig } from "./config.js";
+import { joinFolder, setup } from "./setup.js";
 import { formatEvent, renderMemory } from "./mcp/tools.js";
-import { VERSION } from "./version.js";
+import { RUN, VERSION } from "./version.js";
 
 const HELP = `ai-collab-hub ${VERSION} — connect several AI chats to one live, shared project room.
 
+Quick start (one command each):
+  collab-hub start [--name Alice] [--tunnel] ["room name"]
+                                    in your project folder: hosts a hub on this computer (--tunnel: reachable
+                                    from anywhere; or --hub <url> to use a hosted one), creates a room, connects
+                                    the AI tools found on this computer, live-syncs the folder, prints the link
+  collab-hub start '<invite link>'  your friend, in their (empty) folder: joins, connects their AI tools, syncs
+
+Who can get in (room owner):
+  collab-hub invite <name>          personal link: they always appear as <name>; revocable
+  collab-hub revoke <name>          cut off their access at once
+  collab-hub members                who is in the room, and the personal invites
+  collab-hub rotate-key             replace the shared room link (after a leak)
+
 Host a hub (once, anywhere reachable by your team):
   collab-hub serve [--port 8787] [--db collab-hub.db] [--public-url https://hub.example.com] [--admin-token T]
+                   [--sites-file sites.json]   (fix the browser extension's page selectors for everyone)
 
 Create a room and invite people:
   collab-hub create "<room name>" --hub https://hub.example.com [--admin-token T]
@@ -62,6 +76,9 @@ async function main() {
       list: { type: "boolean" },
       match: { type: "string" },
       id: { type: "string" },
+      tunnel: { type: "boolean" },
+      "sites-file": { type: "string" },
+      "no-setup": { type: "boolean" },
     },
   });
   const env = process.env;
@@ -78,6 +95,7 @@ async function main() {
         dbFile: o.db ?? env.COLLAB_DB ?? "collab-hub.db",
         publicUrl: o["public-url"] ?? env.COLLAB_PUBLIC_URL,
         adminToken: o["admin-token"] ?? env.COLLAB_ADMIN_TOKEN,
+        sitesFile: o["sites-file"] ?? env.COLLAB_SITES_FILE,
         log: (m) => console.log(`[${new Date().toISOString()}] ${m}`),
       });
       console.log(`ai-collab-hub listening on ${hub.url}`);
@@ -103,38 +121,76 @@ async function main() {
 
     case "join": {
       if (!args[0]) throw new Error("usage: collab-hub join '<invite link>' --name <you>");
-      const name = o.name ?? env.COLLAB_NAME;
-      if (!name) throw new Error("--name <you> is required (how teammates will see you)");
-      const inv = parseInvite(args[0]);
-      const root = resolve(o.dir ?? ".");
-      let shareChat = !o["no-share-chat"];
-      if (!o["no-share-chat"] && !o["share-chat"] && process.stdin.isTTY) {
-        const { createInterface } = await import("node:readline/promises");
-        const rl = createInterface({ input: process.stdin, output: process.stdout });
-        const a = await rl.question(
-          "Share your conversation with your AI in this room, so teammates can continue where you stop?\n" +
-            "(secrets are masked; messages marked #private are never shared; you can change this later) [Y/n] ",
-        );
-        rl.close();
-        shareChat = !/^n/i.test(a.trim());
-      }
-      const conn = { ...inv, name, shareChat };
-      const api = new HubClient({ hub: conn.hub, room: conn.room, key: conn.key, name, client: "cli" });
-      const st = await api.status(); // validates the key
-      await saveConfig(root, conn);
-      await api.join();
-      console.log(`Joined room "${st.room.name}" as ${name}. Config saved to ${join(root, ".collab", "config.json")} (git-ignored).`);
-      console.log(`${st.fileCount} shared files, ${st.members.length} members so far.\n`);
-      console.log(
-        conn.shareChat
-          ? `Chat sharing is ON: your requests to your AI and its answers are shared with the room, so teammates can\n` +
-              `continue where you stopped (obvious secrets are masked). Turn it off any time: collab-hub chat off\n`
-          : `Chat sharing is OFF. Turn it on with: collab-hub chat on\n`,
-      );
+      await joinFolder(args[0], { name: o.name ?? env.COLLAB_NAME, dir: o.dir, shareChat: shareChatFlag(o) });
       console.log(`Next: connect your AI, e.g.\n  collab-hub setup claude-code\n  collab-hub setup gemini\n  collab-hub setup cursor\n  collab-hub setup remote     (ChatGPT / claude.ai connector URL)`);
       console.log(
         `\nThen hand over what your AI already knows: in your chat, use the "save_context" prompt ` +
           `(Claude Code: /mcp__collab__save_context) or just ask: "save our project context to the collab project memory".`,
+      );
+      return;
+    }
+
+    case "start": {
+      const { start } = await import("./start.js");
+      return start({
+        invite: args[0]?.includes("/join/") ? args[0] : undefined,
+        roomName: args[0]?.includes("/join/") ? undefined : args.join(" ") || undefined,
+        name: o.name ?? env.COLLAB_NAME,
+        hub: o.hub ?? env.COLLAB_HUB,
+        tunnel: !!o.tunnel,
+        port: o.port ? Number(o.port) : undefined,
+        dir: o.dir,
+        shareChat: shareChatFlag(o),
+        setup: !o["no-setup"],
+        command: o.command,
+        adminToken: o["admin-token"],
+      });
+    }
+
+    case "invite": {
+      const cfg = loadConfig(o.dir);
+      const who = args.join(" ").trim();
+      if (!who) throw new Error("usage: collab-hub invite <name>   (a personal link: they always appear as <name>, and you can revoke it)");
+      const r = await new HubClient(cfg).invite(who, cfg.publicHub);
+      console.log(`Personal invite for ${r.name} (send it only to them):\n\n  ${r.invite}\n\nThey join with:  ${RUN} start '${r.invite}'`);
+      console.log(`Revoke it any time:  collab-hub revoke ${JSON.stringify(r.name)}`);
+      return;
+    }
+
+    case "revoke": {
+      const cfg = loadConfig(o.dir);
+      const who = args.join(" ").trim();
+      if (!who) throw new Error("usage: collab-hub revoke <name>");
+      const { revoked } = await new HubClient(cfg).revoke(who);
+      console.log(revoked ? `Revoked ${revoked} personal invite(s) of ${who}: they can no longer read or write the room.` : `No active personal invite for ${who}.`);
+      if (revoked) console.log(`If they also had the shared room link, run: collab-hub rotate-key`);
+      return;
+    }
+
+    case "members":
+    case "invites": {
+      const cfg = loadConfig(o.dir);
+      const api = new HubClient(cfg);
+      const [st, inv] = await Promise.all([api.status(), api.invites().catch(() => null)]);
+      console.log(`Room "${st.room.name}" — people who have been active:`);
+      for (const m of st.members) console.log(`  ${m.name}${m.client ? ` (${m.client})` : ""} — last active ${m.lastSeen.slice(0, 16).replace("T", " ")}`);
+      if (inv) {
+        console.log(`\nPersonal invites:`);
+        if (!inv.length) console.log(`  none yet (collab-hub invite <name>)`);
+        for (const i of inv) console.log(`  ${i.name}: ${i.active ? `active (${i.active})` : `revoked ${i.revokedAt?.slice(0, 10)}`}`);
+      }
+      return;
+    }
+
+    case "rotate-key": {
+      const cfg = loadConfig(o.dir);
+      const api = new HubClient(cfg);
+      const key = await api.rotateKey();
+      await saveConfig(cfg.root, { ...cfg, key });
+      console.log(
+        `New room key saved to ${join(cfg.root, ".collab", "config.json")}. The old shared link stops working;\n` +
+          `personal invites keep working. Teammates' other folders that used the old link need a personal invite now.\n\n` +
+          `New owner link (keep it to yourself):  ${makeInvite(cfg.publicHub ?? cfg.hub, cfg.room, key)}`,
       );
       return;
     }
@@ -294,6 +350,10 @@ async function main() {
   }
 }
 
+function shareChatFlag(o: { "share-chat"?: boolean; "no-share-chat"?: boolean }): boolean | undefined {
+  return o["no-share-chat"] ? false : o["share-chat"] ? true : undefined;
+}
+
 /** Read a hook's JSON input from stdin (or, for Codex, the last argument) and handle it. */
 async function capture(source: string, rest: string[]) {
   const sources = ["claude-code", "gemini", "cursor", "codex"];
@@ -326,123 +386,6 @@ async function capture(source: string, rest: string[]) {
   }
   clearTimeout(guard);
   if (out) process.stdout.write(out + "\n");
-}
-
-const env = (k: string) => process.env[k];
-
-async function setup(client: string | undefined, command: string, dir?: string) {
-  const root = findProjectRoot(dir ?? process.cwd());
-  if (!root) throw new Error("Run `collab-hub join ...` in your project folder first.");
-  const [cmd, ...cmdArgs] = command.split(" ").filter(Boolean);
-  const server = { command: cmd, args: [...cmdArgs, "mcp"] };
-  const serverWithDir = { command: cmd, args: [...cmdArgs, "mcp", "--dir", root] };
-  const capture = (src: string) => `${command} capture ${src}`;
-  const isOurs = (list: any[]) => JSON.stringify(list).includes(" capture ") || JSON.stringify(list).includes(" hook\"");
-  /** Remember which AI tools share chat automatically (the MCP server then won't ask them to log by hand). */
-  const markCaptured = (key: string) =>
-    updateJson(join(root, ".collab", "config.json"), (d) => {
-      d.captured = [...new Set([...(d.captured ?? []), key])];
-    });
-
-  switch (client) {
-    case "claude-code":
-    case "claude": {
-      await updateJson(join(root, ".mcp.json"), (d) => {
-        d.mcpServers ??= {};
-        d.mcpServers.collab = server;
-      });
-      await updateJson(join(root, ".claude", "settings.local.json"), (d) => {
-        d.enabledMcpjsonServers = [...new Set([...(d.enabledMcpjsonServers ?? []), "collab"])];
-        d.hooks ??= {};
-        for (const ev of ["SessionStart", "UserPromptSubmit", "Stop"]) {
-          const list = (d.hooks[ev] ??= []);
-          if (!isOurs(list)) list.push({ hooks: [{ type: "command", command: capture("claude-code"), timeout: 10 }] });
-        }
-      });
-      await markCaptured("claude-code");
-      console.log(`Claude Code configured:\n  .mcp.json                    -> MCP server "collab" (tools + live folder sync)\n  .claude/settings.local.json  -> hooks: project memory at session start, teammates' news on every prompt,\n                                  your chat shared with the room after every turn${loadConfig(root).shareChat ? "" : " (currently off)"}\nRestart Claude Code in ${root}.`);
-      return;
-    }
-    case "gemini":
-    case "gemini-cli":
-      await updateJson(join(root, ".gemini", "settings.json"), (d) => {
-        d.mcpServers ??= {};
-        d.mcpServers.collab = server;
-        d.hooks ??= {};
-        for (const ev of ["SessionStart", "BeforeAgent", "AfterAgent"]) {
-          const list = (d.hooks[ev] ??= []);
-          if (!isOurs(list)) list.push({ hooks: [{ type: "command", name: "collab", command: capture("gemini"), timeout: 10000 }] });
-        }
-      });
-      await markCaptured("gemini");
-      console.log(
-        `Gemini CLI configured in .gemini/settings.json:\n  MCP server "collab" (tools + live folder sync)\n` +
-          `  hooks: project memory at session start, teammates' news before each prompt, your chat shared after each answer\n` +
-          `Restart gemini in ${root}. If Gemini asks whether you trust this folder, answer yes: Gemini runs\n` +
-          `project hooks only in trusted folders (it also shows a one-time notice listing them).`,
-      );
-      return;
-    case "cursor":
-      await updateJson(join(root, ".cursor", "mcp.json"), (d) => {
-        d.mcpServers ??= {};
-        d.mcpServers.collab = serverWithDir;
-      });
-      await updateJson(join(root, ".cursor", "hooks.json"), (d) => {
-        d.version ??= 1;
-        d.hooks ??= {};
-        for (const ev of ["beforeSubmitPrompt", "afterAgentResponse"]) {
-          const list = (d.hooks[ev] ??= []);
-          if (!isOurs(list)) list.push({ command: capture("cursor") });
-        }
-      });
-      await markCaptured("cursor");
-      console.log(
-        `Cursor configured:\n  .cursor/mcp.json   -> MCP server "collab" (enable it in Cursor settings > MCP)\n` +
-          `  .cursor/hooks.json -> your chat shared with the room after each prompt and answer`,
-      );
-      return;
-    case "claude-desktop": {
-      const p =
-        platform() === "darwin"
-          ? join(homedir(), "Library", "Application Support", "Claude", "claude_desktop_config.json")
-          : platform() === "win32"
-            ? join(env("APPDATA") ?? homedir(), "Claude", "claude_desktop_config.json")
-            : join(homedir(), ".config", "Claude", "claude_desktop_config.json");
-      await updateJson(p, (d) => {
-        d.mcpServers ??= {};
-        d.mcpServers.collab = serverWithDir;
-      });
-      console.log(`Claude Desktop configured in ${p}. Restart Claude Desktop.`);
-      return;
-    }
-    case "codex":
-      await markCaptured("codex");
-      console.log(
-        `Codex reads ~/.codex/config.toml (user level). Add:\n\n` +
-          `notify = ${JSON.stringify([cmd, ...cmdArgs, "capture", "codex"])}   # shares each turn with the room\n\n` +
-          `(Codex allows one notify program: if you already have one, keep yours and call\n` +
-          ` "${command} capture codex '<payload>'" from it with the same JSON argument.)\n`,
-      );
-      console.log(`Add this to ~/.codex/config.toml:\n\n[mcp_servers.collab]\ncommand = ${JSON.stringify(cmd)}\nargs = ${JSON.stringify(serverWithDir.args)}\n`);
-      return;
-    case "remote":
-    case "chatgpt": {
-      const cfg = loadConfig(root);
-      const url = `${cfg.hub.replace(/\/+$/, "")}/mcp/${cfg.room}/${cfg.key}?name=${encodeURIComponent(cfg.name)}`;
-      console.log(
-        `Remote MCP URL (secret, it contains the room key):\n\n  ${url}\n\n` +
-          `ChatGPT: enable developer mode in the connector/apps settings and add a custom connector with this URL (no auth).\n` +
-          `claude.ai: Settings > Connectors > Add custom connector, paste the URL.\n` +
-          `Note: these clients can't see your local folder; they read and write the shared files through the hub.\n` +
-          `Run "collab-hub sync" on your machine to mirror those changes into your local folder.\n\n` +
-          `To share your ChatGPT / claude.ai / Gemini conversation automatically, install the browser extension\n` +
-          `(see extension/README.md) and use this URL instead, so the AI doesn't log turns twice:\n\n  ${url}&chat=auto`,
-      );
-      return;
-    }
-    default:
-      throw new Error("usage: collab-hub setup <claude-code|gemini|cursor|claude-desktop|codex|remote> [--command 'npx -y ai-collab-hub']");
-  }
 }
 
 main().catch((e) => {
