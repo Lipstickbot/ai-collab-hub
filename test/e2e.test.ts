@@ -577,13 +577,16 @@ test("one command each: `start` hosts, creates, syncs and prints a tunnel link; 
   await writeFile(join(bin, "cloudflared"), `#!/bin/sh\necho "INF |  https://quiet-river-1234.trycloudflare.com  |" >&2\nexec sleep 120\n`);
   // the friend has Gemini CLI installed
   await writeFile(join(binB, "gemini"), "#!/bin/sh\nexit 0\n");
+  // the host already has the Claude Code plugin
+  await mkdir(join(homeA, ".claude", "plugins"), { recursive: true });
+  await writeFile(join(homeA, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "collab@ai-collab-hub": [{ scope: "user" }] } }));
   await chmod(join(bin, "cloudflared"), 0o755);
   await chmod(join(binB, "gemini"), 0o755);
 
   const run = (args: string[], cwd: string, home: string, path = bin) => {
     const p = spawn(process.execPath, [CLI, ...args], {
       cwd,
-      env: { ...process.env, HOME: home, USERPROFILE: home, COLLAB_HOME: join(home, ".collab-hub"), PATH: `${path}:/usr/bin:/bin` },
+      env: { ...process.env, CLAUDE_CONFIG_DIR: "", HOME: home, USERPROFILE: home, COLLAB_HOME: join(home, ".collab-hub"), PATH: `${path}:/usr/bin:/bin` },
     });
     let out = "";
     p.stdout.on("data", (d) => (out += d));
@@ -596,7 +599,9 @@ test("one command each: `start` hosts, creates, syncs and prints a tunnel link; 
     assert.match(a.out(), /Room "Start test" is live\. You are Host \(owner\)/);
     assert.match(a.out(), /npx -y github:Lipstickbot\/ai-collab-hub start 'https:\/\/quiet-river-1234\.trycloudflare\.com\/join\//);
     assert.match(a.out(), /tunnel address changes every time/);
-    assert.match(a.out(), /No AI coding tool found/);
+    // the plugin brings the tools and hooks, so the project gets no second copy
+    assert.match(a.out(), /the collab plugin is installed, nothing to set up/);
+    assert.ok(!existsSync(join(host, ".mcp.json")) && !existsSync(join(host, ".claude")));
     const cfg = JSON.parse(await readFile(join(host, ".collab", "config.json"), "utf8"));
     assert.equal(cfg.publicHub, "https://quiet-river-1234.trycloudflare.com");
     assert.ok(cfg.hostedHub?.db.startsWith(homeA));

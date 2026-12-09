@@ -108,8 +108,9 @@ export async function roomSummary(root: string, publicBase: string | null): Prom
       `Invite a friend with a personal link (they appear under that name, you can revoke it):`,
       `  collab-hub invite <their name>`,
       ``,
-      `Or share the room link (works like a password, anyone with it can join):`,
-      `  ${RUN} start '${roomLink}'`,
+      `Or share the room link (works like a password, anyone with it can join). Friends join with:`,
+      `  Claude Code with the collab plugin:  /collab:join ${roomLink}`,
+      `  any other AI tool:                   ${RUN} start '${roomLink}'`,
     );
   }
   out.push(``, `Room page (live feed, project memory, files, download): ${roomLink}`);
@@ -133,7 +134,10 @@ export async function start(o: StartOptions) {
     const command = o.command ?? defaultCommand();
     for (const c of found.filter((c) => c !== "codex" && !cfg.captured.includes(c))) {
       say("");
-      await setup(c, command, root);
+      // the plugin / extension already brings the tools and hooks: a second copy in the project would run twice
+      if (c === "claude-code" && hasClaudePlugin()) say("Claude Code: the collab plugin is installed, nothing to set up. Open Claude Code in this folder.");
+      else if (c === "gemini" && hasGeminiExtension()) say("Gemini CLI: the ai-collab-hub extension is installed, nothing to set up. Open Gemini CLI in this folder.");
+      else await setup(c, command, root);
     }
     if (found.includes("codex")) say(`\nCodex found: run "collab-hub setup codex" for the two lines to add to ~/.codex/config.toml.`);
     if (!found.length) say(`\nNo AI coding tool found on this computer. Connect one later with "collab-hub setup <tool>",\nor use ChatGPT / claude.ai / Gemini in the browser with the extension (see extension/README.md).`);
@@ -288,6 +292,22 @@ export function detectClients(): string[] {
   if (has("cursor", ".cursor")) out.push("cursor");
   if (has("codex", ".codex")) out.push("codex");
   return out;
+}
+
+/** Whether the Claude Code plugin from this repository's marketplace is installed for this user. */
+export function hasClaudePlugin(): boolean {
+  const dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  try {
+    const list = JSON.parse(readFileSync(join(dir, "plugins", "installed_plugins.json"), "utf8"));
+    return Object.keys(list.plugins ?? {}).some((k) => k === "collab@ai-collab-hub");
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the Gemini CLI extension is installed for this user. */
+export function hasGeminiExtension(): boolean {
+  return existsSync(join(homedir(), ".gemini", "extensions", "ai-collab-hub", "gemini-extension.json"));
 }
 
 /** How AI tools should call us back: the installed command if there is one, else through npx. */
