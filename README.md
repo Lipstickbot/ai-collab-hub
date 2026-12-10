@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo.jpg" alt="Alice starts a game with Claude; Bob joins with the plugin and his Claude continues from where she stopped" width="880">
+  <img src="assets/demo.gif" alt="A real run: Alice starts a room and builds a Pomodoro timer with Claude Code; Bob joins with his own Claude Code, continues the work, and Alice's AI tells her what Bob did" width="880">
 </p>
 
 ## What gets shared
