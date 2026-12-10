@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.2 — 2026-12-10
+
+- Fixed: after the AI session that hosts a room restarted, `/collab:start` gave the old tunnel link, which no longer
+  worked (Cloudflare error 530). The room now opens a new tunnel by itself when the session comes back, saves the new
+  link, and `/collab:start` always returns the current one. Asking again in the same session reuses the live tunnel.
+
 ## 0.9.1 — 2026-12-10
 
 - Codex: when your config already has its own `notify` program, Codex now logs its turns with the room's tools

@@ -8,10 +8,10 @@ Set up an ai-collab-hub room for this project folder with the `collab_start_room
 
 User's request: $ARGUMENTS
 
-1. Call `collab_status`. If it works, this folder is already in a room: give the user the room's link (from
-   `collab_status` / the start tool) and stop, unless they want to bring a room hosted on this computer back online:
-   then call `collab_start_room` again (it resumes the room).
-2. Don't ask the user anything first. Call `collab_start_room` right away with only what the request says (a room
+1. Call `collab_start_room` right away, also when this folder is already in a room: it then brings the room back
+   online and returns its current link (a link hosted on this computer changes when the session restarts, so never
+   give the user a link from memory, from `collab_status` or from earlier in the chat).
+2. Don't ask the user anything first. Pass only what the request says (a room
    name, a hub address, "local network"...). The defaults are what most people want: their name comes from this
    computer, and their conversation is shared with the room (secrets masked, #private never).
 3. Reply in a few lines:

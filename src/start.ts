@@ -182,6 +182,14 @@ export async function resumeHostedHub(root: string, say: (m: string) => void): P
   if (!saved.hostedHub) return [];
   const stops: Stop[] = [];
   await ensureLocalHub(saved.hostedHub.port, saved.hostedHub.db, stops, false, say);
+  // the old tunnel address died with the last session: open a new one in the background and save it,
+  // so the room's link (collab_status, /collab:start, invites) works again
+  if (saved.hostedHub.tunnel !== false) {
+    void publicAddress(saved.hostedHub.port, true, [], say).then(
+      (url) => updateJson(join(root, ".collab", "config.json"), (d) => void (d.publicHub = url)),
+      () => {},
+    );
+  }
   return stops;
 }
 
@@ -236,12 +244,26 @@ export async function ensureLocalHub(port: number, db: string, stops: Stop[], tr
  * The address friends use: a public tunnel (the default), else this computer's address on the local network. If the
  * tunnel can't start (offline, blocked), the room still opens on the local network and `notices` says why.
  */
+/** Tunnels running in this process, by local port: a room asked for again reuses its live tunnel. */
+const tunnels = new Map<number, Promise<string>>();
+const tunnelProcs = new Set<ChildProcess>();
+process.once("exit", () => tunnelProcs.forEach((p) => p.kill()));
+
 async function publicAddress(port: number, tunnel: boolean, stops: Stop[], say: (m: string) => void, notices: string[] = []): Promise<string> {
   if (tunnel) {
+    let live = tunnels.get(port);
+    if (!live) {
+      live = startTunnel(port, say).then((t) => {
+        tunnelProcs.add(t.proc);
+        t.proc.once("exit", () => (tunnelProcs.delete(t.proc), tunnels.delete(port)));
+        stops.push(() => void t.proc.kill());
+        return t.url;
+      });
+      tunnels.set(port, live);
+      live.catch(() => tunnels.delete(port));
+    }
     try {
-      const t = await startTunnel(port, say);
-      stops.push(() => void t.proc.kill());
-      return t.url;
+      return await live;
     } catch (e: any) {
       const why = String(e?.message ?? e).split("\n")[0];
       say(`Tunnel not available (${why}); using the local network.`);

@@ -842,3 +842,39 @@ test("`install codex`: one command sets up Codex in every folder (MCP server, no
   for (const name of ["collab_start_room", "collab_join_room", "collab_web_ai_link", "collab_status"]) assert.ok(tools.includes(name), name);
   await rm(t, { recursive: true, force: true });
 });
+
+test("a room hosted in an AI session gets a new working tunnel link when the session comes back", async () => {
+  const { chmod } = await import("node:fs/promises");
+  const base = join(tmp, "retunnel");
+  const bin = join(base, "bin"), folder = join(base, "room");
+  for (const d of [bin, folder]) await mkdir(d, { recursive: true });
+  // a stand-in for cloudflared: a new address on every launch, and a log of launches
+  await writeFile(
+    join(bin, "cloudflared"),
+    `#!/bin/sh\n[ "$1" = --version ] && { echo "cloudflared version 2026.12.0"; exit 0; }\necho "$$" >> "${join(base, "launches")}"\necho "INF |  https://river-$$.trycloudflare.com  |" >&2\nexec sleep 120\n`,
+  );
+  await chmod(join(bin, "cloudflared"), 0o755);
+  const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin`, COLLAB_HOME: join(base, "home") } as Record<string, string>;
+  const session = async () => {
+    const c = new Client({ name: "claude-code", version: "1" });
+    await c.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp"], cwd: folder, env, stderr: "ignore" }));
+    return c;
+  };
+  const linkIn = (t: string) => /\/collab:join (https:\/\/river-\d+\.trycloudflare\.com)\/join\//.exec(t)?.[1];
+
+  const first = await session();
+  const one = linkIn(text(await first.callTool({ name: "collab_start_room", arguments: { share_chat: false } })));
+  assert.ok(one);
+  // asked again in the same session: the same live tunnel, not a second one
+  assert.equal(linkIn(text(await first.callTool({ name: "collab_start_room", arguments: {} }))), one);
+  assert.equal((await readFile(join(base, "launches"), "utf8")).trim().split("\n").length, 1);
+  await first.close();
+
+  // the session restarts: the hub comes back and a new tunnel opens by itself; the room's link follows it
+  const second = await session();
+  await waitFor(() => { const c = loadConfig(folder); return !!c.publicHub && c.publicHub !== one; }, "new tunnel saved", 15000);
+  const two = loadConfig(folder).publicHub;
+  assert.equal(linkIn(text(await second.callTool({ name: "collab_start_room", arguments: {} }))), two);
+  assert.equal((await readFile(join(base, "launches"), "utf8")).trim().split("\n").length, 2);
+  await second.close();
+});
