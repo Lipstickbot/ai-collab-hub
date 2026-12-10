@@ -97,7 +97,12 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
     const room = store.getRoom(roomId);
     if (!room) throw new HubError(404, "room not found");
     const who = store.auth(roomId, bearer(req) ?? "");
-    if (!who) throw new HubError(401, "invalid room key (or your invite was revoked)");
+    if (!who) {
+      if (store.wasRevoked(roomId, bearer(req) ?? "")) {
+        throw new HubError(401, "your invite to this room was revoked by the room's owner; ask them for a new invite link");
+      }
+      throw new HubError(401, "invalid room key");
+    }
     const route = `${req.method} /${parts.slice(3).join("/")}`;
     const q = url.searchParams;
     const num = (k: string) => (q.has(k) && q.get(k) !== "" ? Number(q.get(k)) : undefined);

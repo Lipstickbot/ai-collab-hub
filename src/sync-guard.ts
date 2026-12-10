@@ -99,6 +99,16 @@ export class GuardedSync {
     }
   }
 
+  /** Start over with fresh settings (the folder rejoined with a new invite). */
+  async restart() {
+    const s = this.sync;
+    this.sync = null;
+    await s?.stop().catch(() => {});
+    if (this.lockedRoot) releaseLock(this.lockedRoot);
+    this.lockedRoot = null;
+    await this.tick();
+  }
+
   async stop() {
     this.stopped = true;
     clearInterval(this.timer);

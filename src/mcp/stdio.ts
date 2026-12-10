@@ -113,7 +113,17 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
   const server = new McpServer({ name: "ai-collab-hub", version: VERSION }, { instructions });
   registerCollabTools(server, room, toolOpts);
   const stops: (() => Promise<void> | void)[] = [];
-  registerRoomTools(server, { dir, client: () => client, log, stops });
+  registerRoomTools(server, {
+    dir,
+    client: () => client,
+    log,
+    stops,
+    reconnect: async () => {
+      api = null;
+      conn = null;
+      await guard?.restart();
+    },
+  });
 
   // Tell teammates which AI we are (claude-code, gemini-cli, cursor, ...), as reported by the client.
   server.server.oninitialized = () => {

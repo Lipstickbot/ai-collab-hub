@@ -1,6 +1,6 @@
 {
   "name": "ai-collab-hub",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Connect several AI chats (Claude, ChatGPT, Gemini, Cursor...) to one shared, live project room via MCP.",
   "main": "dist/cli.js",
   "scripts": {

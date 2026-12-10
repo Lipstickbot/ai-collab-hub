@@ -1,0 +1,34 @@
+# Changelog
+
+## 0.6.0 — 2026-12-10
+
+**Claude Code plugin and Gemini CLI extension**
+- Install once, then do everything from the chat: `/collab:start`, `/collab:join <link>`, `/collab:invite`,
+  `/collab:catch-up`, `/collab:save`. The CLI is bundled, so nothing else needs installing.
+- In a folder that isn't in a room yet, the plugin stays quiet and offers to start or join one.
+- New MCP tools behind the commands: `collab_start_room`, `collab_join_room`, `collab_invite`, `collab_revoke`.
+
+**New look**
+- A logo (two chats whose overlap is the shared project), icons for the plugin and the browser extension,
+  and a restyled room page that shows how to join with the plugin.
+
+**Found by testing with two real Claude Code users** (start, join, simultaneous edits, a pasted API key,
+`#private`, revoking, the room going offline and coming back)
+- The room page's script broke on the plugin instructions; it is now checked in a real browser.
+- A revoked invite now says so ("your invite to this room was revoked by the room's owner") instead of
+  "invalid room key", and joining again with a new link reconnects the same folder.
+- When the room's computer is off, tools explain it instead of "fetch failed"; edits stay on disk and are
+  shared when the room is back.
+- Conflict copies keep non-Latin names (`shopping.md.conflict-Боб-…` instead of `…conflict-___-…`).
+- `collab-hub start` no longer adds a second copy of the tools when the plugin is installed.
+- Only one process syncs a folder at a time; another one takes over if it stops.
+- A folder can't be switched to a different room by accident (its sync state belongs to the first one).
+- Windows: AI tools now start the MCP server through `cmd /c` when it's run with `npx`.
+
+## 0.5.0
+
+- One command to start: `collab-hub start` hosts a hub on your computer (optionally behind a Cloudflare
+  quick tunnel), creates the room, connects the AI tools it finds and keeps the folder in sync.
+- Personal invite links with fixed names, revocation and key rotation.
+- The room page: live activity, project memory, files and a zip download.
+- Web chats get the team's news: the browser extension's **⤵ Team** button.

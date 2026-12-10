@@ -107,6 +107,14 @@ export class Store {
     return m ? { role: "member", name: m.name } : null;
   }
 
+  /** Whether `key` is a personal invite for this room that its owner revoked. */
+  wasRevoked(id: string, key: string): boolean {
+    if (!key) return false;
+    return !!this.db
+      .prepare("SELECT 1 FROM members WHERE room = ? AND token_hash = ? AND revoked_at IS NOT NULL")
+      .get(id, sha256(key));
+  }
+
   /** Issue a personal invite token for `name`. */
   addMember(room: string, name: string): string {
     const token = "m_" + randomBytes(24).toString("base64url");

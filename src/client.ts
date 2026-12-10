@@ -14,13 +14,27 @@ export interface Connection {
 }
 
 export async function createRoom(hub: string, name: string): Promise<{ id: string; key: string; name: string; invite: string }> {
-  const res = await fetch(new URL("/api/rooms", hub), {
+  const res = await fetchOrExplain(new URL("/api/rooms", hub), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ name }),
   });
   if (!res.ok) throw new HubError(res.status, `could not create room: ${await res.text()}`);
   return (await res.json()) as any;
+}
+
+/** fetch, with a plain explanation when the room's server can't be reached at all. */
+async function fetchOrExplain(url: URL, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (e: any) {
+    if (e?.name === "AbortError" || init.signal?.aborted) throw e;
+    throw new HubError(
+      0,
+      `can't reach the room's server at ${url.origin}: the computer hosting the room may be off, or the AI session that ` +
+        `runs it closed. Files you change stay on disk and are shared when the room is back.`,
+    );
+  }
 }
 
 /** Invite format: <hub>/join/<room>#<key>  (the key lives in the fragment, so it never hits server logs). */
@@ -46,7 +60,7 @@ export class HubClient implements RoomApi {
   private async req(method: string, path: string, query: Record<string, any> = {}, body?: any, signal?: AbortSignal) {
     const url = new URL(`/api/rooms/${encodeURIComponent(this.c.room)}${path}`, this.c.hub);
     for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
-    const res = await fetch(url, {
+    const res = await fetchOrExplain(url, {
       method,
       signal,
       headers: {

@@ -26,6 +26,11 @@ export interface SyncOptions {
 }
 
 /** The subset of RoomApi the sync agent needs, with long-poll cancellation. */
+/** Where a local version that lost to the room's is kept: "<file>.conflict-<who>-<time>" (any alphabet). */
+export function conflictName(rel: string, who: string, stamp: string): string {
+  return `${rel}.conflict-${who.replace(/[^\p{L}\p{N}.-]+/gu, "_")}-${stamp}`;
+}
+
 type SyncApi = RoomApi & { updates(o: Parameters<RoomApi["updates"]>[0], signal?: AbortSignal): ReturnType<RoomApi["updates"]> };
 
 export class FolderSync {
@@ -166,7 +171,7 @@ export class FolderSync {
 
   private async keepLocalCopy(rel: string, why: string) {
     const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
-    const copy = `${rel}.conflict-${this.api.me.replace(/[^\w.-]/g, "_")}-${stamp}`;
+    const copy = conflictName(rel, this.api.me, stamp);
     await rename(this.abs(rel), this.abs(copy)).catch(() => {});
     const note = `Conflict on ${rel} (${why}): the room's version is now in ${rel}; your local version was saved as ${copy}. Merge them and delete the copy.`;
     this.notices.push(note);

@@ -197,3 +197,21 @@ test("#private exchanges are dropped from Claude Code transcripts and exports", 
   assert.deepEqual(c.entries, [{ role: "user", text: "Design the API" }, { role: "ai", text: "REST, three resources." }]);
   assert.throws(() => parseExport({ foo: 1 }), /not a ChatGPT or claude.ai/);
 });
+
+test("conflict copies keep the person's name in any alphabet, and stay out of sync", async () => {
+  const { conflictName } = await import("../src/sync.js");
+  assert.equal(conflictName("shopping.md", "Боб", "20261210T0439"), "shopping.md.conflict-Боб-20261210T0439");
+  assert.equal(conflictName("a.txt", "Ana María / dev", "1"), "a.txt.conflict-Ana_María_dev-1");
+  assert.ok(new Ignore([]).ignores("shopping.md.conflict-Боб-20261210T0439"));
+});
+
+test("a room whose server is off gets a plain explanation, not 'fetch failed'", async () => {
+  const { createServer } = await import("node:net");
+  const { HubClient } = await import("../src/client.js");
+  const srv = createServer();
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const port = (srv.address() as any).port;
+  await new Promise((r) => srv.close(r)); // nothing listens there now
+  const c = new HubClient({ hub: `http://127.0.0.1:${port}`, room: "r", key: "k", name: "Боб" });
+  await assert.rejects(c.status(), /can't reach the room's server at http:\/\/127\.0\.0\.1:\d+: the computer hosting the room may be off/);
+});

@@ -1,12 +1,19 @@
 {
   "name": "ai-collab-hub",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Work on one project with friends who use other AIs (Claude, ChatGPT, Cursor, Codex...): live-synced files without git, shared conversations, shared project memory.",
   "mcpServers": {
     "collab": {
       "command": "node",
-      "args": ["${extensionPath}${/}plugin${/}lib${/}cli.mjs", "mcp", "--dir", "${workspacePath}"],
-      "env": { "COLLAB_PLUGIN": "1" }
+      "args": [
+        "${extensionPath}${/}plugin${/}lib${/}cli.mjs",
+        "mcp",
+        "--dir",
+        "${workspacePath}"
+      ],
+      "env": {
+        "COLLAB_PLUGIN": "1"
+      }
     }
   }
 }

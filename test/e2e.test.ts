@@ -488,7 +488,7 @@ test("personal invites: fixed name, owner-only management, revocation; rotating 
   assert.deepEqual((await owner.invites()).map((i) => [i.name, i.active]), [["Dana", 1]]);
 
   assert.equal((await owner.revoke("Dana")).revoked, 1);
-  await assert.rejects(dana.status(), /revoked/);
+  await assert.rejects(dana.status(), /your invite to this room was revoked by the room's owner/);
   assert.equal((await owner.invites())[0].active, 0);
   assert.match((await owner.chatHistory()).pop()!.text!, /access of Dana to this room was revoked/);
   // the remote MCP endpoint refuses the revoked token too
@@ -664,6 +664,22 @@ test("the MCP server runs in a folder that isn't in a room yet, joins from the c
     assert.match(text(await mcp.callTool({ name: "collab_log_chat", arguments: { user_request: "x", ai_reply: "y" } })), /already shared automatically/);
     // inviting needs the owner
     assert.ok((await mcp.callTool({ name: "collab_invite", arguments: { name: "Zed" } })).isError);
+
+    // the owner revokes Pia: the tools say so plainly, and a new link for the same room reconnects the same folder
+    await owner.revoke("Pia");
+    const gone = await mcp.callTool({ name: "collab_status", arguments: {} });
+    assert.ok(gone.isError && /revoked by the room's owner/.test(text(gone)), text(gone));
+    const again = await owner.invite("Pia");
+    const back = await mcp.callTool({ name: "collab_join_room", arguments: { invite_link: again.invite, share_chat: true } });
+    assert.match(text(back), /Reconnected to room "test room" as Pia/, text(back));
+    assert.match(text(await mcp.callTool({ name: "collab_status", arguments: {} })), /you are "Pia"/);
+    await writeFile(join(d, "after-rejoin.txt"), "still syncing\n");
+    await waitFor(async () => (await alice.readFile("after-rejoin.txt"))?.content === "still syncing\n", "sync resumes with the new link", 10000);
+    // a different room never goes into the same folder
+    const other = await createRoom(hub.url, "other room");
+    const no = await mcp.callTool({ name: "collab_join_room", arguments: { invite_link: makeInvite(hub.url, other.id, other.key), share_chat: true, your_name: "Pia" } });
+    assert.ok(no.isError && /already connected to another room/.test(text(no)));
+    assert.equal(loadConfig(d).room, room.id);
   } finally {
     await mcp.close();
   }

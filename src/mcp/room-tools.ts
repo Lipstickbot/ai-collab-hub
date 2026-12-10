@@ -4,7 +4,7 @@
 import { readdirSync } from "node:fs";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { HubClient } from "../client.js";
+import { HubClient, parseInvite } from "../client.js";
 import { findProjectRoot, loadConfig } from "../config.js";
 import { openRoom, roomSummary } from "../start.js";
 
@@ -18,6 +18,8 @@ export interface RoomToolsContext {
   log: (m: string) => void;
   /** Hub / tunnel processes started here: stopped when the server exits. */
   stops: (() => Promise<void> | void)[];
+  /** Forget the cached connection (and restart sync) after the folder's settings changed. */
+  reconnect?: () => Promise<void>;
 }
 
 /** Files in the folder that would be shared on joining (hidden files and folders aside). */
@@ -111,9 +113,18 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
     },
     async ({ invite_link, share_chat, your_name, merge_existing_files }) => {
       const already = connected();
-      if (already) return text(`This folder is already connected to a room (${already.room} on ${already.hub}). Join from another folder.`, true);
+      let target: string;
+      try {
+        target = parseInvite(invite_link).room;
+      } catch {
+        return text("That doesn't look like an invite link (https://…/join/<room>#<key>). Ask the user to copy the whole link.", true);
+      }
+      if (already && already.room !== target) {
+        return text(`This folder is already connected to another room (${already.room} on ${already.hub}). Join this one from another, empty folder.`, true);
+      }
+      const rejoin = !!already; // same room, new link: e.g. after the owner revoked the old one or the address changed
       const files = visibleEntries(ctx.dir);
-      if (files.length && !merge_existing_files) {
+      if (!rejoin && files.length && !merge_existing_files) {
         return text(
           `This folder already contains ${files.length} item(s) (${files.slice(0, 8).join(", ")}${files.length > 8 ? ", …" : ""}). ` +
             `Joining uploads them to everyone in the room and mixes them with the room's files. Ask the user: join from this ` +
@@ -123,10 +134,11 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
       }
       try {
         const r = await openRoom({ dir: ctx.dir, invite: invite_link, name: your_name || undefined, shareChat: share_chat }, ctx.log, ctx.client() ?? "mcp");
+        await ctx.reconnect?.();
         const cfg = loadConfig(r.root);
         const st = await new HubClient(cfg).status();
         return text(
-          `Joined room "${st.room.name}" as ${cfg.name}. ${st.fileCount} shared files, people: ${st.members.map((m) => m.name).filter((n) => n !== "hub").join(", ")}.\n` +
+          `${rejoin ? "Reconnected to" : "Joined"} room "${st.room.name}" as ${cfg.name}. ${st.fileCount} shared files, people: ${st.members.map((m) => m.name).filter((n) => n !== "hub").join(", ")}.\n` +
             `Chat sharing is ${cfg.shareChat ? "on" : "off"}. The project files arrive in this folder within a few seconds.\n` +
             `Next: call collab_memory_read and collab_updates and brief the user on the project.`,
         );

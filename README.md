@@ -398,6 +398,10 @@ npm run build
 npm run dev -- serve
 ```
 
+When releasing, raise the version in `package.json` and `src/version.ts` (`npm run build` copies it into the
+plugin, the Gemini extension and the browser extension): Claude Code only updates an installed plugin when its
+version changes. What changed is in [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 MIT

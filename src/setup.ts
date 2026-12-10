@@ -1,4 +1,5 @@
 // Connecting a folder to a room ("join") and hooking AI tools up to it ("setup").
+import { readFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join, resolve } from "node:path";
 import { HubClient, parseInvite } from "./client.js";
@@ -15,6 +16,14 @@ export interface JoinResult {
 }
 
 /** Connect a folder to a room: validate the link, ask about chat sharing, save .collab/config.json. */
+function readJsonSafe(file: string): any {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 export async function joinFolder(
   invite: string,
   o: { name?: string; dir?: string; shareChat?: boolean; say?: (m: string) => void; client?: string },
@@ -22,6 +31,10 @@ export async function joinFolder(
   const say = o.say ?? ((m: string) => say(m));
   const inv = parseInvite(invite);
   const root = resolve(o.dir ?? ".");
+  const prev = readJsonSafe(join(root, ".collab", "config.json"));
+  if (prev?.room && prev.room !== inv.room) {
+    throw new Error(`This folder is already connected to another room (${prev.room}). Join this room from another, empty folder.`);
+  }
   const who = await new HubClient({ ...inv, name: o.name ?? "", client: o.client ?? "cli" }).whoami();
   // a personal invite fixes the name; with the shared room link you pick one
   const name = who.name ?? o.name ?? (await ask("Your name (how teammates will see you): ")) ?? "";
@@ -68,7 +81,9 @@ const env = (k: string) => process.env[k];
 export async function setup(client: string | undefined, command: string, dir?: string) {
   const root = findProjectRoot(dir ?? process.cwd());
   if (!root) throw new Error("Run `collab-hub join ...` in your project folder first.");
-  const [cmd, ...cmdArgs] = command.split(" ").filter(Boolean);
+  let [cmd, ...cmdArgs] = command.split(" ").filter(Boolean);
+  // Windows: AI tools start MCP servers without a shell, which can't run npx.cmd / collab-hub.cmd directly
+  if (platform() === "win32" && !/\.exe$/i.test(cmd)) [cmd, cmdArgs] = ["cmd", ["/c", cmd, ...cmdArgs]];
   const server = { command: cmd, args: [...cmdArgs, "mcp"] };
   const serverWithDir = { command: cmd, args: [...cmdArgs, "mcp", "--dir", root] };
   const capture = (src: string) => `${command} capture ${src}`;
