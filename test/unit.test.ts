@@ -272,6 +272,8 @@ test("Codex config: our MCP server and notify are added once, the user's setting
   const other = codexConfig('notify = ["my-notifier"]\n', "/h/c");
   assert.equal(other.notify, "other");
   assert.match(other.text, /^notify = \["my-notifier"\]/);
+  assert.doesNotMatch(other.text, /COLLAB_PLUGIN/, "without our notify the AI logs its chat itself");
+  assert.match(one.text, /\[mcp_servers\.collab\.env\]\nCOLLAB_PLUGIN = "1"/);
   assert.equal(codexConfig("", "C:\\Users\\a b\\c.exe").text.includes('"C:\\\\Users\\\\a b\\\\c.exe"'), true);
   // skills are renamed for Codex
   const sk = codexSkill("start", "---\nname: start\ndescription: d\nargument-hint: \"<x>\"\n---\n\nRequest: $ARGUMENTS\nOffer `/collab:save`.\n");

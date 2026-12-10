@@ -51,9 +51,8 @@ export function codexConfig(text: string, launcher: string): { text: string; not
     `args = ["mcp"]`,
     "startup_timeout_sec = 120",
     "",
-    "[mcp_servers.collab.env]",
-    `COLLAB_PLUGIN = "1"`,
-    "",
+    // with our notify program the chat is shared automatically; without it the AI logs its turns itself
+    ...(notify === "other" ? [] : ["[mcp_servers.collab.env]", `COLLAB_PLUGIN = "1"`, ""]),
   );
   return { text: out.join("\n"), notify };
 }

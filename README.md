@@ -73,6 +73,8 @@ In **Codex** (CLI, IDE extension or app), once per computer:
 npx -y github:Lipstickbot/ai-collab-hub install codex
 ```
 
+(on Windows, if `npx` fails and the Claude Code plugin is installed, run its copy instead, in PowerShell:
+`& (Get-ChildItem "$env:USERPROFILE\.claude\plugins\cache" -Recurse -Filter collab-hub.exe | Select-Object -First 1).FullName install codex`),
 then restart Codex and ask it in your project folder: *"start a collab room"* or *"join this collab room: &lt;link&gt;"*.
 
 From a terminal, for any AI:

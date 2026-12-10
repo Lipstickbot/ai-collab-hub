@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1 — 2026-12-10
+
+- Codex: when your config already has its own `notify` program, Codex now logs its turns with the room's tools
+  itself, so your conversation still reaches the room.
+- README: on Windows, install for Codex from the Claude plugin's copy if `npx` fails.
+
 ## 0.9.0 — 2026-12-10
 
 **One link, no questions, reachable from anywhere**
