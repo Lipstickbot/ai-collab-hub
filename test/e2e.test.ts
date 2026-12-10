@@ -743,12 +743,22 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   // hooks and MCP servers of both run the bundled CLI, which works without node_modules
   const cc = JSON.parse(await readFile(join(root, "plugin", "hooks", "hooks.json"), "utf8"));
   const gh = JSON.parse(await readFile(join(root, "hooks", "hooks.json"), "utf8"));
-  for (const ev of ["SessionStart", "UserPromptSubmit", "Stop"]) assert.match(cc.hooks[ev][0].hooks[0].command, /lib\/cli\.mjs" capture claude-code --plugin$/);
+  for (const ev of ["SessionStart", "UserPromptSubmit", "Stop"]) assert.match(cc.hooks[ev][0].hooks[0].command, /^"\$\{CLAUDE_PLUGIN_ROOT\}\/bin\/collab-hub" capture claude-code --plugin$/);
+  // the Claude Code plugin starts through its launcher, so people don't need Node.js installed
+  const mcp = JSON.parse(await readFile(join(root, "plugin", ".mcp.json"), "utf8"));
+  assert.equal(mcp.mcpServers.collab.command, "${CLAUDE_PLUGIN_ROOT}/bin/collab-hub");
+  const launcher = join(root, "plugin", "bin", "collab-hub");
+  const { statSync } = await import("node:fs");
+  assert.ok(statSync(launcher).mode & 0o111, "the launcher is executable");
+  assert.equal((await readFile(join(root, "plugin", "bin", "collab-hub.exe"))).subarray(0, 2).toString(), "MZ", "Windows launcher is built");
+  assert.match(await readFile(join(root, ".gitattributes"), "utf8"), /plugin\/bin\/collab-hub text eol=lf/);
   for (const ev of ["SessionStart", "BeforeAgent", "AfterAgent"]) assert.match(gh.hooks[ev][0].hooks[0].command, /cli\.mjs" capture gemini --plugin$/);
   assert.deepEqual(gem.mcpServers.collab.args.slice(1), ["mcp", "--dir", "${workspacePath}"]);
   const bundled = join(root, "plugin", "lib", "cli.mjs");
   const { execFileSync } = await import("node:child_process");
   assert.equal(execFileSync(process.execPath, [bundled, "--version"], { encoding: "utf8" }).trim(), pkg.version, "bundle is up to date (npm run build)");
+  execFileSync("sh", ["-n", launcher]);
+  assert.equal(execFileSync(launcher, ["--version"], { encoding: "utf8" }).trim(), pkg.version, "the launcher finds Node and runs the CLI");
   for (const c of ["start", "join", "invite", "catch-up", "save"]) {
     assert.ok(existsSync(join(root, "plugin", "skills", c, "SKILL.md")), c);
     assert.match(await readFile(join(root, "commands", "collab", `${c}.toml`), "utf8"), /^description = .+\nprompt = """\n[\s\S]+"""\n$/);

@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "collab": {
-      "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/lib/cli.mjs", "mcp"],
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/collab-hub",
+      "args": ["mcp"],
       "env": { "COLLAB_PLUGIN": "1" }
     }
   }

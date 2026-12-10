@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0 — 2026-12-10
+
+**The Claude Code plugin no longer needs Node.js installed**
+- The plugin starts through a small launcher (`plugin/bin`: a shell script for macOS and Linux, `collab-hub.exe` for
+  Windows). It uses the Node.js 22.13+ already on the computer, also where the Claude app can't see it (Homebrew,
+  nvm, fnm, Volta, scoop...). If there is none, it downloads the official Node.js build from nodejs.org once, checks it
+  against a checksum pinned in the launcher, and keeps it in `~/.collab-hub/runtime`.
+- Hooks never wait for that download: the first one starts it in the background.
+- On Windows, Node.js stops together with the launcher, so nothing is left running.
+
 ## 0.7.0 — 2026-12-10
 
 **Safer with other people's AIs**

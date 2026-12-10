@@ -11,7 +11,8 @@ carries the context.
 /plugin install collab@ai-collab-hub
 ```
 
-Needs Node.js 22.13 or newer on your PATH. Restart Claude Code after installing.
+Nothing else to install: if Node.js 22.13+ isn't on your computer, the plugin downloads the official build from
+nodejs.org once (checked against a pinned checksum). Restart Claude Code after installing.
 
 ## Use
 

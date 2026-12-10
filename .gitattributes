@@ -1,0 +1,5 @@
+# The plugin's launcher is a shell script: keep Unix line endings, also when Git for Windows checks it out.
+plugin/bin/collab-hub text eol=lf
+*.exe binary
+*.png binary
+*.jpg binary

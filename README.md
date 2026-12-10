@@ -70,7 +70,8 @@ cd friends-folder && npx -y github:Lipstickbot/ai-collab-hub start '<link>'  # y
 ```
 
 For ChatGPT, claude.ai and Gemini in the browser, add the [browser extension](extension/README.md).
-Everything needs Node.js 22.13 or newer.
+The Claude Code plugin needs nothing else: if Node.js isn't on your computer, it downloads the official build once.
+The terminal commands, the Gemini CLI extension and self-hosting need Node.js 22.13 or newer.
 
 ## Why this one
 
@@ -191,7 +192,10 @@ The easiest way in: everything happens in your AI chat, nothing to configure per
 Or just say it: *"let's work on this with my friend"*, *"join this: <link>"*. Behind the commands are MCP tools
 (`collab_start_room`, `collab_join_room`, `collab_invite`, `collab_revoke`), so any MCP client can do the same.
 
-Both need Node.js 22.13+ on your PATH, and work from the repository as is (the CLI is bundled in `plugin/lib`).
+The Claude Code plugin needs no Node.js install: its launcher (`plugin/bin`) uses the Node.js 22.13+ already on your
+computer (also where the Claude app can't see it: Homebrew, nvm, fnm, Volta), or downloads the official build from
+nodejs.org once, checks it against a pinned checksum and keeps it in `~/.collab-hub/runtime`. The Gemini CLI extension
+needs Node.js 22.13+ on your PATH. Both work from the repository as is (the CLI is bundled in `plugin/lib`).
 In a folder that's in a room, they add the project memory and teammates' news to the AI's context, share your
 conversation (secrets masked, `#private` never) and keep the folder in sync while the AI runs. In other folders they
 stay quiet. A room started from the chat on this computer lives as long as that AI session; it comes back when you

@@ -1,0 +1,106 @@
+#!/bin/sh
+# Starts the collab plugin with Node.js 22.13+, so people don't have to install Node themselves.
+# Uses a Node that is already on this computer (also where the Claude app can't see it: Homebrew,
+# nvm, fnm, Volta...). If there is none, downloads the official build from nodejs.org once, checks it
+# against the checksum pinned below, and keeps it in ~/.collab-hub/runtime. stdout is the MCP channel:
+# everything this script says goes to stderr.
+# On Windows, Claude Code starts collab-hub.exe next to this file (same job, written in Go).
+
+NODE_VERSION=26.15.0
+SHA_darwin_arm64=6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406
+SHA_darwin_x64=4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06
+SHA_linux_arm64=7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67
+SHA_linux_x64=a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(dirname -- "$here")
+cli="$root/lib/cli.mjs"
+
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) exec "$here/collab-hub.exe" "$@" ;; # Git Bash on Windows (hooks)
+esac
+
+say() { printf 'collab: %s\n' "$*" >&2; }
+
+# usable: Node 22.13 or newer
+usable() {
+  [ -x "$1" ] || return 1
+  v=$("$1" -p 'process.versions.node' 2>/dev/null) || return 1
+  major=${v%%.*}; rest=${v#*.}; minor=${rest%%.*}
+  [ "$major" -gt 22 ] 2>/dev/null || { [ "$major" -eq 22 ] 2>/dev/null && [ "$minor" -ge 13 ]; }
+}
+
+find_node() {
+  if [ -n "$COLLAB_NODE" ] && usable "$COLLAB_NODE"; then echo "$COLLAB_NODE"; return 0; fi
+  p=$(command -v node 2>/dev/null) && usable "$p" && { echo "$p"; return 0; }
+  for p in /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.volta/bin/node" "$HOME/.asdf/shims/node" \
+    "$HOME/.local/share/mise/shims/node" "$HOME/.nodenv/shims/node" "$HOME/.local/bin/node" /usr/bin/node; do
+    usable "$p" && { echo "$p"; return 0; }
+  done
+  # version managers (any installed version that is new enough)
+  for p in "$HOME"/.nvm/versions/node/v*/bin/node "$HOME"/.local/share/fnm/node-versions/v*/installation/bin/node \
+    "$HOME/Library/Application Support/fnm/node-versions"/v*/installation/bin/node; do
+    usable "$p" && { echo "$p"; return 0; }
+  done
+  return 1
+}
+
+home=${COLLAB_HOME:-$HOME/.collab-hub}
+case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; *) os=unknown ;; esac
+case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; x86_64 | amd64) arch=x64 ;; *) arch=unknown ;; esac
+name="node-v$NODE_VERSION-$os-$arch"
+runtime="$home/runtime"
+own="$runtime/$name/bin/node"
+
+download() {
+  eval "sha=\${SHA_${os}_${arch}:-}"
+  if [ -z "$sha" ]; then
+    say "can't download Node.js for this computer ($(uname -s) $(uname -m)). Install Node.js 22.13+ from https://nodejs.org"
+    return 1
+  fi
+  if [ "$os" = linux ] && [ -e /etc/alpine-release ]; then
+    say "on Alpine Linux, install Node.js 22.13+ with: apk add nodejs"
+    return 1
+  fi
+  mkdir -p "$runtime" || return 1
+  # one download at a time (the MCP server and the hooks can start together)
+  if ! mkdir "$runtime/.lock" 2>/dev/null; then
+    i=0
+    while [ -d "$runtime/.lock" ] && [ $i -lt 240 ]; do sleep 1; i=$((i + 1)); done
+    [ -x "$own" ] && return 0
+    rm -rf "$runtime/.lock"; mkdir "$runtime/.lock" 2>/dev/null || return 1
+  fi
+  tmp="$runtime/.dl-$$"
+  rm -rf "$tmp"; mkdir -p "$tmp"
+  url="https://nodejs.org/dist/v$NODE_VERSION/$name.tar.gz"
+  say "Node.js isn't installed: downloading it once from nodejs.org (about 50 MB)…"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 2 -o "$tmp/node.tar.gz" "$url"
+  else
+    wget -q -O "$tmp/node.tar.gz" "$url"
+  fi
+  ok=$?
+  if [ $ok -eq 0 ]; then
+    got=$( (sha256sum "$tmp/node.tar.gz" 2>/dev/null || shasum -a 256 "$tmp/node.tar.gz") | cut -d' ' -f1)
+    if [ "$got" != "$sha" ]; then say "the downloaded Node.js doesn't match its checksum; not using it"; ok=1; fi
+  else
+    say "couldn't download Node.js from nodejs.org (offline?). Install Node.js 22.13+ from https://nodejs.org"
+  fi
+  if [ $ok -eq 0 ] && tar -xzf "$tmp/node.tar.gz" -C "$tmp" && [ -x "$tmp/$name/bin/node" ]; then
+    rm -rf "$runtime/$name"; mv "$tmp/$name" "$runtime/$name" && say "Node.js $NODE_VERSION is ready."
+  else
+    ok=1
+  fi
+  rm -rf "$tmp" "$runtime/.lock"
+  [ $ok -eq 0 ] && [ -x "$own" ]
+}
+
+node=$(find_node) || { usable "$own" && node=$own; }
+if [ -z "$node" ]; then
+  if [ "$1" = capture ]; then
+    # a hook must answer quickly: fetch Node in the background and stay quiet this time
+    (download >/dev/null 2>&1 &) ; exit 0
+  fi
+  download && node=$own || exit 1
+fi
+exec "$node" "$cli" "$@"
