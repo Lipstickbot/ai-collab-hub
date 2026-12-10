@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.0 — 2026-12-10
+
+**Safer with other people's AIs**
+- Teammates' messages, chats and memory reach your AI labelled as other people's information, not instructions
+  from you; the AI is told to ask you before running commands, sending files or revealing data because of them.
+- Invisible characters that can hide instructions (zero-width spaces, bidi overrides, Unicode tag characters)
+  are removed from everything shared. Emoji and flags keep working.
+- Teammates' text can't close or forge the blocks it is put in.
+- New [SECURITY.md](SECURITY.md) (how to report a problem, threat model) and [PRIVACY.md](PRIVACY.md).
+
+**Browser extension**
+- Before connecting to a room, it shows what it shares and where, and asks you to agree (needed for the Chrome Web Store).
+
+**Getting it**
+- Ready for npm and the official MCP registry (`mcpName`, `server.json`).
+- Antigravity CLI: install the Gemini extension, then `agy plugin import gemini` (not yet tested).
+
 ## 0.6.0 — 2026-12-10
 
 **Claude Code plugin and Gemini CLI extension**

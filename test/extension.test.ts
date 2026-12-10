@@ -110,8 +110,14 @@ before(async () => {
   await popup.goto(`chrome-extension://${extId}/popup.html`);
   await popup.fill("#invite", makeInvite(hub.url, room.id, room.key));
   await popup.fill("#name", "alice");
+  // nothing is connected before the person accepts what the extension shares
+  await popup.click("#save");
+  await popup.waitForSelector("#status.err");
+  assert.match(await popup.textContent("#status"), /I agree/);
+  await popup.check("#consent");
   await popup.click("#save");
   await popup.waitForSelector("#status.ok");
+  assert.equal(await popup.isVisible("#consentBox"), false);
   team = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "bob", client: "claude-code" });
   assert.match(await popup.textContent("#mcpUrl"), /\/mcp\/.+&chat=auto$/);
   await popup.close();

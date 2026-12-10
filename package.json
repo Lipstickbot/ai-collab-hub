@@ -1,7 +1,8 @@
 {
   "name": "ai-collab-hub",
-  "version": "0.6.0",
-  "description": "Connect several AI chats (Claude, ChatGPT, Gemini, Cursor...) to one shared, live project room via MCP.",
+  "version": "0.7.0",
+  "mcpName": "io.github.Lipstickbot/ai-collab-hub",
+  "description": "Connect several people's AI chats (Claude Code, ChatGPT, Gemini, Cursor, Codex) to one live, shared project room: files, conversations and memory, via MCP.",
   "main": "dist/cli.js",
   "scripts": {
     "build": "tsc && node scripts/copy-extension-lib.mjs && node scripts/bundle-plugin.mjs",
@@ -12,10 +13,21 @@
   },
   "keywords": [
     "mcp",
+    "mcp-server",
+    "model-context-protocol",
     "claude",
+    "claude-code",
+    "claude-code-plugin",
     "chatgpt",
     "gemini",
+    "gemini-cli",
+    "gemini-cli-extension",
+    "cursor",
+    "codex",
     "collaboration",
+    "multiplayer",
+    "team-memory",
+    "shared-context",
     "ai",
     "pair-programming"
   ],
@@ -51,5 +63,9 @@
     "type": "git",
     "url": "git+https://github.com/Lipstickbot/ai-collab-hub.git"
   },
-  "homepage": "https://github.com/Lipstickbot/ai-collab-hub"
+  "homepage": "https://github.com/Lipstickbot/ai-collab-hub",
+  "bugs": {
+    "url": "https://github.com/Lipstickbot/ai-collab-hub/issues"
+  },
+  "author": "Lipstickbot"
 }

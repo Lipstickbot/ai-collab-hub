@@ -87,13 +87,15 @@ async function handle(msg) {
       return { configured: !!cfg, linked: links[msg.convKey] ?? null };
 
     case "configure": {
+      // nothing is sent anywhere until the person has read and accepted what the extension shares
+      if (!msg.consent && !(await get("consent"))) throw new Error("accept what the extension shares first (in its popup)");
       const inv = parseInvite(msg.invite);
       // a personal invite comes with its name; with the shared room link the person picks one
       const who = await api({ ...inv, name: "" }, "GET", "/whoami"); // also checks the key
       const name = who.name ?? String(msg.name ?? "").trim();
       if (!name) throw new Error("enter your name");
       const next = { ...inv, name, client: "browser" };
-      await set({ config: next, remoteSitesAt: 0 });
+      await set({ config: next, remoteSitesAt: 0, consent: (await get("consent")) ?? { v: 1, at: new Date().toISOString() } });
       return { ok: true, name };
     }
 

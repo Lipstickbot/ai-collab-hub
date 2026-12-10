@@ -46,7 +46,11 @@
 /plugin install collab@ai-collab-hub
 
 gemini extensions install https://github.com/Lipstickbot/ai-collab-hub   (Gemini CLI, один раз)
+agy plugin import gemini                                                  (если перешли на Antigravity CLI)
 ```
+
+Google переводит пользователей Gemini CLI на Antigravity CLI. Шаг `agy plugin import gemini` взят из инструкции
+Google и нами ещё не проверен.
 
 | Команда | Что делает |
 |---|---|

@@ -6,6 +6,9 @@
   input { width: 100%; box-sizing: border-box; padding: 5px 6px; font: inherit; }
   button { margin-top: 10px; padding: 6px 12px; font: inherit; }
   .muted { color: #666; font-size: 12px; }
+  .consent { margin-top: 10px; padding: 8px 10px; border: 1px solid #ddd; border-radius: 8px; background: #fafafa; font-size: 12px; }
+  .consent ul { margin: 4px 0 6px; padding-left: 18px; } .consent label { font-weight: 400; display: flex; gap: 6px; align-items: flex-start; }
+  .consent input { width: auto; margin-top: 2px; }
   #status { margin-top: 8px; } .err { color: #b00020; } .ok { color: #16794a; }
   code { word-break: break-all; font-size: 11px; }
 </style></head>
@@ -16,6 +19,17 @@
   <input id="invite" placeholder="https://hub.example.com/join/…#…">
   <label for="name">Your name <span class="muted">(not needed with a personal invite)</span></label>
   <input id="name" placeholder="Alice">
+  <div class="consent" id="consentBox">
+    <b>What this extension sends, and where</b>
+    <ul>
+      <li>Only the chats you choose, by clicking the badge on that chat: your messages and the AI's answers.</li>
+      <li>They go only to the room server in your invite link, never to us or anyone else. Your teammates in that room can read them.</li>
+      <li>Messages with <b>#private</b> and anything that looks like a key or password are left out or masked.</li>
+      <li>It reads nothing else: no other sites, no other chats, no browsing history. Stop sharing a chat by clicking its badge again.</li>
+    </ul>
+    <label><input type="checkbox" id="consent"> I understand and agree.</label>
+    <div class="muted">Details: <a href="https://github.com/Lipstickbot/ai-collab-hub/blob/main/PRIVACY.md" target="_blank">privacy policy</a></div>
+  </div>
   <button id="save">Save</button>
   <div id="status"></div>
   <div id="mcp" hidden>

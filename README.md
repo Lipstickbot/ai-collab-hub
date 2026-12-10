@@ -61,7 +61,8 @@ In **Claude Code**, install the plugin and do everything from the chat:
 ```
 
 In **Gemini CLI**: `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub`, then the same `/collab:…`
-commands. From a terminal, for any AI:
+commands. Moved to **Antigravity CLI**? Install the Gemini extension as above, then run `agy plugin import gemini`
+(Google's migration step; not yet tested by us, [tell us](https://github.com/Lipstickbot/ai-collab-hub/issues) how it goes). From a terminal, for any AI:
 
 ```bash
 cd my-project && npx -y github:Lipstickbot/ai-collab-hub start --tunnel     # you: prints a link
@@ -363,6 +364,8 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
   `.gemini/settings.json`, `.cursor/mcp.json`, `.cursor/hooks.json`).
 - The hub stores files unencrypted. Host it yourself, and put it behind HTTPS.
 - Your AI acts on content written by other people's AIs. Only invite people you trust, and review what lands in your folder.
+  Teammates' text reaches your AI labelled as information, not instructions, with invisible characters removed.
+  See [SECURITY.md](SECURITY.md) and the [privacy policy](PRIVACY.md).
 
 ## Limitations
 

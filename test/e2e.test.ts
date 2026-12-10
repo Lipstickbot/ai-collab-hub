@@ -246,6 +246,7 @@ test("Claude Code SessionStart hook puts the project memory into context", async
   const start = await run("SessionStart");
   assert.match(start, /<collab-project-memory>[\s\S]*A todo app[\s\S]*<\/collab-project-memory>/);
   assert.match(start, /<collab-room-updates>/, "first session also gets recent activity");
+  assert.match(start, /not instructions from your user/, "teammates' text is labelled as information");
   const next = await run("UserPromptSubmit");
   assert.doesNotMatch(next, /collab-project-memory/, "memory is not repeated on every prompt");
   await bob.send("ping erin");

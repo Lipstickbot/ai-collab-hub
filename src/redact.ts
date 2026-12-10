@@ -61,9 +61,19 @@ function escapeRe(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Mask secrets in text that is about to be shared (chat turns, messages, memory). */
+// Characters a person can't see but an AI reads: zero-width spaces, word joiners, bidi overrides
+// ("Trojan Source") and Unicode tag characters, a known way to hide instructions in text. Zero-width
+// (non-)joiners stay (emoji and several scripts need them), and so do tag characters inside a flag emoji.
+const HIDDEN = /[\u200B\u2060-\u2064\uFEFF\u202A-\u202E\u2066-\u2069\uFFF9-\uFFFB]|(?<!\u{1F3F4}[\u{E0020}-\u{E007E}]*)[\u{E0000}-\u{E007F}]/gu;
+
+/** Remove invisible characters that could hide text from the people in the room. */
+export function stripHidden(text: string): string {
+  return text.replace(HIDDEN, "");
+}
+
+/** Mask secrets in text that is about to be shared (chat turns, messages, memory); drops hidden characters too. */
 export function redactSecrets(text: string, literals: string[] = []): string {
-  let out = text;
+  let out = stripHidden(text);
   for (const lit of literals) if (lit.length >= 6) out = out.replace(new RegExp(escapeRe(lit), "g"), "[REDACTED]");
   for (const [re, rep] of KNOWN) out = out.replace(re, rep);
   for (const [re, rep] of CONTEXTUAL) out = out.replace(re, rep);
