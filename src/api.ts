@@ -63,6 +63,8 @@ export interface WhoAmI {
   /** Fixed name for members (personal invites); owners choose their name. */
   name: string | null;
   room: { id: string; name: string };
+  /** Names already in use in the room. */
+  taken?: string[];
 }
 
 export interface RoomStatus {

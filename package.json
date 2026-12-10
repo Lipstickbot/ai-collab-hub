@@ -1,6 +1,6 @@
 {
   "name": "ai-collab-hub",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "mcpName": "io.github.Lipstickbot/ai-collab-hub",
   "description": "Connect several people's AI chats (Claude Code, ChatGPT, Gemini, Cursor, Codex) to one live, shared project room: files, conversations and memory, via MCP.",
   "main": "dist/cli.js",

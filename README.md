@@ -55,21 +55,34 @@ In **Claude Code**, install the plugin and do everything from the chat:
 /plugin marketplace add Lipstickbot/ai-collab-hub
 /plugin install collab@ai-collab-hub
 
-/collab:start            → you: starts a room for this project
-/collab:invite Bob       → a personal link for Bob
-/collab:join <link>      → Bob, in his Claude Code (or in Gemini CLI with the extension)
+/collab:start            → you: opens a room for this project and gives you one link to send
+/collab:join <link>      → your friends, in their Claude Code (or Gemini CLI / Codex, below)
+/collab:connect chatgpt  → a link for a friend's ChatGPT or claude.ai in the browser, nothing to install
 ```
+
+No questions, no names to type: names come from each computer, and the room is reachable over the internet
+through a free temporary tunnel (add `--local` to keep it on your network).
 
 In **Gemini CLI**: `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub`, then the same `/collab:…`
 commands. Moved to **Antigravity CLI**? Install the Gemini extension as above, then run `agy plugin import gemini`
-(Google's migration step; not yet tested by us, [tell us](https://github.com/Lipstickbot/ai-collab-hub/issues) how it goes). From a terminal, for any AI:
+(Google's migration step; not yet tested by us, [tell us](https://github.com/Lipstickbot/ai-collab-hub/issues) how it goes).
+
+In **Codex** (CLI, IDE extension or app), once per computer:
 
 ```bash
-cd my-project && npx -y github:Lipstickbot/ai-collab-hub start --tunnel     # you: prints a link
+npx -y github:Lipstickbot/ai-collab-hub install codex
+```
+
+then restart Codex and ask it in your project folder: *"start a collab room"* or *"join this collab room: &lt;link&gt;"*.
+
+From a terminal, for any AI:
+
+```bash
+cd my-project && npx -y github:Lipstickbot/ai-collab-hub start              # you: prints a link
 cd friends-folder && npx -y github:Lipstickbot/ai-collab-hub start '<link>'  # your friend
 ```
 
-For ChatGPT, claude.ai and Gemini in the browser, add the [browser extension](extension/README.md).
+ChatGPT and claude.ai can also join without anything installed (`/collab:connect`); to share their chat, and for Gemini in the browser, add the [browser extension](extension/README.md).
 The Claude Code plugin needs nothing else: if Node.js isn't on your computer, it downloads the official build once.
 The terminal commands, the Gemini CLI extension and self-hosting need Node.js 22.13 or newer.
 
@@ -210,20 +223,22 @@ or install it once with `npm install -g github:Lipstickbot/ai-collab-hub` and us
 
 ```bash
 cd my-project
-collab-hub start --tunnel
+collab-hub start
 ```
 
 That one command:
 
 1. starts a hub on your computer (the room's server; your data stays in `~/.collab-hub/hub.db`);
-2. with `--tunnel`, gives it a public HTTPS address through a free Cloudflare quick tunnel
-   (needs the [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
-   program, no account). Without it, the link works for people on the same network;
+2. gives it a public HTTPS address through a free Cloudflare quick tunnel, so friends can join from anywhere (no
+   account; the [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
+   program is used if installed, else downloaded once from Cloudflare's GitHub releases). `--local` keeps the room on
+   your local network; if the tunnel can't start, the room opens there and tells you why;
 3. creates a room for the folder and uploads its files (`.gitignore` is respected, `.env` and keys never leave);
-4. connects the AI tools it finds on your computer: Claude Code, Gemini CLI, Cursor (Codex: it prints the two lines to add);
+4. connects the AI tools it finds on your computer: Claude Code, Gemini CLI, Cursor (Codex: run `install codex` once);
 5. keeps the folder in sync while it runs, and prints the link to send.
 
-Invite each friend with a personal link (they always appear under that name, and you can revoke it):
+Send the printed link to your friends: nobody has to pick a name (it comes from their computer). To be able to
+remove one person later, give them a personal link instead:
 
 ```bash
 collab-hub invite Bob
@@ -262,7 +277,7 @@ collab-hub sync                   # keep the folder in sync (the MCP server also
 | Gemini CLI | `gemini` | `.gemini/settings.json`: MCP server + hooks (memory at start, news before each prompt, chat shared) |
 | Cursor | `cursor` | `.cursor/mcp.json` + `.cursor/hooks.json` (chat shared) |
 | Claude Desktop | `claude-desktop` | global `claude_desktop_config.json` |
-| Codex CLI | `codex` | prints the `config.toml` lines (MCP server + `notify` for chat sharing) |
+| Codex | `codex` | same as `collab-hub install codex`: MCP server, `notify` for chat sharing and the collab skills, for every folder |
 | ChatGPT, claude.ai, other remote MCP clients | `remote` | prints a URL to add as a custom connector; install the [browser extension](extension/README.md) to share the chat |
 
 Restart your AI client and you're in. Ask it something like *"check what my teammates did"* or just
@@ -379,7 +394,7 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
   a selector change in `sites.json`, deliverable through the hub.
 - MCP clients without hooks or the extension rely on the AI calling `collab_log_chat`; the hub reminds it,
   but can't force it.
-- A quick tunnel (`--tunnel`) changes address on every restart; teammates then need the new link. Host a hub for a fixed address.
+- A quick tunnel changes address on every restart; teammates then need the new link (they just join it again). Host a hub for a fixed address.
 - Secret detection is thorough but pattern-based: it can't recognise a secret that looks like an ordinary word.
 
 ## Roadmap

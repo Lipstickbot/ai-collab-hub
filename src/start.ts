@@ -10,6 +10,7 @@ import { basename, delimiter, join, resolve } from "node:path";
 import { HubClient, makeInvite } from "./client.js";
 import { findProjectRoot, loadConfig, updateJson } from "./config.js";
 import { joinFolder, setup } from "./setup.js";
+import { ensureCloudflared } from "./cloudflared.js";
 import { RUN } from "./version.js";
 
 export interface StartOptions {
@@ -30,6 +31,8 @@ export interface StartOptions {
 interface HostedHub {
   port: number;
   db: string;
+  /** Reachable from anywhere through a tunnel (else the local network). */
+  tunnel?: boolean;
 }
 
 type Stop = () => Promise<void> | void;
@@ -43,6 +46,8 @@ export interface OpenedRoom {
   publicBase: string | null;
   /** Hub and tunnel started by this process: call them to shut down. */
   stops: Stop[];
+  /** Something the person should know, e.g. why the room is only on the local network. */
+  notice?: string;
 }
 
 /**
@@ -55,6 +60,7 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
   const stops: Stop[] = [];
   let publicBase: string | null = null;
   let how: OpenedRoom["how"];
+  const notices: string[] = [];
 
   const joined = findProjectRoot(root) === root;
   const saved = joined ? (readSaved(root) as { hostedHub?: HostedHub }) : {};
@@ -67,7 +73,7 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
       // resume this folder's room
       if (saved.hostedHub) {
         const h = await ensureLocalHub(saved.hostedHub.port, saved.hostedHub.db, stops, false, say);
-        publicBase = await publicAddress(h.port, o.tunnel, stops, say);
+        publicBase = await publicAddress(h.port, o.tunnel ?? saved.hostedHub.tunnel ?? true, stops, say, notices);
       }
       say(`Resuming the room of ${root}.`);
       how = "resumed";
@@ -80,11 +86,12 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
         const db = join(home, "hub.db");
         const h = await ensureLocalHub(o.port ?? 8787, db, stops, o.port === undefined, say);
         hubUrl = h.url;
-        hosted = { port: h.port, db };
-        publicBase = await publicAddress(h.port, o.tunnel, stops, say);
+        const tunnel = o.tunnel ?? true;
+        hosted = { port: h.port, db, tunnel };
+        publicBase = await publicAddress(h.port, tunnel, stops, say, notices);
       }
       const room = await createRoom(hubUrl, o.roomName ?? basename(root), o.adminToken);
-      await joinFolder(makeInvite(hubUrl, room.id, room.key), { name: o.name ?? defaultName(), dir: root, shareChat: o.shareChat, say, client });
+      await joinFolder(makeInvite(hubUrl, room.id, room.key), { name: o.name, dir: root, shareChat: o.shareChat, say, client });
       if (hosted) await updateJson(join(root, ".collab", "config.json"), (d) => void (d.hostedHub = hosted));
       how = "created";
     }
@@ -93,7 +100,7 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
     for (const s of stops) await Promise.resolve(s()).catch(() => {});
     throw e;
   }
-  return { how, root, publicBase, stops };
+  return { how, root, publicBase, stops, ...(notices.length ? { notice: notices.join("\n") } : {}) };
 }
 
 /** The lines to show once a room is open: who you are, how to invite people, caveats of hosting here. */
@@ -105,12 +112,12 @@ export async function roomSummary(root: string, publicBase: string | null): Prom
   if (me.role === "owner") {
     out.push(
       ``,
-      `Invite a friend with a personal link (they appear under that name, you can revoke it):`,
-      `  collab-hub invite <their name>`,
+      `Send this link to your friends. In Claude Code with the collab plugin they type:`,
+      `  /collab:join ${roomLink}`,
+      `(without the plugin, in a terminal: ${RUN} start '${roomLink}')`,
       ``,
-      `Or share the room link (works like a password, anyone with it can join). Friends join with:`,
-      `  Claude Code with the collab plugin:  /collab:join ${roomLink}`,
-      `  any other AI tool:                   ${RUN} start '${roomLink}'`,
+      `Anyone with the link can join, so share it only with people you trust. To be able to remove one person later,`,
+      `give them a personal link instead: /collab:invite <name> (or collab-hub invite <name>).`,
     );
   }
   out.push(``, `Room page (live feed, project memory, files, download): ${roomLink}`);
@@ -139,7 +146,7 @@ export async function start(o: StartOptions) {
       else if (c === "gemini" && hasGeminiExtension()) say("Gemini CLI: the ai-collab-hub extension is installed, nothing to set up. Open Gemini CLI in this folder.");
       else await setup(c, command, root);
     }
-    if (found.includes("codex")) say(`\nCodex found: run "collab-hub setup codex" for the two lines to add to ~/.codex/config.toml.`);
+    if (found.includes("codex") && !codexInstalled()) say(`\nCodex found: run "collab-hub install codex" once, then restart Codex.`);
     if (!found.length) say(`\nNo AI coding tool found on this computer. Connect one later with "collab-hub setup <tool>",\nor use ChatGPT / claude.ai / Gemini in the browser with the extension (see extension/README.md).`);
   }
 
@@ -225,12 +232,24 @@ export async function ensureLocalHub(port: number, db: string, stops: Stop[], tr
   throw new Error(`no free port between ${port} and ${port + 19}; pass --port`);
 }
 
-/** The address friends use: a public tunnel (--tunnel), else this computer's address on the local network. */
-async function publicAddress(port: number, tunnel: boolean | undefined, stops: Stop[], say: (m: string) => void): Promise<string> {
+/**
+ * The address friends use: a public tunnel (the default), else this computer's address on the local network. If the
+ * tunnel can't start (offline, blocked), the room still opens on the local network and `notices` says why.
+ */
+async function publicAddress(port: number, tunnel: boolean, stops: Stop[], say: (m: string) => void, notices: string[] = []): Promise<string> {
   if (tunnel) {
-    const t = await startTunnel(port, say);
-    stops.push(() => void t.proc.kill());
-    return t.url;
+    try {
+      const t = await startTunnel(port, say);
+      stops.push(() => void t.proc.kill());
+      return t.url;
+    } catch (e: any) {
+      const why = String(e?.message ?? e).split("\n")[0];
+      say(`Tunnel not available (${why}); using the local network.`);
+      notices.push(
+        `The room couldn't get an address reachable from anywhere (${why}), so for now it works only for people on ` +
+          `the same network. Try again later (start it again), or check that this computer can reach github.com and trycloudflare.com.`,
+      );
+    }
   }
   return `http://${lanAddress() ?? "localhost"}:${port}`;
 }
@@ -242,19 +261,13 @@ export function lanAddress(): string | null {
   return null;
 }
 
-/** Public HTTPS address through a Cloudflare quick tunnel (no account needed; needs the cloudflared program). */
-export function startTunnel(port: number, say: (m: string) => void): Promise<{ url: string; proc: ChildProcess }> {
-  if (!onPath("cloudflared")) {
-    throw new Error(
-      "--tunnel needs the free cloudflared program (no account needed):\n" +
-        "  macOS:   brew install cloudflared\n" +
-        "  Windows: winget install --id Cloudflare.cloudflared\n" +
-        "  Linux:   https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/",
-    );
-  }
+/** Public HTTPS address through a Cloudflare quick tunnel (no account needed; cloudflared is fetched if missing). */
+export async function startTunnel(port: number, say: (m: string) => void): Promise<{ url: string; proc: ChildProcess }> {
+  const bin = await ensureCloudflared(say);
   return new Promise((ok, fail) => {
-    const proc = spawn("cloudflared", ["tunnel", "--no-autoupdate", "--url", `http://localhost:${port}`], {
+    const proc = spawn(bin, ["tunnel", "--no-autoupdate", "--url", `http://localhost:${port}`], {
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     });
     let seen = "";
     const timer = setTimeout(() => {
@@ -280,6 +293,15 @@ export function startTunnel(port: number, say: (m: string) => void): Promise<{ u
 function onPath(bin: string): boolean {
   const exts = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
   return (process.env.PATH ?? "").split(delimiter).some((d) => d && exts.some((e) => existsSync(join(d, bin + e))));
+}
+
+/** Whether `collab-hub install codex` registered the collab MCP server in Codex's config. */
+export function codexInstalled(): boolean {
+  try {
+    return /^\[mcp_servers\.collab\]/m.test(readFileSync(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml"), "utf8"));
+  } catch {
+    return false;
+  }
 }
 
 /** AI coding tools installed on this computer (by their program or their settings folder). */
@@ -316,10 +338,6 @@ function defaultCommand(): string {
   if ((process.argv[1] ?? "").includes("_npx")) return RUN;
   const script = process.argv[1] ?? "";
   return !/\s/.test(process.execPath + script) ? `${process.execPath} ${script}` : RUN;
-}
-
-function defaultName(): string | undefined {
-  return process.env.USER || process.env.USERNAME || undefined;
 }
 
 function quietSqliteWarning() {

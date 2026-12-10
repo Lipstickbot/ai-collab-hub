@@ -113,7 +113,13 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
     // routes that don't need a participant name
     switch (route) {
       case "GET /whoami":
-        return sendJson(res, 200, { role: who.role, name: who.role === "member" ? who.name : null, room: { id: room.id, name: room.name } });
+        return sendJson(res, 200, {
+          role: who.role,
+          name: who.role === "member" ? who.name : null,
+          room: { id: room.id, name: room.name },
+          // names already in use, so a newcomer can pick a free one without asking
+          taken: [...new Set([...store.members(roomId).map((m) => m.name), ...store.invitedNames(roomId)])].filter((n) => n !== "hub"),
+        });
       case "GET /invites":
         ownerOnly();
         return sendJson(res, 200, store.listInvites(roomId));

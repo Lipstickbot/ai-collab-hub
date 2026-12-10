@@ -481,7 +481,9 @@ test("personal invites: fixed name, owner-only management, revocation; rotating 
   assert.match(inv.key, /^m_/);
   // Dana can't pretend to be someone else
   const dana = new HubClient({ hub: hub.url, room: r.id, key: inv.key, name: "owner" });
-  assert.deepEqual(await dana.whoami(), { role: "member", name: "Dana", room: { id: r.id, name: "access room" } });
+  const { taken, ...dw } = await dana.whoami();
+  assert.deepEqual(dw, { role: "member", name: "Dana", room: { id: r.id, name: "access room" } });
+  assert.ok(Array.isArray(taken) && !taken.includes("hub"), "names in use come with whoami, without the hub itself");
   assert.equal((await dana.send("hello")).author, "Dana");
   // and can't hand out access
   await assert.rejects(dana.invite("Eve"), /only the room owner/);
@@ -575,7 +577,10 @@ test("one command each: `start` hosts, creates, syncs and prints a tunnel link; 
   for (const d of [bin, binB, homeA, homeB, host, friend]) await mkdir(d, { recursive: true });
   await writeFile(join(host, "notes.md"), "# plan\n");
   // a stand-in for cloudflared that reports a quick-tunnel address and waits
-  await writeFile(join(bin, "cloudflared"), `#!/bin/sh\necho "INF |  https://quiet-river-1234.trycloudflare.com  |" >&2\nexec sleep 120\n`);
+  await writeFile(
+    join(bin, "cloudflared"),
+    `#!/bin/sh\n[ "$1" = --version ] && { echo "cloudflared version 2026.12.0"; exit 0; }\necho "INF |  https://quiet-river-1234.trycloudflare.com  |" >&2\nexec sleep 120\n`,
+  );
   // the friend has Gemini CLI installed
   await writeFile(join(binB, "gemini"), "#!/bin/sh\nexit 0\n");
   // the host already has the Claude Code plugin
@@ -645,7 +650,7 @@ test("the MCP server runs in a folder that isn't in a room yet, joins from the c
   try {
     assert.match(mcp.getInstructions() ?? "", /isn't connected to a collaboration room yet/);
     const tools = (await mcp.listTools()).tools.map((t) => t.name);
-    for (const t of ["collab_start_room", "collab_join_room", "collab_invite", "collab_revoke", "collab_status"]) assert.ok(tools.includes(t), t);
+    for (const t of ["collab_start_room", "collab_join_room", "collab_invite", "collab_revoke", "collab_status", "collab_web_ai_link"]) assert.ok(tools.includes(t), t);
     const st = await mcp.callTool({ name: "collab_status", arguments: {} });
     assert.ok(st.isError && /collab_join_room/.test(text(st)), "tools explain how to connect");
 
@@ -697,6 +702,17 @@ test("collab_start_room creates a room from the chat (on a hub), and only one pr
   assert.match(text(r), /collab_invite/);
   const inv = text(await mcp.callTool({ name: "collab_invite", arguments: { name: "Tom" } }));
   assert.match(inv, /Personal invite for Tom[\s\S]*\/join\/[^#\s]+#m_/);
+  // a friend's ChatGPT gets its own connector link: the web AI then works on the shared files under that name
+  const web = text(await mcp.callTool({ name: "collab_web_ai_link", arguments: { ai: "chatgpt" } }));
+  const url = /(http\S+\/mcp\/\S+\?client=chatgpt)/.exec(web)?.[1];
+  assert.ok(url, web);
+  assert.match(web, /Link for ChatGPT friend's ChatGPT[\s\S]*Developer mode[\s\S]*isn't reachable from the internet/);
+  const gpt = new Client({ name: "openai-mcp", version: "1" });
+  await gpt.connect(new StreamableHTTPClientTransport(new URL(url)));
+  assert.match(text(await gpt.callTool({ name: "collab_status", arguments: {} })), /ChatGPT friend/);
+  await gpt.close();
+  assert.match(text(await mcp.callTool({ name: "collab_web_ai_link", arguments: { ai: "claude_ai" } })), /Link for claude\.ai friend's claude\.ai[\s\S]*Add custom connector/);
+  assert.match(text(await mcp.callTool({ name: "collab_web_ai_link", arguments: { ai: "chatgpt" } })), /Link for ChatGPT friend 2's/);
   const cfg = loadConfig(d);
   assert.equal(cfg.shareChat, false);
   const sam = new HubClient({ ...cfg });
@@ -759,7 +775,7 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   assert.equal(execFileSync(process.execPath, [bundled, "--version"], { encoding: "utf8" }).trim(), pkg.version, "bundle is up to date (npm run build)");
   execFileSync("sh", ["-n", launcher]);
   assert.equal(execFileSync(launcher, ["--version"], { encoding: "utf8" }).trim(), pkg.version, "the launcher finds Node and runs the CLI");
-  for (const c of ["start", "join", "invite", "catch-up", "save"]) {
+  for (const c of ["start", "join", "invite", "catch-up", "save", "connect"]) {
     assert.ok(existsSync(join(root, "plugin", "skills", c, "SKILL.md")), c);
     assert.match(await readFile(join(root, "commands", "collab", `${c}.toml`), "utf8"), /^description = .+\nprompt = """\n[\s\S]+"""\n$/);
   }
@@ -767,4 +783,62 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   const ext = JSON.parse(await readFile(join(root, "extension", "manifest.json"), "utf8"));
   for (const f of [...Object.values(ext.icons), ...Object.values(ext.action.default_icon)] as string[]) assert.ok(existsSync(join(root, "extension", f)), f);
   for (const f of ["assets/logo.svg", "assets/logo-dark.svg", "assets/icon.svg", "plugin/.claude-plugin/icon.png"]) assert.ok(existsSync(join(root, f)), f);
+});
+
+test("`start` with no options: tries the tunnel, falls back to the local network, and friends join without a name", async () => {
+  const { spawn } = await import("node:child_process");
+  const base = join(tmp, "start-default");
+  const host = join(base, "host"), friend = join(base, "friend"), home = join(base, "home");
+  for (const d of [host, friend, home]) await mkdir(d, { recursive: true });
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: "", HOME: home, USERPROFILE: home, COLLAB_HOME: join(home, ".collab-hub"), PATH: "/usr/bin:/bin", COLLAB_NO_DOWNLOAD: "1" };
+  const a = spawn(process.execPath, [CLI, "start", "--port", "0", "--no-setup", "--no-share-chat", "Default room"], { cwd: host, env });
+  let out = "";
+  a.stdout.on("data", (d) => (out += d));
+  a.stderr.on("data", (d) => (out += d));
+  try {
+    await waitFor(() => out.includes("Send this link"), "host is live", 20000);
+    assert.match(out, /Tunnel not available \(cloudflared isn't installed\); using the local network/);
+    const link = out.match(/\/collab:join (\S+)/)![1];
+    const local = link.replace(/^http:\/\/[^/]+/, `http://localhost:${new URL(link).port}`);
+    // two friends join with the same link and no name: each gets one, and they differ
+    const { joinFolder } = await import("../src/setup.js");
+    const one = await joinFolder(local, { dir: join(friend, "1"), shareChat: false, say: () => {}, client: "test" });
+    const two = await joinFolder(local, { dir: join(friend, "2"), shareChat: false, say: () => {}, client: "test" });
+    assert.ok(one.name && two.name && one.name !== two.name, `${one.name} / ${two.name}`);
+  } finally {
+    a.kill();
+  }
+});
+
+test("`install codex`: one command sets up Codex in every folder (MCP server, notify, skills)", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const t = await mkdtemp(join(tmpdir(), "codex-"));
+  const env = { ...process.env, CODEX_HOME: join(t, "codex"), COLLAB_HOME: join(t, "collab") };
+  await mkdir(env.CODEX_HOME, { recursive: true });
+  await writeFile(join(env.CODEX_HOME, "config.toml"), 'model = "gpt-5"\n');
+  const launcher = join(import.meta.dirname, "..", "plugin", "bin", "collab-hub");
+  const out = execFileSync(launcher, ["install", "codex"], { env, encoding: "utf8" });
+  assert.match(out, /Codex is set up/);
+  const installed = join(env.COLLAB_HOME, "app", "bin", "collab-hub");
+  const toml = await readFile(join(env.CODEX_HOME, "config.toml"), "utf8");
+  assert.ok(toml.startsWith(`notify = ["${installed}", "capture", "codex"]`), toml);
+  assert.match(toml, /model = "gpt-5"/);
+  assert.match(toml, new RegExp(`\\[mcp_servers\\.collab\\]\\ncommand = "${installed.replace(/[/.]/g, "\\$&")}"\\nargs = \\["mcp"\\]`));
+  assert.equal(await readFile(join(env.CODEX_HOME, "config.toml.before-collab"), "utf8"), 'model = "gpt-5"\n');
+  for (const s of ["start", "join", "invite", "connect"]) {
+    assert.match(await readFile(join(env.CODEX_HOME, "skills", `collab-${s}`, "SKILL.md"), "utf8"), new RegExp(`^---\\nname: collab-${s}\\n`));
+  }
+  // a second run keeps one copy
+  execFileSync(installed, ["install", "codex"], { env, encoding: "utf8" });
+  assert.equal(await readFile(join(env.CODEX_HOME, "config.toml"), "utf8"), toml);
+  // the notify program does nothing outside rooms, and the MCP server starts in any folder with the room tools
+  const folder = join(t, "project");
+  await mkdir(folder);
+  execFileSync(installed, ["capture", "codex", JSON.stringify({ type: "agent-turn-complete", cwd: folder, "input-messages": ["hi"], "last-assistant-message": "hello" })], { env });
+  const client = new Client({ name: "codex-mcp-client", version: "1" });
+  await client.connect(new StdioClientTransport({ command: installed, args: ["mcp"], cwd: folder, env: { ...env, COLLAB_PLUGIN: "1" } as Record<string, string> }));
+  const tools = (await client.listTools()).tools.map((x) => x.name);
+  await client.close();
+  for (const name of ["collab_start_room", "collab_join_room", "collab_web_ai_link", "collab_status"]) assert.ok(tools.includes(name), name);
+  await rm(t, { recursive: true, force: true });
 });

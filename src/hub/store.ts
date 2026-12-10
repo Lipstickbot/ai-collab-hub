@@ -124,6 +124,11 @@ export class Store {
     return token;
   }
 
+  /** Names that hold an active personal invite. */
+  invitedNames(room: string): string[] {
+    return (this.db.prepare("SELECT DISTINCT name FROM members WHERE room = ? AND revoked_at IS NULL").all(room) as any[]).map((r) => r.name);
+  }
+
   /** Revoke every personal invite issued for `name`. Returns how many were active. */
   revokeMember(room: string, name: string): number {
     return Number(

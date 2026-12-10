@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.0 — 2026-12-10
+
+**One link, no questions, reachable from anywhere**
+- `/collab:start` (and `collab-hub start`) asks nothing: your name comes from this computer (git user name or login
+  name), and the room opens to the internet through a free temporary Cloudflare tunnel by default. cloudflared is
+  downloaded automatically if it isn't installed. If the tunnel can't start, the room stays on your network and says so.
+  `--local` keeps it on your network on purpose.
+- One link to send: friends type `/collab:join <link>` and are in. No name needed: each gets the name from their
+  computer, made unique in the room ("Sam 2").
+
+**ChatGPT and claude.ai join with nothing installed**
+- `/collab:connect chatgpt` (or `claude`) makes a personal link the friend adds as a custom connector in ChatGPT or
+  claude.ai. Their AI then reads and edits the shared files, reads the memory and posts updates. Revocable.
+
+**Codex**
+- `npx -y github:Lipstickbot/ai-collab-hub install codex`, once per computer: registers the collab MCP server and the
+  `notify` program in `~/.codex/config.toml` (your settings are kept, a backup is saved) and adds the collab skills.
+  Then ask Codex in any folder to start or join a room. Works without Node.js afterwards, like the Claude plugin.
+
 ## 0.8.0 — 2026-12-10
 
 **The Claude Code plugin no longer needs Node.js installed**

@@ -6,6 +6,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { HubClient, parseInvite } from "../client.js";
 import { findProjectRoot, loadConfig } from "../config.js";
+import { uniqueName } from "../setup.js";
 import { openRoom, roomSummary } from "../start.js";
 
 const text = (t: string, isError = false) => ({ content: [{ type: "text" as const, text: t }], isError });
@@ -36,7 +37,7 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
   const forTool = (lines: string[]) =>
     lines
       .join("\n")
-      .replace(/collab-hub invite <their name>/g, `collab-hub invite <their name>   (or ask me: "invite <name>", which uses collab_invite)`);
+      .replace("(or collab-hub invite <name>)", "(collab_invite)");
 
   server.registerTool(
     "collab_start_room",
@@ -44,16 +45,17 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
       title: "Start a shared room for this project",
       description:
         "Create an ai-collab-hub room for the current project folder so friends can join with their own AI, and live-sync " +
-        "the folder with it. Ask the user first for their name, whether to share their conversation, and where the room " +
-        "should live. If this folder already has a room, this resumes it (and restarts the hub if this computer hosts it).",
+        "the folder with it. Don't ask the user anything first: the defaults (their name from this computer, chat sharing on) " +
+        "are what most people want. If this folder already has a room, this resumes it (and restarts the hub if this computer hosts it).",
       inputSchema: {
-        your_name: z.string().min(1).max(64).describe("How teammates will see the user"),
-        share_chat: z.boolean().describe("Share the user's conversation with their AI in the room (secrets masked, #private never)"),
+        your_name: z.string().max(64).optional().describe("Only if the user named themselves; default: from this computer (git user.name or login name)"),
+        share_chat: z.boolean().optional().describe("Share the user's conversation with their AI in the room (default true; secrets masked, #private never)"),
         where: z
           .enum(["tunnel", "local_network", "hub"])
+          .optional()
           .describe(
-            "tunnel: host the room on this computer, reachable from anywhere through a free Cloudflare quick tunnel (needs the " +
-              "cloudflared program); local_network: on this computer, for people on the same network; hub: on an existing hub (hub_url)",
+            "Default tunnel: host the room on this computer, reachable from anywhere through a free Cloudflare quick tunnel " +
+              "(set up automatically). local_network: only if the user asks for it. hub: on an existing hub (hub_url)",
           ),
         hub_url: z.string().url().optional().describe("The hub's https address, when where = hub"),
         room_name: z.string().max(100).optional().describe("Default: the folder name"),
@@ -70,8 +72,8 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
           {
             dir: ctx.dir,
             name: your_name,
-            shareChat: share_chat,
-            tunnel: where === "tunnel",
+            shareChat: share_chat ?? true,
+            tunnel: where ? where === "tunnel" : undefined,
             hub: already ? undefined : hub_url,
             roomName: already ? undefined : room_name,
           },
@@ -84,8 +86,12 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
           forTool(await roomSummary(r.root, r.publicBase)) +
             `\n\nThe folder starts syncing with the room in a few seconds.` +
             (hosted
-              ? `\nThe room's hub runs inside this AI session on this computer: it is reachable while this session is open.`
-              : ""),
+              ? `\nThe room's hub runs inside this AI session on this computer: it is reachable while this session is open.` +
+                (r.publicBase?.includes("trycloudflare.com")
+                  ? ` Its address changes when the session restarts: then send friends the new link (they just /collab:join it again).`
+                  : "")
+              : "") +
+            (r.notice ? `\n\nNote: ${r.notice}` : ""),
         );
       } catch (e: any) {
         return text(`Could not start the room: ${e?.message ?? e}`, true);
@@ -100,11 +106,11 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
       description:
         "Connect the current project folder to a teammate's ai-collab-hub room with their invite link " +
         "(https://…/join/<room>#<key>). The folder is then live-synced with the room: its files are uploaded and the room's " +
-        "files are written here. Ask the user whether to share their conversation, and their name if the link isn't personal.",
+        "files are written here. Don't ask the user anything first: their name comes from this computer and chat sharing is on by default.",
       inputSchema: {
         invite_link: z.string().describe("The invite link"),
-        share_chat: z.boolean().describe("Share the user's conversation with their AI in the room (secrets masked, #private never)"),
-        your_name: z.string().max(64).optional().describe("How teammates will see the user; not needed with a personal invite"),
+        share_chat: z.boolean().optional().describe("Share the user's conversation with their AI in the room (default true; secrets masked, #private never)"),
+        your_name: z.string().max(64).optional().describe("Only if the user named themselves; default: from this computer, made unique in the room"),
         merge_existing_files: z
           .boolean()
           .optional()
@@ -133,7 +139,7 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
         );
       }
       try {
-        const r = await openRoom({ dir: ctx.dir, invite: invite_link, name: your_name || undefined, shareChat: share_chat }, ctx.log, ctx.client() ?? "mcp");
+        const r = await openRoom({ dir: ctx.dir, invite: invite_link, name: your_name || undefined, shareChat: share_chat ?? true }, ctx.log, ctx.client() ?? "mcp");
         await ctx.reconnect?.();
         const cfg = loadConfig(r.root);
         const st = await new HubClient(cfg).status();
@@ -144,7 +150,6 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
         );
       } catch (e: any) {
         const m = String(e?.message ?? e);
-        if (/--name/.test(m)) return text("This link doesn't come with a name: ask the user how teammates should see them, then call again with your_name.", true);
         return text(`Could not join: ${m}`, true);
       }
     },
@@ -169,6 +174,54 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
             `They join with it: in Claude Code with the ai-collab-hub plugin "/collab:join <link>"; in Gemini CLI with the extension, the same; ` +
             `anywhere else "npx -y github:Lipstickbot/ai-collab-hub start '<link>'" in an empty folder; in ChatGPT, claude.ai or Gemini ` +
             `in the browser, with the ai-collab-hub browser extension.`,
+        );
+      } catch (e: any) {
+        return text(String(e?.message ?? e), true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "collab_web_ai_link",
+    {
+      title: "Connect a friend's ChatGPT or claude.ai to the room",
+      description:
+        "Make a link that a friend pastes into ChatGPT or claude.ai (as a custom connector / MCP server), so their AI in the " +
+        "browser can read and edit the shared project files, read the project memory and the team's chats, and post updates, " +
+        "with nothing to install. It's a personal link: it can be revoked with collab_revoke. Only the room's owner can make one. " +
+        "Gemini in the browser can't add connectors: for it, use the browser extension.",
+      inputSchema: {
+        ai: z.enum(["chatgpt", "claude_ai"]).describe("Which web AI the friend uses"),
+        name: z.string().max(64).optional().describe("The friend's name, if the user said it; default: a free one like \"ChatGPT friend\""),
+      },
+    },
+    async ({ ai, name }) => {
+      const cfg = connected();
+      if (!cfg) return text("This folder isn't in a room yet: start one with collab_start_room.", true);
+      const label = ai === "chatgpt" ? "ChatGPT" : "claude.ai";
+      try {
+        const api = new HubClient(cfg);
+        const who = await api.whoami();
+        const person = (name?.trim() || uniqueName(`${label} friend`, new Set((who.taken ?? []).map((n) => n.toLowerCase())))).slice(0, 64);
+        const base = (cfg.publicHub ?? cfg.hub).replace(/\/+$/, "");
+        const r = await api.invite(person, base);
+        const token = r.invite.split("#")[1];
+        const url = `${base}/mcp/${cfg.room}/${token}?client=${ai === "chatgpt" ? "chatgpt" : "claude.ai"}`;
+        const steps =
+          ai === "chatgpt"
+            ? `In ChatGPT: Settings → Apps & Connectors → Advanced settings → turn on Developer mode → Create (custom connector). ` +
+              `Name: collab hub. MCP server URL: the link. Authentication: none. Then, in a chat, pick "collab hub" from the + menu. ` +
+              `(Custom connectors depend on the ChatGPT plan; if the option is missing, use the browser extension instead.)`
+            : `In claude.ai: Settings → Connectors → Add custom connector. Name: collab hub. URL: the link. Then, in a chat, ` +
+              `turn on "collab hub" in the tools menu. (Free plans allow one custom connector.)`;
+        const reachable = /^https:\/\//.test(base) && !/localhost|127\.0\.0\.1/.test(base);
+        return text(
+          `Link for ${person}'s ${label} (send it only to them; it works like a password, revoke with collab_revoke "${person}"):\n\n${url}\n\n` +
+            `${steps}\n` +
+            (reachable
+              ? ""
+              : `\nWarning: this room's address (${base}) isn't reachable from the internet, and ${label} connects from its own ` +
+                `servers. Start the room with a tunnel (the default) or on an online hub first.`),
         );
       } catch (e: any) {
         return text(String(e?.message ?? e), true);

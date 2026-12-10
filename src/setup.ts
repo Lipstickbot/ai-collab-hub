@@ -1,6 +1,7 @@
 // Connecting a folder to a room ("join") and hooking AI tools up to it ("setup").
 import { readFileSync } from "node:fs";
-import { homedir, platform } from "node:os";
+import { execFileSync } from "node:child_process";
+import { homedir, platform, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { HubClient, parseInvite } from "./client.js";
 import { findProjectRoot, loadConfig, saveConfig, updateJson } from "./config.js";
@@ -35,10 +36,15 @@ export async function joinFolder(
   if (prev?.room && prev.room !== inv.room) {
     throw new Error(`This folder is already connected to another room (${prev.room}). Join this room from another, empty folder.`);
   }
-  const who = await new HubClient({ ...inv, name: o.name ?? "", client: o.client ?? "cli" }).whoami();
-  // a personal invite fixes the name; with the shared room link you pick one
-  const name = who.name ?? o.name ?? (await ask("Your name (how teammates will see you): ")) ?? "";
-  if (!name.trim()) throw new Error("--name <you> is required (how teammates will see you)");
+  const guest = new HubClient({ ...inv, name: o.name ?? "", client: o.client ?? "cli" });
+  const who = await guest.whoami();
+  // a personal invite fixes the name; with the shared room link it's the name given, else one from this computer
+  // (git user.name or the login name), made unique in the room: nobody has to type anything
+  let name = who.name ?? o.name;
+  if (!name?.trim()) {
+    const taken = new Set((who.taken ?? []).map((n) => n.toLowerCase()));
+    name = uniqueName(defaultName(), taken);
+  }
   if (who.name && o.name && o.name !== who.name) say(`(this is ${who.name}'s personal invite, so you appear as ${who.name})`);
   let shareChat = o.shareChat ?? true;
   if (o.shareChat === undefined) {
@@ -65,6 +71,29 @@ export async function joinFolder(
 }
 
 /** Ask on the terminal; null when there is no terminal. */
+/** A name for this person without asking: git's user.name, else the computer's login name. */
+export function defaultName(): string {
+  let n = "";
+  try {
+    n = execFileSync("git", ["config", "--get", "user.name"], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {}
+  if (!n) {
+    try {
+      n = userInfo().username;
+    } catch {}
+    n ||= process.env.USER || process.env.USERNAME || "";
+    n = n.replace(/[._-]+/g, " ").trim();
+    n = n.charAt(0).toUpperCase() + n.slice(1);
+  }
+  return n.slice(0, 40) || "Friend";
+}
+
+/** `name`, or "name 2", "name 3"... if someone in the room already uses it. */
+export function uniqueName(name: string, taken: Set<string>): string {
+  if (!taken.has(name.toLowerCase())) return name;
+  for (let i = 2; ; i++) if (!taken.has(`${name} ${i}`.toLowerCase())) return `${name} ${i}`;
+}
+
 export async function ask(q: string): Promise<string | null> {
   if (!process.stdin.isTTY) return null;
   const { createInterface } = await import("node:readline/promises");
@@ -165,16 +194,11 @@ export async function setup(client: string | undefined, command: string, dir?: s
       console.log(`Claude Desktop configured in ${p}. Restart Claude Desktop.`);
       return;
     }
-    case "codex":
-      await markCaptured("codex");
-      console.log(
-        `Codex reads ~/.codex/config.toml (user level). Add:\n\n` +
-          `notify = ${JSON.stringify([cmd, ...cmdArgs, "capture", "codex"])}   # shares each turn with the room\n\n` +
-          `(Codex allows one notify program: if you already have one, keep yours and call\n` +
-          ` "${command} capture codex '<payload>'" from it with the same JSON argument.)\n`,
-      );
-      console.log(`Add this to ~/.codex/config.toml:\n\n[mcp_servers.collab]\ncommand = ${JSON.stringify(cmd)}\nargs = ${JSON.stringify(serverWithDir.args)}\n`);
+    case "codex": {
+      const { installCodex } = await import("./codex.js");
+      installCodex();
       return;
+    }
     case "remote":
     case "chatgpt": {
       const cfg = loadConfig(root);

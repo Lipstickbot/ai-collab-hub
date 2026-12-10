@@ -10,10 +10,11 @@ import { RUN, VERSION } from "./version.js";
 const HELP = `ai-collab-hub ${VERSION} — connect several AI chats to one live, shared project room.
 
 Quick start (one command each):
-  collab-hub start [--name Alice] [--tunnel] ["room name"]
-                                    in your project folder: hosts a hub on this computer (--tunnel: reachable
-                                    from anywhere; or --hub <url> to use a hosted one), creates a room, connects
-                                    the AI tools found on this computer, live-syncs the folder, prints the link
+  collab-hub start [--name Alice] [--local] ["room name"]
+                                    in your project folder: hosts a hub on this computer, reachable from anywhere
+                                    through a free Cloudflare tunnel (--local: local network only; --hub <url>: use a
+                                    hosted one), creates a room, connects the AI tools found on this computer,
+                                    live-syncs the folder, prints the link
   collab-hub start '<invite link>'  your friend, in their (empty) folder: joins, connects their AI tools, syncs
 
 Who can get in (room owner):
@@ -28,6 +29,9 @@ Host a hub (once, anywhere reachable by your team):
 
 Create a room and invite people:
   collab-hub create "<room name>" --hub https://hub.example.com [--admin-token T]
+
+Codex (once per computer; then ask Codex to start or join a room in any folder):
+  collab-hub install codex
 
 Join a room from your project folder, then hook up your AI:
   collab-hub join '<invite link>' --name Alice [--no-share-chat]
@@ -77,6 +81,7 @@ async function main() {
       match: { type: "string" },
       id: { type: "string" },
       tunnel: { type: "boolean" },
+      local: { type: "boolean" },
       "sites-file": { type: "string" },
       plugin: { type: "boolean" },
       "no-setup": { type: "boolean" },
@@ -138,7 +143,7 @@ async function main() {
         roomName: args[0]?.includes("/join/") ? undefined : args.join(" ") || undefined,
         name: o.name ?? env.COLLAB_NAME,
         hub: o.hub ?? env.COLLAB_HUB,
-        tunnel: !!o.tunnel,
+        tunnel: o.local ? false : o.tunnel ? true : undefined,
         port: o.port ? Number(o.port) : undefined,
         dir: o.dir,
         shareChat: shareChatFlag(o),
@@ -196,7 +201,14 @@ async function main() {
       return;
     }
 
+    case "install":
     case "setup":
+      if (args[0] === "codex") {
+        const { installCodex } = await import("./codex.js");
+        installCodex();
+        return;
+      }
+      if (cmd === "install") throw new Error("usage: collab-hub install codex   (Claude Code and Gemini CLI: see the README)");
       return setup(args[0], o.command ?? "collab-hub", o.dir);
 
     case "mcp": {

@@ -233,3 +233,48 @@ test("teammates' text can't close or forge the blocks around it", () => {
   assert.match(out, /‹\/collab-room-updates>/);
   assert.equal(fence("a < b and <div>"), "a < b and <div>");
 });
+
+test("names come from this computer and are unique in the room", async () => {
+  const { uniqueName, defaultName } = await import("../src/setup.js");
+  assert.equal(uniqueName("Bob", new Set()), "Bob");
+  assert.equal(uniqueName("Bob", new Set(["bob"])), "Bob 2");
+  assert.equal(uniqueName("Bob", new Set(["bob", "bob 2"])), "Bob 3");
+  const n = defaultName();
+  assert.ok(n.length > 0 && n.length <= 40, n);
+});
+
+test("the tunnel program is downloaded for each kind of computer", async () => {
+  const { cloudflaredAsset } = await import("../src/cloudflared.js");
+  assert.equal(cloudflaredAsset("linux", "x64"), "cloudflared-linux-amd64");
+  assert.equal(cloudflaredAsset("linux", "arm64"), "cloudflared-linux-arm64");
+  assert.equal(cloudflaredAsset("darwin", "arm64"), "cloudflared-darwin-arm64.tgz");
+  assert.equal(cloudflaredAsset("darwin", "x64"), "cloudflared-darwin-amd64.tgz");
+  assert.equal(cloudflaredAsset("win32", "x64"), "cloudflared-windows-amd64.exe");
+  assert.equal(cloudflaredAsset("win32", "arm64"), "cloudflared-windows-amd64.exe");
+  assert.equal(cloudflaredAsset("freebsd", "x64"), null);
+});
+
+test("Codex config: our MCP server and notify are added once, the user's settings are kept", async () => {
+  const { codexConfig, codexSkill } = await import("../src/codex.js");
+  const user = 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "x"\n\n[mcp_servers.collab]\ncommand = "old"\n\n[mcp_servers.collab.env]\nA = "1"\n\n[profiles.fast]\nmodel = "y"\n';
+  const one = codexConfig(user, "/h/app/bin/collab-hub");
+  assert.equal(one.notify, "added");
+  assert.match(one.text, /^notify = \["\/h\/app\/bin\/collab-hub", "capture", "codex"\]/);
+  assert.match(one.text, /model = "gpt-5"[\s\S]*\[mcp_servers\.other\]\ncommand = "x"[\s\S]*\[profiles\.fast\]\nmodel = "y"/);
+  assert.doesNotMatch(one.text, /"old"|A = "1"/);
+  assert.equal(one.text.match(/\[mcp_servers\.collab\]/g)?.length, 1);
+  assert.match(one.text, /\[mcp_servers\.collab\]\ncommand = "\/h\/app\/bin\/collab-hub"\nargs = \["mcp"\]/);
+  // running it again changes nothing
+  const two = codexConfig(one.text, "/h/app/bin/collab-hub");
+  assert.equal(two.notify, "ours");
+  assert.equal(two.text, one.text);
+  // somebody else's notify program stays
+  const other = codexConfig('notify = ["my-notifier"]\n', "/h/c");
+  assert.equal(other.notify, "other");
+  assert.match(other.text, /^notify = \["my-notifier"\]/);
+  assert.equal(codexConfig("", "C:\\Users\\a b\\c.exe").text.includes('"C:\\\\Users\\\\a b\\\\c.exe"'), true);
+  // skills are renamed for Codex
+  const sk = codexSkill("start", "---\nname: start\ndescription: d\nargument-hint: \"<x>\"\n---\n\nRequest: $ARGUMENTS\nOffer `/collab:save`.\n");
+  assert.match(sk, /^---\nname: collab-start\ndescription: d\n---/);
+  assert.match(sk, /Request: \(the user's message\)\nOffer the collab-save skill\./);
+});
