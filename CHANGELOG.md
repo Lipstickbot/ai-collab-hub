@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.4 — 2026-12-11
+
+**Updates arrive by themselves**
+- The plugin (and the Gemini extension and the Codex install) checks for a new version when a session starts, at most
+  once an hour. A newer build is downloaded from this repository, every file is checked against the SHA-256 list
+  published with it (`plugin/lib/files.json`), it must start and report the right version, and then it runs from the
+  next session on. Nothing to click. Skills and commands still update with the plugin.
+- "update collab" (the `collab_update` tool) or `collab-hub update` gets it right away.
+- `COLLAB_NO_SELF_UPDATE=1`: only tell me about updates; `COLLAB_NO_UPDATE_CHECK=1`: don't check at all.
+
 ## 0.9.3 — 2026-12-11
 
 **Links that keep working**

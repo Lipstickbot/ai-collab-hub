@@ -185,6 +185,26 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
   );
 
   server.registerTool(
+    "collab_update",
+    {
+      title: "Update ai-collab-hub",
+      description: "Get the latest version of ai-collab-hub now (it also updates itself when a session starts). Use when the user asks to update the collab plugin or tools.",
+      inputSchema: {},
+    },
+    async () => {
+      const { checkForUpdate } = await import("../update-check.js");
+      const { installedUpdate, selfUpdateOn } = await import("../self-update.js");
+      const { VERSION } = await import("../version.js");
+      const v = await checkForUpdate(true);
+      const got = installedUpdate();
+      if (got) return text(`Updated to ${got.version} (running now: ${VERSION}). Tell the user to start a new session (or restart the app) to use it.`);
+      if (v && selfUpdateOn()) return text(`Version ${v} is out but couldn't be downloaded right now (offline?). It is tried again at the next start.`);
+      if (v) return text(`Version ${v} is out (this is ${VERSION}). In Claude Code: /plugin marketplace update ai-collab-hub, then /plugin update collab@ai-collab-hub, then restart.`);
+      return text(`ai-collab-hub ${VERSION} is the latest version.`);
+    },
+  );
+
+  server.registerTool(
     "collab_install_codex",
     {
       title: "Set up OpenAI Codex on this computer",

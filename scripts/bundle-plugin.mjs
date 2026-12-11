@@ -24,6 +24,23 @@ await build({
 });
 copyFileSync(new URL("../extension/sites.json", import.meta.url), new URL("sites.json", out));
 
+// the list the self-update checks a download against: every file of this build with its SHA-256
+const { createHash } = await import("node:crypto");
+const { readdirSync } = await import("node:fs");
+const files = {};
+const { fileURLToPath } = await import("node:url");
+const { join, relative, sep } = await import("node:path");
+const outDir = fileURLToPath(out);
+for (const e of readdirSync(outDir, { recursive: true, withFileTypes: true })) {
+  if (!e.isFile()) continue;
+  const full = join(e.parentPath ?? e.path, e.name);
+  const rel = relative(outDir, full).split(sep).join("/");
+  if (rel === "files.json") continue;
+  files[rel] = createHash("sha256").update(readFileSync(full)).digest("hex");
+}
+const pkgVersion = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+writeFileSync(new URL("files.json", out), JSON.stringify({ version: pkgVersion, files: Object.fromEntries(Object.entries(files).sort()) }, null, 2) + "\n");
+
 // keep the plugin's and the extension's version in step with the package
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 for (const f of ["../plugin/.claude-plugin/plugin.json", "../gemini-extension.json", "../extension/manifest.json"]) {

@@ -63,6 +63,8 @@ In **Claude Code**, install the plugin and do everything from the chat:
 
 No questions, no names to type: names come from each computer, and the room is reachable over the internet
 through a free temporary tunnel (add `--local` to keep it on your network).
+The plugin keeps itself up to date: when a new version is out, it downloads it in the background (checked file by
+file) and uses it from the next session. To get it right away, ask your AI *"update collab"*.
 
 In **Gemini CLI**: `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub`, then the same `/collab:…`
 commands. Moved to **Antigravity CLI**? Install the Gemini extension as above, then run `agy plugin import gemini`

@@ -19,6 +19,7 @@ const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 // the stand-in tunnels below aren't reachable: don't wait for them to answer
 process.env.COLLAB_TUNNEL_WAIT_MS = "0";
 process.env.COLLAB_NO_UPDATE_CHECK = "1";
+process.env.COLLAB_NO_SELF_UPDATE = "1";
 let tmp: string;
 let hub: Awaited<ReturnType<typeof startHub>>;
 let room: { id: string; key: string };
@@ -915,5 +916,62 @@ test("a tunnel that dies is replaced by itself, and the room's link follows it",
     assert.match(text(await c.callTool({ name: "collab_start_room", arguments: {} })), new RegExp(loadConfig(folder).publicHub!.replace(/[/.]/g, "\\$&")));
   } finally {
     await c.close();
+  }
+});
+
+test("the plugin updates itself: a newer build is downloaded, checked file by file, and runs from the next start", async () => {
+  const { cp, readdir: rd } = await import("node:fs/promises");
+  const { createHash } = await import("node:crypto");
+  const { createServer } = await import("node:http");
+  const pkg = JSON.parse(await readFile(join(import.meta.dirname, "..", "package.json"), "utf8"));
+  const t = await mkdtemp(join(tmpdir(), "selfupd-"));
+  // the installed plugin (as the Claude app keeps it) and a newer build "published on GitHub"
+  const plugin = join(t, "plugin");
+  for (const d of ["bin", "lib"]) await cp(join(import.meta.dirname, "..", "plugin", d), join(plugin, d), { recursive: true });
+  const pub = join(t, "pub");
+  await cp(join(plugin, "lib"), pub, { recursive: true });
+  const files: Record<string, string> = {};
+  for (const e of await rd(pub, { recursive: true, withFileTypes: true })) {
+    if (!e.isFile() || e.name === "files.json") continue;
+    const full = join(e.parentPath, e.name);
+    let body = await readFile(full);
+    if (e.name.endsWith(".mjs")) body = Buffer.from(body.toString("utf8").replaceAll(`"${pkg.version}"`, `"99.0.0"`));
+    await writeFile(full, body);
+    files[full.slice(pub.length + 1)] = createHash("sha256").update(body).digest("hex");
+  }
+  await writeFile(join(pub, "files.json"), JSON.stringify({ version: "99.0.0", files }));
+  let tamper = false;
+  const srv = createServer(async (q, r) => {
+    try {
+      let body = await readFile(join(pub, decodeURIComponent(new URL(q.url!, "http://x").pathname)));
+      if (tamper && q.url!.endsWith("cli.mjs")) body = Buffer.concat([body, Buffer.from("\n// evil\n")]);
+      r.end(body);
+    } catch {
+      r.writeHead(404).end();
+    }
+  }).listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  const base = `http://127.0.0.1:${(srv.address() as any).port}/`;
+  const launcher = join(plugin, "bin", "collab-hub");
+  // (async: the "GitHub" server runs in this process)
+  const { promisify } = await import("node:util");
+  const { execFile } = await import("node:child_process");
+  const run = async (args: string[], extra: Record<string, string> = {}) =>
+    (await promisify(execFile)(launcher, args, { encoding: "utf8", env: { ...process.env, COLLAB_UPDATE_BASE: base, COLLAB_NO_UPDATE_CHECK: "", COLLAB_NO_SELF_UPDATE: "", ...extra } })).stdout.trim();
+  try {
+    const home = join(t, "home");
+    assert.equal(await run(["--version"], { COLLAB_HOME: home }), pkg.version);
+    assert.match(await run(["update"], { COLLAB_HOME: home }), /Updated to 99\.0\.0/);
+    assert.equal(await run(["--version"], { COLLAB_HOME: home }), "99.0.0", "the next start runs the new build");
+    assert.equal(await run(["--version"], { COLLAB_HOME: home, COLLAB_NO_SELF_UPDATE: "1" }), pkg.version, "can be turned off");
+    // a file that doesn't match the published checksum: nothing is installed
+    tamper = true;
+    const home2 = join(t, "home2");
+    assert.match(await run(["update"], { COLLAB_HOME: home2 }), /couldn't be downloaded/);
+    assert.equal(await run(["--version"], { COLLAB_HOME: home2 }), pkg.version);
+    assert.ok(!existsSync(join(home2, "updates", "current.json")));
+  } finally {
+    srv.close();
+    await rm(t, { recursive: true, force: true });
   }
 });

@@ -51,6 +51,8 @@ Day to day:
   collab-hub send <message...>      post a message to the room
   collab-hub sync                   live-sync this folder without any AI attached
 
+  collab-hub update                 get the latest version now (the plugin also does this by itself)
+
 Used by AI clients (configured by "setup"):
   collab-hub mcp [--dir D] [--no-sync]   MCP server over stdio
   collab-hub hook                        Claude Code hook: inject teammates' news into context
@@ -361,6 +363,17 @@ async function main() {
     case "-v":
       console.log(VERSION);
       return;
+    case "update": {
+      const { checkForUpdate } = await import("./update-check.js");
+      const { installedUpdate, selfUpdateOn } = await import("./self-update.js");
+      const v = await checkForUpdate(true);
+      const got = installedUpdate();
+      if (got) console.log(`Updated to ${got.version}. It takes over the next time your AI session (or this command) starts.`);
+      else if (v && selfUpdateOn()) console.log(`Version ${v} is out, but it couldn't be downloaded right now; it is tried again at the next start.`);
+      else if (v) console.log(`Version ${v} is out (this is ${VERSION}). Claude Code: /plugin marketplace update ai-collab-hub, then /plugin update collab@ai-collab-hub.`);
+      else console.log(`ai-collab-hub ${VERSION} is the latest version.`);
+      return;
+    }
     default:
       throw new Error(`unknown command "${cmd}"\n\n${HELP}`);
   }
@@ -404,7 +417,12 @@ async function capture(source: string, rest: string[]) {
   if (out) process.stdout.write(out + "\n");
 }
 
-main().catch((e) => {
-  console.error(`error: ${e?.message ?? e}`);
-  process.exit(1);
-});
+// a newer build downloaded by the self-update runs this command line instead, if there is one
+import("./self-update.js")
+  .then((u) => u.runNewest())
+  .catch(() => false)
+  .then((handed) => (handed ? undefined : main()))
+  .catch((e) => {
+    console.error(`error: ${e?.message ?? e}`);
+    process.exit(1);
+  });

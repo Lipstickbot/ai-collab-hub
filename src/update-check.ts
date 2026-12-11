@@ -1,52 +1,61 @@
-// Tells people when a newer release is out: the Claude app doesn't update third-party plugins by itself unless
-// auto-update is on, and an old copy can keep a bug that is long fixed. One small request a day to GitHub for the
-// published package.json (no data about you or your rooms is sent). COLLAB_NO_UPDATE_CHECK=1 turns it off.
+// Keeps people on the latest release. At most once an hour (in the background, when a session starts) the bundled
+// CLI reads the version list published with the plugin (plugin/lib/files.json on GitHub; nothing about you or your
+// rooms is sent). If a newer build is out it downloads and verifies it (see self-update.ts): from the next session
+// on, the newer code runs. Copies that can't update themselves (npx, a source checkout) just say an update is out.
+// COLLAB_NO_UPDATE_CHECK=1 turns the check off; COLLAB_NO_SELF_UPDATE=1 keeps the check but never downloads code.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { VERSION } from "./version.js";
+import { fetchManifest, installUpdate, installedUpdate, isNewer, selfUpdateOn } from "./self-update.js";
 
-const SOURCE = "https://raw.githubusercontent.com/Lipstickbot/ai-collab-hub/main/package.json";
-const DAY = 24 * 3600 * 1000;
+export { isNewer };
 
-/** Whether version `a` is newer than `b` (plain x.y.z). */
-export function isNewer(a: string, b: string): boolean {
-  const p = (v: string) => v.split(/[.+-]/).slice(0, 3).map((n) => Number.parseInt(n, 10) || 0);
-  const [x, y] = [p(a), p(b)];
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
-  return false;
-}
-
+const HOUR = 3600 * 1000;
 let latest: string | null = null;
+let installed: string | null = null;
 
 /** The newer published version, if the last check found one. */
 export function updateAvailable(): string | null {
   return latest && isNewer(latest, VERSION) ? latest : null;
 }
 
-/** Look for a newer release (at most once a day; the answer is cached in ~/.collab-hub). Never throws. */
-export async function checkForUpdate(): Promise<string | null> {
+/** Look for a newer release and, where possible, install it. Never throws. `force` skips the hourly limit. */
+export async function checkForUpdate(force = false): Promise<string | null> {
   if (process.env.COLLAB_NO_UPDATE_CHECK === "1") return null;
   const file = join(process.env.COLLAB_HOME || join(homedir(), ".collab-hub"), "update-check.json");
+  let fresh = false;
   try {
     const cached = JSON.parse(await readFile(file, "utf8"));
-    if (Date.now() - cached.at < DAY && typeof cached.latest === "string") return (latest = cached.latest), updateAvailable();
+    if (typeof cached.latest === "string") latest = cached.latest;
+    fresh = !force && Date.now() - cached.at < HOUR;
   } catch {}
-  try {
-    const res = await fetch(process.env.COLLAB_UPDATE_URL || SOURCE, { signal: AbortSignal.timeout(4000) });
-    const v = String(((await res.json()) as any)?.version ?? "");
-    if (!/^\d+\.\d+\.\d+/.test(v)) return null;
-    latest = v;
-    await mkdir(join(file, ".."), { recursive: true }).catch(() => {});
-    await writeFile(file, JSON.stringify({ at: Date.now(), latest: v })).catch(() => {});
-  } catch {}
-  return updateAvailable();
+  let manifest: Awaited<ReturnType<typeof fetchManifest>> | null = null;
+  if (!fresh) {
+    try {
+      manifest = await fetchManifest();
+      latest = manifest.version;
+      await mkdir(join(file, ".."), { recursive: true }).catch(() => {});
+      await writeFile(file, JSON.stringify({ at: Date.now(), latest })).catch(() => {});
+    } catch {}
+  }
+  const v = updateAvailable();
+  if (v && selfUpdateOn() && installedUpdate()?.version !== v) {
+    try {
+      installed = await installUpdate(manifest ?? (await fetchManifest()));
+    } catch {}
+  }
+  if (installedUpdate()) installed = installedUpdate()!.version;
+  return v;
 }
 
 /** A line for the AI to pass on, when a newer version is out. */
 export function updateNote(): string {
   const v = updateAvailable();
   if (!v) return "";
+  if (installed && !isNewer(v, installed)) {
+    return `\n\n(ai-collab-hub updated itself to ${installed}; it takes over the next time this AI session starts. Mention it only if the user asks about versions.)`;
+  }
   return (
     `\n\nTell the user (once): a newer version of ai-collab-hub is out (${v}; this is ${VERSION}). To update in Claude Code: ` +
     `/plugin marketplace update ai-collab-hub, then /plugin update collab@ai-collab-hub, then restart the app ` +
