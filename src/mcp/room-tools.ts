@@ -8,6 +8,7 @@ import { HubClient, parseInvite } from "../client.js";
 import { findProjectRoot, loadConfig } from "../config.js";
 import { uniqueName } from "../setup.js";
 import { openRoom, roomSummary } from "../start.js";
+import { updateNote } from "../update-check.js";
 
 const text = (t: string, isError = false) => ({ content: [{ type: "text" as const, text: t }], isError });
 
@@ -91,7 +92,8 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
                   ? ` Its address changes when the session restarts: then send friends the new link (they just /collab:join it again).`
                   : "")
               : "") +
-            (r.notice ? `\n\nNote: ${r.notice}` : ""),
+            (r.notice ? `\n\nNote: ${r.notice}` : "") +
+            updateNote(),
         );
       } catch (e: any) {
         return text(`Could not start the room: ${e?.message ?? e}`, true);
@@ -146,7 +148,8 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
         return text(
           `${rejoin ? "Reconnected to" : "Joined"} room "${st.room.name}" as ${cfg.name}. ${st.fileCount} shared files, people: ${st.members.map((m) => m.name).filter((n) => n !== "hub").join(", ")}.\n` +
             `Chat sharing is ${cfg.shareChat ? "on" : "off"}. The project files arrive in this folder within a few seconds.\n` +
-            `Next: call collab_memory_read and collab_updates and brief the user on the project.`,
+            `Next: call collab_memory_read and collab_updates and brief the user on the project.` +
+            updateNote(),
         );
       } catch (e: any) {
         const m = String(e?.message ?? e);
@@ -177,6 +180,28 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
         );
       } catch (e: any) {
         return text(String(e?.message ?? e), true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "collab_install_codex",
+    {
+      title: "Set up OpenAI Codex on this computer",
+      description:
+        "Install ai-collab-hub for OpenAI Codex (CLI, IDE extension and app) on this computer: the collab tools, chat " +
+        "sharing and skills, for every folder. Use when the user (or a friend at this computer) wants to work in a room with Codex. " +
+        "Doesn't touch the user's other Codex settings; keeps a backup of the config.",
+      inputSchema: {},
+    },
+    async () => {
+      try {
+        const { installCodex } = await import("../codex.js");
+        const lines: string[] = [];
+        installCodex((m) => lines.push(m));
+        return text(lines.join("\n") + "\n\nTell the user: restart Codex, open it in the project folder and say \"join this collab room: <link>\" (or \"start a collab room\").");
+      } catch (e: any) {
+        return text(`Could not set up Codex: ${e?.message ?? e}`, true);
       }
     },
   );

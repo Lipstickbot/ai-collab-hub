@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.3 — 2026-12-11
+
+**Links that keep working**
+- A new tunnel link is handed out only once it actually opens (Cloudflare answers error 530 for the first seconds).
+- A watchdog checks the room's public link every minute. If it stops answering (cloudflared died, the connection
+  dropped, or the tunnel never came up), the room opens a new tunnel by itself and saves the new link;
+  `/collab:start` shows it.
+
+**Easier setup**
+- `/collab:connect codex` in Claude Code sets up OpenAI Codex on this computer: no terminal, no Node.js.
+- `/collab:start` tells you how friends with Codex, ChatGPT or claude.ai get in.
+- The plugin tells you when a newer version is out, and how to update (one small request a day to GitHub for the
+  version number; `COLLAB_NO_UPDATE_CHECK=1` turns it off).
+
 ## 0.9.2 — 2026-12-10
 
 - Fixed: after the AI session that hosts a room restarted, `/collab:start` gave the old tunnel link, which no longer

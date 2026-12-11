@@ -58,6 +58,7 @@ In **Claude Code**, install the plugin and do everything from the chat:
 /collab:start            → you: opens a room for this project and gives you one link to send
 /collab:join <link>      → your friends, in their Claude Code (or Gemini CLI / Codex, below)
 /collab:connect chatgpt  → a link for a friend's ChatGPT or claude.ai in the browser, nothing to install
+/collab:connect codex    → sets up OpenAI Codex on this computer
 ```
 
 No questions, no names to type: names come from each computer, and the room is reachable over the internet
@@ -67,7 +68,7 @@ In **Gemini CLI**: `gemini extensions install https://github.com/Lipstickbot/ai-
 commands. Moved to **Antigravity CLI**? Install the Gemini extension as above, then run `agy plugin import gemini`
 (Google's migration step; not yet tested by us, [tell us](https://github.com/Lipstickbot/ai-collab-hub/issues) how it goes).
 
-In **Codex** (CLI, IDE extension or app), once per computer:
+In **Codex** (CLI, IDE extension or app), once per computer: `/collab:connect codex` in Claude Code, or in a terminal
 
 ```bash
 npx -y github:Lipstickbot/ai-collab-hub install codex

@@ -18,6 +18,9 @@ User's request: $ARGUMENTS
    - the room is live and this folder syncs with it;
    - **the link to send to friends**, and that they type `/collab:join <link>` in Claude Code with the collab plugin
      (install: `/plugin marketplace add Lipstickbot/ai-collab-hub`, then `/plugin install collab@ai-collab-hub`);
+     friends with Codex install it once with `/collab:connect codex` in Claude Code, or in a terminal:
+     `npx -y github:Lipstickbot/ai-collab-hub install codex`, then ask Codex "join this collab room: <link>";
+     for a friend's ChatGPT or claude.ai, offer `/collab:connect chatgpt` (nothing to install for them);
    - anyone with the link can join, so share it only with people they trust;
    - if the tool says the room runs on this computer, that it's reachable while this session is open.
 4. Offer, in one line, to save what you already know about the project into the shared memory (`/collab:save`).

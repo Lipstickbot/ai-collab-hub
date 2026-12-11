@@ -1,7 +1,7 @@
 {
   "name": "collab",
   "displayName": "ai-collab-hub",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "Work on one project with friends who use other AIs (ChatGPT, Gemini, Cursor, Codex...): live-synced files without git, shared conversations, shared project memory.",
   "author": {
     "name": "Lipstickbot",

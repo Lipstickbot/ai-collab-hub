@@ -16,6 +16,9 @@ import { ConflictError } from "../src/api.js";
 
 // the built CLI starts much faster than running TypeScript through tsx (`npm test` builds first)
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
+// the stand-in tunnels below aren't reachable: don't wait for them to answer
+process.env.COLLAB_TUNNEL_WAIT_MS = "0";
+process.env.COLLAB_NO_UPDATE_CHECK = "1";
 let tmp: string;
 let hub: Awaited<ReturnType<typeof startHub>>;
 let room: { id: string; key: string };
@@ -839,7 +842,16 @@ test("`install codex`: one command sets up Codex in every folder (MCP server, no
   await client.connect(new StdioClientTransport({ command: installed, args: ["mcp"], cwd: folder, env: { ...env, COLLAB_PLUGIN: "1" } as Record<string, string> }));
   const tools = (await client.listTools()).tools.map((x) => x.name);
   await client.close();
-  for (const name of ["collab_start_room", "collab_join_room", "collab_web_ai_link", "collab_status"]) assert.ok(tools.includes(name), name);
+  for (const name of ["collab_start_room", "collab_join_room", "collab_web_ai_link", "collab_status", "collab_install_codex"]) assert.ok(tools.includes(name), name);
+
+  // the same from a Claude Code chat (/collab:connect codex): the plugin's MCP server installs Codex
+  const env2 = { ...env, CODEX_HOME: join(t, "codex2"), COLLAB_HOME: join(t, "collab2") } as Record<string, string>;
+  const claude = new Client({ name: "claude-code", version: "1" });
+  await claude.connect(new StdioClientTransport({ command: launcher, args: ["mcp"], cwd: folder, env: env2, stderr: "ignore" }));
+  const done = text(await claude.callTool({ name: "collab_install_codex", arguments: {} }));
+  await claude.close();
+  assert.match(done, /Codex is set up[\s\S]*restart Codex/);
+  assert.match(await readFile(join(env2.CODEX_HOME, "config.toml"), "utf8"), /\[mcp_servers\.collab\]\ncommand = ".*collab2\/app\/bin\/collab-hub"/);
   await rm(t, { recursive: true, force: true });
 });
 
@@ -877,4 +889,31 @@ test("a room hosted in an AI session gets a new working tunnel link when the ses
   assert.equal(linkIn(text(await second.callTool({ name: "collab_start_room", arguments: {} }))), two);
   assert.equal((await readFile(join(base, "launches"), "utf8")).trim().split("\n").length, 2);
   await second.close();
+});
+
+test("a tunnel that dies is replaced by itself, and the room's link follows it", async () => {
+  const { chmod } = await import("node:fs/promises");
+  const base = join(tmp, "watchdog");
+  const bin = join(base, "bin"), folder = join(base, "room");
+  for (const d of [bin, folder]) await mkdir(d, { recursive: true });
+  await writeFile(
+    join(bin, "cloudflared"),
+    `#!/bin/sh\n[ "$1" = --version ] && { echo "cloudflared version 2026.12.0"; exit 0; }\necho "$$" >> "${join(base, "launches")}"\necho "INF |  https://brook-$$.trycloudflare.com  |" >&2\nexec sleep 120\n`,
+  );
+  await chmod(join(bin, "cloudflared"), 0o755);
+  const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin`, COLLAB_HOME: join(base, "home"), COLLAB_TUNNEL_CHECK_MS: "300" } as Record<string, string>;
+  const c = new Client({ name: "claude-code", version: "1" });
+  await c.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp"], cwd: folder, env, stderr: "ignore" }));
+  try {
+    await c.callTool({ name: "collab_start_room", arguments: { share_chat: false } });
+    const first = loadConfig(folder).publicHub!;
+    assert.match(first, /^https:\/\/brook-\d+\.trycloudflare\.com$/);
+    const pid = Number((await readFile(join(base, "launches"), "utf8")).trim().split("\n")[0]);
+    process.kill(pid); // cloudflared dies (or the edge drops it)
+    await waitFor(() => loadConfig(folder).publicHub !== first, "a new tunnel and link", 10000);
+    assert.match(loadConfig(folder).publicHub!, /^https:\/\/brook-\d+\.trycloudflare\.com$/);
+    assert.match(text(await c.callTool({ name: "collab_start_room", arguments: {} })), new RegExp(loadConfig(folder).publicHub!.replace(/[/.]/g, "\\$&")));
+  } finally {
+    await c.close();
+  }
 });

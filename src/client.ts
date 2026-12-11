@@ -25,16 +25,29 @@ export async function createRoom(hub: string, name: string): Promise<{ id: strin
 
 /** fetch, with a plain explanation when the room's server can't be reached at all. */
 async function fetchOrExplain(url: URL, init: RequestInit): Promise<Response> {
-  try {
-    return await fetch(url, init);
-  } catch (e: any) {
-    if (e?.name === "AbortError" || init.signal?.aborted) throw e;
-    throw new HubError(
+  const tunnel = /\.trycloudflare\.com$/i.test(url.hostname);
+  const explain = () =>
+    new HubError(
       0,
       `can't reach the room's server at ${url.origin}: the computer hosting the room may be off, or the AI session that ` +
-        `runs it closed. Files you change stay on disk and are shared when the room is back.`,
+        `runs it closed. Files you change stay on disk and are shared when the room is back.` +
+        (tunnel
+          ? ` This is a temporary internet link (trycloudflare.com): it changes when the room's owner restarts their AI ` +
+            `session. Ask them for the current link (they type /collab:start) and join with it: /collab:join <new link>.`
+          : ""),
     );
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch (e: any) {
+    if (e?.name === "AbortError" || init.signal?.aborted) throw e;
+    throw explain();
   }
+  // a proxy or tunnel in front of the hub answering for it (Cloudflare 502-504, 520-530): the hub itself is unreachable
+  if ([502, 503, 504].includes(res.status) || (res.status >= 520 && res.status <= 530)) {
+    if (!(res.headers.get("content-type") ?? "").includes("application/json")) throw explain();
+  }
+  return res;
 }
 
 /** Invite format: <hub>/join/<room>#<key>  (the key lives in the fragment, so it never hits server logs). */

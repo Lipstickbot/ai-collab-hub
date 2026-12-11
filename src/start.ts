@@ -73,7 +73,7 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
       // resume this folder's room
       if (saved.hostedHub) {
         const h = await ensureLocalHub(saved.hostedHub.port, saved.hostedHub.db, stops, false, say);
-        publicBase = await publicAddress(h.port, o.tunnel ?? saved.hostedHub.tunnel ?? true, stops, say, notices);
+        publicBase = await publicAddress(h.port, o.tunnel ?? saved.hostedHub.tunnel ?? true, stops, say, notices, root);
       }
       say(`Resuming the room of ${root}.`);
       how = "resumed";
@@ -88,7 +88,7 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
         hubUrl = h.url;
         const tunnel = o.tunnel ?? true;
         hosted = { port: h.port, db, tunnel };
-        publicBase = await publicAddress(h.port, tunnel, stops, say, notices);
+        publicBase = await publicAddress(h.port, tunnel, stops, say, notices, root);
       }
       const room = await createRoom(hubUrl, o.roomName ?? basename(root), o.adminToken);
       await joinFolder(makeInvite(hubUrl, room.id, room.key), { name: o.name, dir: root, shareChat: o.shareChat, say, client });
@@ -185,7 +185,7 @@ export async function resumeHostedHub(root: string, say: (m: string) => void): P
   // the old tunnel address died with the last session: open a new one in the background and save it,
   // so the room's link (collab_status, /collab:start, invites) works again
   if (saved.hostedHub.tunnel !== false) {
-    void publicAddress(saved.hostedHub.port, true, [], say).then(
+    void publicAddress(saved.hostedHub.port, true, [], say, [], root).then(
       (url) => updateJson(join(root, ".collab", "config.json"), (d) => void (d.publicHub = url)),
       () => {},
     );
@@ -244,32 +244,106 @@ export async function ensureLocalHub(port: number, db: string, stops: Stop[], tr
  * The address friends use: a public tunnel (the default), else this computer's address on the local network. If the
  * tunnel can't start (offline, blocked), the room still opens on the local network and `notices` says why.
  */
-/** Tunnels running in this process, by local port: a room asked for again reuses its live tunnel. */
-const tunnels = new Map<number, Promise<string>>();
+/**
+ * Tunnels kept by this process, one per local hub port. A room asked for again reuses its tunnel; a watchdog checks
+ * the public address every minute and, when it stops answering (cloudflared died, the edge dropped it, or it never
+ * came up), opens a new tunnel and saves the new address in the config of every folder that uses it.
+ */
+type Keeper = { url: Promise<string>; current?: string; proc?: ChildProcess; roots: Set<string>; timer?: NodeJS.Timeout; busy?: boolean };
+const keepers = new Map<number, Keeper>();
 const tunnelProcs = new Set<ChildProcess>();
 process.once("exit", () => tunnelProcs.forEach((p) => p.kill()));
+const envMs = (k: string, d: number) => (process.env[k] !== undefined && process.env[k] !== "" ? Number(process.env[k]) : d);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function publicAddress(port: number, tunnel: boolean, stops: Stop[], say: (m: string) => void, notices: string[] = []): Promise<string> {
-  if (tunnel) {
-    let live = tunnels.get(port);
-    if (!live) {
-      live = startTunnel(port, say).then((t) => {
-        tunnelProcs.add(t.proc);
-        t.proc.once("exit", () => (tunnelProcs.delete(t.proc), tunnels.delete(port)));
-        stops.push(() => void t.proc.kill());
-        return t.url;
-      });
-      tunnels.set(port, live);
-      live.catch(() => tunnels.delete(port));
-    }
+/** Whether a hub answers at `url` (its health page). */
+async function hubAnswers(url: string, ms: number): Promise<boolean> {
+  return fetch(url, { signal: AbortSignal.timeout(ms) })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j: any) => j?.name === "ai-collab-hub")
+    .catch(() => false);
+}
+
+async function openTunnel(port: number, say: (m: string) => void, k: Keeper): Promise<string> {
+  const t = await startTunnel(port, say);
+  tunnelProcs.add(t.proc);
+  k.proc = t.proc;
+  t.proc.once("exit", () => {
+    tunnelProcs.delete(t.proc);
+    if (k.proc === t.proc) k.proc = undefined;
+  });
+  // Cloudflare needs a few seconds to route a new quick tunnel (error 530 until then): hand out the link once it works
+  const until = Date.now() + envMs("COLLAB_TUNNEL_WAIT_MS", 60_000);
+  let ok = false;
+  while (!(ok = await hubAnswers(t.url, 5000)) && Date.now() < until) await sleep(2000);
+  if (!ok && envMs("COLLAB_TUNNEL_WAIT_MS", 60_000) > 0) say(`The tunnel ${t.url} doesn't answer yet; it may need another minute.`);
+  k.current = t.url;
+  return t.url;
+}
+
+function watchTunnel(port: number, k: Keeper, say: (m: string) => void) {
+  const every = envMs("COLLAB_TUNNEL_CHECK_MS", 60_000);
+  if (!every) return;
+  let fails = 0;
+  k.timer = setInterval(async () => {
+    if (k.busy) return;
+    if (k.proc && k.current && (await hubAnswers(k.current, 10_000))) return void (fails = 0);
+    if (k.proc && k.current && ++fails < 3) return; // a hiccup: give it three minutes
+    if (!(await hubAnswers(`http://localhost:${port}`, 2000))) return; // the hub itself is gone: nothing to publish
+    k.busy = true;
+    fails = 0;
     try {
-      return await live;
+      k.proc?.kill();
+      const url = await openTunnel(port, say, k);
+      k.url = Promise.resolve(url);
+      say(`The room has a new public link (${url}): send friends the new link.`);
+      for (const r of k.roots) await updateJson(join(r, ".collab", "config.json"), (d) => void (d.publicHub = url)).catch(() => {});
+    } catch {
+      /* offline or blocked: try again at the next check */
+    } finally {
+      k.busy = false;
+    }
+  }, every);
+  k.timer.unref();
+}
+
+function stopTunnel(port: number) {
+  const k = keepers.get(port);
+  if (!k) return;
+  keepers.delete(port);
+  if (k.timer) clearInterval(k.timer);
+  k.proc?.kill();
+}
+
+async function publicAddress(
+  port: number,
+  tunnel: boolean,
+  stops: Stop[],
+  say: (m: string) => void,
+  notices: string[] = [],
+  root?: string,
+): Promise<string> {
+  if (tunnel) {
+    let k = keepers.get(port);
+    if (!k) {
+      const fresh: Keeper = { url: Promise.resolve(""), roots: new Set() };
+      fresh.url = openTunnel(port, say, fresh);
+      fresh.url.catch(() => {});
+      keepers.set(port, fresh);
+      watchTunnel(port, fresh, say);
+      stops.push(() => stopTunnel(port));
+      k = fresh;
+    }
+    if (root) k.roots.add(root);
+    try {
+      return await k.url;
     } catch (e: any) {
       const why = String(e?.message ?? e).split("\n")[0];
       say(`Tunnel not available (${why}); using the local network.`);
       notices.push(
         `The room couldn't get an address reachable from anywhere (${why}), so for now it works only for people on ` +
-          `the same network. Try again later (start it again), or check that this computer can reach github.com and trycloudflare.com.`,
+          `the same network. It keeps trying in the background; ask for the link again later, or check that this ` +
+          `computer can reach github.com and trycloudflare.com.`,
       );
     }
   }

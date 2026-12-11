@@ -1,13 +1,18 @@
 ---
 name: connect
-description: Connect a friend's ChatGPT or claude.ai (in the browser, nothing to install) to this project's ai-collab-hub room, so their AI can read and edit the shared files. Use when the user wants to add someone who uses ChatGPT, claude.ai or another web AI.
-argument-hint: "[chatgpt|claude] [their name]"
+description: Connect another AI to this project's ai-collab-hub room - a friend's ChatGPT or claude.ai in the browser (nothing to install), or OpenAI Codex on this computer. Use when the user wants to add someone who uses ChatGPT, claude.ai or another web AI, or wants to use Codex with the room.
+argument-hint: "[chatgpt|claude|codex] [their name]"
 ---
 
 Request: $ARGUMENTS
 
-Don't ask questions you can answer yourself. Work out from the request which web AI the friend uses (ChatGPT or
-claude.ai); ask only if it isn't clear. Then call `collab_web_ai_link` with `ai` and, if the user said it, `name`.
+Don't ask questions you can answer yourself. Work out from the request which AI it is; ask only if it isn't clear.
+
+**Codex** (on this computer): call `collab_install_codex`, then tell the user, in their language, to restart Codex, open it
+in the project folder (a friend's copy: any empty folder) and ask it "join this collab room: <link>" with the room's link.
+Stop there.
+
+**ChatGPT or claude.ai** (in a browser): call `collab_web_ai_link` with `ai` and, if the user said it, `name`.
 
 Give the user the link and the steps from the result, in their language, and remind them:
 - send it only to that friend: it works like a password (remove it later with `/collab:invite remove <name>`);

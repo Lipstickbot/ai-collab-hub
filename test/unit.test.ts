@@ -280,3 +280,47 @@ test("Codex config: our MCP server and notify are added once, the user's setting
   assert.match(sk, /^---\nname: collab-start\ndescription: d\n---/);
   assert.match(sk, /Request: \(the user's message\)\nOffer the collab-save skill\./);
 });
+
+test("update check: compares versions, caches the answer for a day, and stays quiet when off or offline", async () => {
+  const { isNewer, checkForUpdate, updateNote } = await import("../src/update-check.js");
+  const { VERSION } = await import("../src/version.js");
+  assert.ok(isNewer("0.10.0", "0.9.9") && isNewer("1.0.0", "0.99.0") && !isNewer("0.9.2", "0.9.2") && !isNewer("0.9.1", "0.9.2"));
+  const { createServer } = await import("node:http");
+  let hits = 0;
+  const srv = createServer((_q, r) => (hits++, r.end(JSON.stringify({ version: "99.0.0" })))).listen(0);
+  await new Promise((r) => srv.once("listening", r));
+  const home = await mkdtemp(join(tmpdir(), "upd-"));
+  const old = { ...process.env };
+  try {
+    process.env.COLLAB_HOME = home;
+    process.env.COLLAB_UPDATE_URL = `http://127.0.0.1:${(srv.address() as any).port}/package.json`;
+    delete process.env.COLLAB_NO_UPDATE_CHECK;
+    assert.equal(await checkForUpdate(), "99.0.0");
+    assert.equal(await checkForUpdate(), "99.0.0");
+    assert.equal(hits, 1, "one request a day");
+    assert.match(updateNote(), new RegExp(`newer version of ai-collab-hub is out \\(99\\.0\\.0; this is ${VERSION.replace(/\./g, "\\.")}\\)[\\s\\S]*/plugin update collab@ai-collab-hub`));
+    process.env.COLLAB_HOME = await mkdtemp(join(tmpdir(), "upd-"));
+    process.env.COLLAB_UPDATE_URL = "http://127.0.0.1:9/none";
+    assert.equal(typeof (await checkForUpdate()), "string", "offline: keeps the last answer, doesn't throw");
+  } finally {
+    process.env = old;
+    srv.close();
+  }
+});
+
+test("a temporary link whose room moved explains how to get the new one, not 'HTTP 530'", async () => {
+  const { HubClient } = await import("../src/client.js");
+  const { createServer } = await import("node:http");
+  // Cloudflare's answer for a tunnel that is gone: an HTML page with status 530
+  const srv = createServer((_q, r) => (r.writeHead(530, { "content-type": "text/html" }), r.end("<html>Error 1033</html>"))).listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  try {
+    const c = new HubClient({ hub: `http://127.0.0.1:${(srv.address() as any).port}`, room: "r", key: "k", name: "Ann" });
+    await assert.rejects(c.status(), /can't reach the room's server .*the computer hosting the room may be off/);
+  } finally {
+    srv.close();
+  }
+  // a trycloudflare address that doesn't resolve: how to get the current link
+  const gone = new HubClient({ hub: "https://gone-link-test.invalid.trycloudflare.com", room: "r", key: "k", name: "Ann" });
+  await assert.rejects(gone.status(), /temporary internet link \(trycloudflare\.com\)[\s\S]*\/collab:join <new link>/);
+});

@@ -10,6 +10,11 @@ Everything goes to **one place only: the room server (the "hub") named in your i
 the computer of the person who started the room, or a server they host. Whoever runs the hub can read what is
 stored on it, and so can everyone in the room. Only join rooms of people you trust.
 
+Two other connections carry none of your data: once a day the tool asks GitHub for the latest version number
+(`raw.githubusercontent.com`; set `COLLAB_NO_UPDATE_CHECK=1` to turn it off), and a room opened to the internet
+uses a Cloudflare quick tunnel (`trycloudflare.com`): Cloudflare relays the room's traffic to your computer, the same way it
+serves many websites. Use `--local` or your own hub if you don't want that.
+
 ## What is shared
 
 - **Project files** in the folder you connect to a room, except `.env*`, `*.pem`, `*.key`, `.git/`,

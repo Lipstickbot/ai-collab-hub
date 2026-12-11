@@ -23,6 +23,7 @@ export const NOT_CONNECTED =
 
 export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
   const dir = resolve(opts.dir ?? process.cwd());
+  void import("../update-check.js").then((u) => u.checkForUpdate()); // in the background: tools mention a newer release
   let cfg: ProjectConfig | null = null;
   let client: string | undefined; // the AI client's name, reported at MCP initialization
   let api: HubClient | null = null;
