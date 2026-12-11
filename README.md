@@ -62,7 +62,8 @@ In **Claude Code**, install the plugin and do everything from the chat:
 ```
 
 No questions, no names to type: names come from each computer, and the room is reachable over the internet
-through a free temporary tunnel (add `--local` to keep it on your network).
+through a free temporary tunnel: Cloudflare, or an SSH tunnel service where Cloudflare's is blocked (add `--local` to keep
+it on your network).
 The plugin keeps itself up to date: when a new version is out, it downloads it in the background (checked file by
 file) and uses it from the next session. To get it right away, ask your AI *"update collab"*.
 

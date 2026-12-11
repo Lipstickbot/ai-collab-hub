@@ -18,6 +18,7 @@ import { ConflictError } from "../src/api.js";
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 // the stand-in tunnels below aren't reachable: don't wait for them to answer
 process.env.COLLAB_TUNNEL_WAIT_MS = "0";
+process.env.COLLAB_TUNNEL = "cloudflare"; // the SSH fallbacks get their own test
 process.env.COLLAB_NO_UPDATE_CHECK = "1";
 process.env.COLLAB_NO_SELF_UPDATE = "1";
 let tmp: string;
@@ -801,7 +802,7 @@ test("`start` with no options: tries the tunnel, falls back to the local network
   a.stderr.on("data", (d) => (out += d));
   try {
     await waitFor(() => out.includes("Send this link"), "host is live", 20000);
-    assert.match(out, /Tunnel not available \(cloudflared isn't installed\); using the local network/);
+    assert.match(out, /Tunnel not available \(cloudflare: cloudflared isn't installed\); using the local network/);
     const link = out.match(/\/collab:join (\S+)/)![1];
     const local = link.replace(/^http:\/\/[^/]+/, `http://localhost:${new URL(link).port}`);
     // two friends join with the same link and no name: each gets one, and they differ
@@ -973,5 +974,52 @@ test("the plugin updates itself: a newer build is downloaded, checked file by fi
   } finally {
     srv.close();
     await rm(t, { recursive: true, force: true });
+  }
+});
+
+test("when Cloudflare's tunnel doesn't work from this network, the room tries SSH tunnel services, then the local network", async () => {
+  const { spawn } = await import("node:child_process");
+  const { chmod } = await import("node:fs/promises");
+  const base = join(tmp, "fallback");
+  const bin = join(base, "bin"), home = join(base, "home");
+  for (const d of [bin, home]) await mkdir(d, { recursive: true });
+  const log = join(base, "calls");
+  // cloudflared gets an address that never answers (as when port 7844 is blocked); ssh is the built-in client
+  await writeFile(join(bin, "cloudflared"), `#!/bin/sh\n[ "$1" = --version ] && { echo "cloudflared version 2026.12.0"; exit 0; }\necho "cloudflared $*" >> "${log}"\necho "INF https://blocked-net-1.trycloudflare.com" >&2\nexec sleep 120\n`);
+  await writeFile(
+    join(bin, "ssh"),
+    `#!/bin/sh\necho "ssh $*" >> "${log}"\ncase "$*" in *nokey@localhost.run*) echo "abc tunneled with tls termination, https://abc123def.lhr.life" ;; *a.pinggy.io*) echo "https://rnxyz-1-2-3-4.a.free.pinggy.link" ;; esac\nexec sleep 120\n`,
+  );
+  for (const f of ["cloudflared", "ssh"]) await chmod(join(bin, f), 0o755);
+  const start = async (dir: string, extra: Record<string, string>) => {
+    await mkdir(dir, { recursive: true });
+    const env = { ...process.env, HOME: home, COLLAB_HOME: join(home, ".collab-hub"), PATH: `${bin}:/usr/bin:/bin`, COLLAB_TUNNEL: "", ...extra };
+    const p = spawn(process.execPath, [CLI, "start", "--port", "0", "--no-setup", "--no-share-chat", "Fallback"], { cwd: dir, env });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    return { p, out: () => out };
+  };
+  // none of the addresses answers here: each way is tried in turn, then the local network, with the reasons
+  const a = await start(join(base, "a"), { COLLAB_TUNNEL_WAIT_MS: "800" });
+  try {
+    await waitFor(() => a.out().includes("Send this link"), "host is live", 30000);
+    assert.match(a.out(), /cloudflare: https:\/\/blocked-net-1\.trycloudflare\.com didn't answer from the internet; localhost\.run: https:\/\/abc123def\.lhr\.life didn't answer[^;]*; pinggy: https:\/\/rnxyz-1-2-3-4\.a\.free\.pinggy\.link didn't answer/);
+    assert.match(a.out(), /\/collab:join http:\/\//);
+  } finally {
+    a.p.kill();
+  }
+  const calls = await readFile(log, "utf8");
+  assert.match(calls, /ssh .*-R 80:localhost:\d+ nokey@localhost\.run/);
+  assert.match(calls, /ssh .*-p 443 -R 0:localhost:\d+ a\.pinggy\.io/);
+  assert.match(calls, /BatchMode=yes/);
+  // where an SSH service works, its link is the room's link
+  const b = await start(join(base, "b"), { COLLAB_TUNNEL: "localhost.run" });
+  try {
+    await waitFor(() => b.out().includes("Send this link"), "host is live", 30000);
+    assert.match(b.out(), /\/collab:join https:\/\/abc123def\.lhr\.life\/join\//);
+    assert.match(b.out(), /tunnel address changes every time/);
+  } finally {
+    b.p.kill();
   }
 });

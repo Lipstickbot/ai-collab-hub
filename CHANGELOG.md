@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.5 — 2026-12-11
+
+**Rooms open to the internet on more networks**
+- Some networks block Cloudflare's tunnel connections: the link is issued, but opens only Cloudflare's "Error 1033"
+  page. The room now checks that its link really answers from the internet, and if it doesn't, tries free SSH tunnel
+  services in turn (localhost.run, then Pinggy over port 443), using the SSH client built into Windows, macOS and
+  Linux. Only if none works does it stay on the local network, and it says why.
+- `COLLAB_TUNNEL=cloudflare,localhost.run,pinggy` picks and orders the services.
+
 ## 0.9.4 — 2026-12-11
 
 **Updates arrive by themselves**

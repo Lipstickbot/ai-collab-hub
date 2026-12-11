@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ai-collab-hub: share AI chats with your team",
   "short_name": "ai-collab-hub",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "description": "Share a ChatGPT, Claude or Gemini conversation with your ai-collab-hub room, so teammates and their AIs can continue where you stopped.",
   "icons": {
     "16": "icons/16.png",

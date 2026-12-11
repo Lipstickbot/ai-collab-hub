@@ -7,7 +7,7 @@ import { z } from "zod";
 import { HubClient, parseInvite } from "../client.js";
 import { findProjectRoot, loadConfig } from "../config.js";
 import { uniqueName } from "../setup.js";
-import { openRoom, roomSummary } from "../start.js";
+import { openRoom, roomSummary, TEMP_TUNNEL_HOST } from "../start.js";
 import { updateNote } from "../update-check.js";
 
 const text = (t: string, isError = false) => ({ content: [{ type: "text" as const, text: t }], isError });
@@ -88,7 +88,7 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
             `\n\nThe folder starts syncing with the room in a few seconds.` +
             (hosted
               ? `\nThe room's hub runs inside this AI session on this computer: it is reachable while this session is open.` +
-                (r.publicBase?.includes("trycloudflare.com")
+                (r.publicBase && TEMP_TUNNEL_HOST.test(new URL(r.publicBase).hostname)
                   ? ` Its address changes when the session restarts: then send friends the new link (they just /collab:join it again).`
                   : "")
               : "") +

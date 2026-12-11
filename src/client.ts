@@ -25,14 +25,14 @@ export async function createRoom(hub: string, name: string): Promise<{ id: strin
 
 /** fetch, with a plain explanation when the room's server can't be reached at all. */
 async function fetchOrExplain(url: URL, init: RequestInit): Promise<Response> {
-  const tunnel = /\.trycloudflare\.com$/i.test(url.hostname);
+  const tunnel = /\.(trycloudflare\.com|lhr\.life|pinggy\.(link|online))$/i.test(url.hostname);
   const explain = () =>
     new HubError(
       0,
       `can't reach the room's server at ${url.origin}: the computer hosting the room may be off, or the AI session that ` +
         `runs it closed. Files you change stay on disk and are shared when the room is back.` +
         (tunnel
-          ? ` This is a temporary internet link (trycloudflare.com): it changes when the room's owner restarts their AI ` +
+          ? ` This is a temporary internet link: it changes when the room's owner restarts their AI ` +
             `session. Ask them for the current link (they type /collab:start) and join with it: /collab:join <new link>.`
           : ""),
     );

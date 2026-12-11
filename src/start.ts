@@ -124,7 +124,7 @@ export async function roomSummary(root: string, publicBase: string | null): Prom
   if (publicBase && /\/\/(10|172\.(1[6-9]|2\d|3[01])|192\.168)\./.test(publicBase)) {
     out.push(``, `This link works for people on the same network. For friends anywhere: use a tunnel,`, `or host a hub online (see "Host a hub online" in the README).`);
   }
-  if (publicBase?.includes("trycloudflare.com")) {
+  if (publicBase && TEMP_TUNNEL_HOST.test(new URL(publicBase).hostname)) {
     out.push(``, `The tunnel address changes every time it restarts. For a permanent address, host a hub online.`);
   }
   return out;
@@ -264,21 +264,56 @@ async function hubAnswers(url: string, ms: number): Promise<boolean> {
     .catch(() => false);
 }
 
+/**
+ * Free services that give this computer a public https address, tried in order until one actually answers from the
+ * internet: some networks block Cloudflare's tunnel connections (port 7844) while plain SSH still works.
+ * COLLAB_TUNNEL=cloudflare,localhost.run,pinggy picks and orders them.
+ */
+const TUNNELS: Record<string, (port: number, say: (m: string) => void) => Promise<{ url: string; proc: ChildProcess }>> = {
+  cloudflare: (port, say) => startTunnel(port, say),
+  "localhost.run": (port, say) => startSshTunnel(port, say, "localhost.run"),
+  pinggy: (port, say) => startSshTunnel(port, say, "pinggy"),
+};
+
+/** Temporary public addresses: they change when the tunnel is reopened. */
+export const TEMP_TUNNEL_HOST = /\.(trycloudflare\.com|lhr\.life|pinggy\.(link|online))$/i;
+
 async function openTunnel(port: number, say: (m: string) => void, k: Keeper): Promise<string> {
-  const t = await startTunnel(port, say);
-  tunnelProcs.add(t.proc);
-  k.proc = t.proc;
-  t.proc.once("exit", () => {
-    tunnelProcs.delete(t.proc);
-    if (k.proc === t.proc) k.proc = undefined;
-  });
-  // Cloudflare needs a few seconds to route a new quick tunnel (error 530 until then): hand out the link once it works
-  const until = Date.now() + envMs("COLLAB_TUNNEL_WAIT_MS", 60_000);
-  let ok = false;
-  while (!(ok = await hubAnswers(t.url, 5000)) && Date.now() < until) await sleep(2000);
-  if (!ok && envMs("COLLAB_TUNNEL_WAIT_MS", 60_000) > 0) say(`The tunnel ${t.url} doesn't answer yet; it may need another minute.`);
-  k.current = t.url;
-  return t.url;
+  const order = (process.env.COLLAB_TUNNEL || "cloudflare,localhost.run,pinggy").split(",").map((x) => x.trim()).filter((x) => TUNNELS[x]);
+  const wait = envMs("COLLAB_TUNNEL_WAIT_MS", 30_000);
+  const problems: string[] = [];
+  for (const name of order) {
+    let t: { url: string; proc: ChildProcess };
+    try {
+      t = await TUNNELS[name](port, say);
+    } catch (e: any) {
+      problems.push(`${name}: ${String(e?.message ?? e).split("\n")[0]}`);
+      continue;
+    }
+    tunnelProcs.add(t.proc);
+    t.proc.once("exit", () => {
+      tunnelProcs.delete(t.proc);
+      if (k.proc === t.proc) k.proc = undefined;
+    });
+    // the address must work from the internet before anyone gets it (Cloudflare answers 530 / 1033 until it routes,
+    // and forever if this network blocks its tunnel connections)
+    let ok = wait <= 0;
+    const until = Date.now() + wait;
+    while (!ok && Date.now() < until) {
+      ok = await hubAnswers(t.url, 5000);
+      if (!ok) await sleep(1500);
+    }
+    if (ok) {
+      k.proc = t.proc;
+      k.current = t.url;
+      say(`Public link (${name}): ${t.url}`);
+      return t.url;
+    }
+    problems.push(`${name}: ${t.url} didn't answer from the internet`);
+    say(`${name} didn't work from this network; trying the next way.`);
+    t.proc.kill();
+  }
+  throw new Error(problems.join("; ") || "no tunnel service configured");
 }
 
 function watchTunnel(port: number, k: Keeper, say: (m: string) => void) {
@@ -342,8 +377,8 @@ async function publicAddress(
       say(`Tunnel not available (${why}); using the local network.`);
       notices.push(
         `The room couldn't get an address reachable from anywhere (${why}), so for now it works only for people on ` +
-          `the same network. It keeps trying in the background; ask for the link again later, or check that this ` +
-          `computer can reach github.com and trycloudflare.com.`,
+          `the same network. It keeps trying in the background; ask for the link again later. If it never works, this network ` +
+          `blocks these services (a VPN usually helps), or use a hub on a server.`,
       );
     }
   }
@@ -358,32 +393,65 @@ export function lanAddress(): string | null {
 }
 
 /** Public HTTPS address through a Cloudflare quick tunnel (no account needed; cloudflared is fetched if missing). */
-export async function startTunnel(port: number, say: (m: string) => void): Promise<{ url: string; proc: ChildProcess }> {
-  const bin = await ensureCloudflared(say);
+/** Start a program that prints its public address, and wait for the address. */
+function spawnForUrl(bin: string, args: string[], pattern: RegExp, label: string, ms = 45_000): Promise<{ url: string; proc: ChildProcess }> {
   return new Promise((ok, fail) => {
-    const proc = spawn(bin, ["tunnel", "--no-autoupdate", "--url", `http://localhost:${port}`], {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let seen = "";
     const timer = setTimeout(() => {
       proc.kill();
-      fail(new Error(`cloudflared did not report a tunnel address in 45 s:\n${seen.slice(-800)}`));
-    }, 45_000);
+      fail(new Error(`${label} did not report an address in ${Math.round(ms / 1000)} s: ${seen.trim().split("\n").pop() ?? ""}`));
+    }, ms);
     const onData = (d: Buffer) => {
       seen += d.toString();
-      const m = seen.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
+      const m = seen.match(pattern);
       if (m) {
         clearTimeout(timer);
-        say(`Public tunnel: ${m[0]}`);
         ok({ url: m[0], proc });
       }
     };
     proc.stdout!.on("data", onData);
     proc.stderr!.on("data", onData);
     proc.on("error", (e) => (clearTimeout(timer), fail(e)));
-    proc.on("exit", (c) => (clearTimeout(timer), fail(new Error(`cloudflared exited (${c}):\n${seen.slice(-800)}`))));
+    proc.on("exit", (c) => (clearTimeout(timer), fail(new Error(`${label} exited (${c}): ${seen.trim().split("\n").pop() ?? ""}`))));
   });
+}
+
+/** Public HTTPS address through a Cloudflare quick tunnel (no account needed; cloudflared is fetched if missing). */
+export async function startTunnel(port: number, say: (m: string) => void): Promise<{ url: string; proc: ChildProcess }> {
+  const bin = await ensureCloudflared(say);
+  return spawnForUrl(bin, ["tunnel", "--no-autoupdate", "--url", `http://localhost:${port}`], /https:\/\/[a-z0-9-]+\.trycloudflare\.com/, "cloudflared");
+}
+
+/** The SSH client (built into Windows 10+, macOS and Linux). */
+function sshProgram(): string | null {
+  const names = process.platform === "win32" ? ["ssh.exe"] : ["ssh"];
+  const dirs = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+  if (process.platform === "win32") dirs.push(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "OpenSSH"));
+  for (const d of dirs) for (const n of names) if (existsSync(join(d, n))) return join(d, n);
+  return null;
+}
+
+/** Public HTTPS address through a free SSH tunnel service (no account, nothing to install). */
+export async function startSshTunnel(port: number, _say: (m: string) => void, service: "localhost.run" | "pinggy") {
+  const ssh = sshProgram();
+  if (!ssh) throw new Error("no ssh program on this computer");
+  const home = process.env.COLLAB_HOME ?? join(homedir(), ".collab-hub");
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(home, { recursive: true });
+  const common = [
+    "-T",
+    "-o", "StrictHostKeyChecking=accept-new",
+    "-o", `UserKnownHostsFile=${join(home, "known_hosts")}`,
+    "-o", "BatchMode=yes",
+    "-o", "ConnectTimeout=15",
+    "-o", "ServerAliveInterval=30",
+    "-o", "ServerAliveCountMax=3",
+    "-o", "ExitOnForwardFailure=yes",
+  ];
+  return service === "localhost.run"
+    ? spawnForUrl(ssh, [...common, "-R", `80:localhost:${port}`, "nokey@localhost.run"], /https:\/\/[a-z0-9-]+\.lhr\.life/, "localhost.run", 30_000)
+    : spawnForUrl(ssh, [...common, "-p", "443", "-R", `0:localhost:${port}`, "a.pinggy.io"], /https:\/\/[a-z0-9.-]+\.pinggy\.(?:link|online)/i, "pinggy", 30_000);
 }
 
 function onPath(bin: string): boolean {

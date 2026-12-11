@@ -322,5 +322,5 @@ test("a temporary link whose room moved explains how to get the new one, not 'HT
   }
   // a trycloudflare address that doesn't resolve: how to get the current link
   const gone = new HubClient({ hub: "https://gone-link-test.invalid.trycloudflare.com", room: "r", key: "k", name: "Ann" });
-  await assert.rejects(gone.status(), /temporary internet link \(trycloudflare\.com\)[\s\S]*\/collab:join <new link>/);
+  await assert.rejects(gone.status(), /temporary internet link: it changes[\s\S]*\/collab:join <new link>/);
 });
