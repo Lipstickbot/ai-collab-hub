@@ -14,6 +14,7 @@ Invite link and request: $ARGUMENTS
    is on by default (pass `share_chat: false` only if the user said not to share).
    - If it says the folder already has files: ask the user whether to share them with the room (then call again
      with `merge_existing_files: true`) or to open a new, empty folder for this project.
-3. The project files arrive in this folder within a few seconds. Catch the user up: call `collab_memory_read`,
-   `collab_status`, `collab_chat_history` and `collab_updates`, and give a short briefing: what the project is, where it
-   stands, what was done most recently and by whom, and what they could pick up next.
+3. The project files arrive in this folder within a few seconds. The result ends with a full project briefing: explain
+   it to the user right away, in their language, completely and clearly: what the project is and its goal, what exists
+   (the files and what each is for), who is in the room and who did what most recently, decisions made, where things
+   stand and what is open, and how they can pick up. Then offer what to do next.

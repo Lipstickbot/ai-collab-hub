@@ -324,3 +324,24 @@ test("a temporary link whose room moved explains how to get the new one, not 'HT
   const gone = new HubClient({ hub: "https://gone-link-test.invalid.trycloudflare.com", room: "r", key: "k", name: "Ann" });
   await assert.rejects(gone.status(), /temporary internet link: it changes[\s\S]*\/collab:join <new link>/);
 });
+
+test("three-way merge: changes in different places combine; the same lines changed differently don't", async () => {
+  const { merge3 } = await import("../src/merge.js");
+  const base = "<h1>Hi</h1>\n<p>one</p>\n<p>two</p>\n<p>three</p>\n<footer>x</footer>\n";
+  const ann = base.replace("<h1>Hi</h1>", "<h1>Hello</h1>");
+  const bob = base.replace("<footer>x</footer>", "<footer>made by Bob</footer>\n<button>Click</button>");
+  assert.equal(merge3(base, ann, bob), "<h1>Hello</h1>\n<p>one</p>\n<p>two</p>\n<p>three</p>\n<footer>made by Bob</footer>\n<button>Click</button>\n");
+  assert.equal(merge3(base, bob, ann), merge3(base, ann, bob), "the order of the two people doesn't matter");
+  // both delete / insert in different places
+  assert.equal(merge3("a\nb\nc\nd\ne", "a\nc\nd\ne", "a\nb\nc\nd\nX\ne"), "a\nc\nd\nX\ne");
+  // the same change on both sides is no conflict
+  assert.equal(merge3("a\nb\nc", "a\nB\nc", "a\nB\nc"), "a\nB\nc");
+  // one side unchanged
+  assert.equal(merge3("a\nb", "a\nb", "a\nb\nc"), "a\nb\nc");
+  // the same line changed two ways: a real conflict
+  assert.equal(merge3("a\nb\nc", "a\nAnn\nc", "a\nBob\nc"), null);
+  // both add different lines at the same place: a conflict too (the order would be a guess)
+  assert.equal(merge3("a\nc", "a\nann\nc", "a\nbob\nc"), null);
+  // empty base (both created the file)
+  assert.equal(merge3("", "x", "y"), null);
+});

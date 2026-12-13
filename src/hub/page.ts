@@ -36,6 +36,15 @@ export function joinPage(room: string, baseUrl: string): string {
   table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #8882; }
   tr.file { cursor: pointer; } tr.file:hover { background: var(--soft); }
   #memory h3 { margin: 1.2rem 0 .3rem; font-size: 1rem; } #memory ul { margin: .2rem 0; }
+  .nb-who { display: flex; gap: .35rem; flex-wrap: wrap; margin: .25rem 0 .75rem; }
+  .nb-who button { font: inherit; font-size: 13px; padding: .2rem .7rem; border: 1px solid var(--b); border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+  .nb-who button[aria-pressed="true"] { border-color: var(--accent); background: var(--soft); font-weight: 600; }
+  .cell { display: grid; grid-template-columns: 4.5rem 1fr; gap: .5rem; margin: .35rem 0; }
+  .cell .n { font: 12px ui-monospace, monospace; opacity: .6; text-align: right; padding-top: .55rem; }
+  .cell .c { border: 1px solid var(--b); border-radius: 10px; padding: .5rem .75rem; white-space: pre-wrap; word-break: break-word; min-width: 0; }
+  .cell.in .c { background: var(--soft); } .cell.in .n { color: var(--accent); opacity: 1; }
+  .cell.note .c { border-style: dashed; font-size: 13px; }
+  .cell .c .meta { display: block; margin-bottom: .2rem; } .cell .c pre { margin: .4rem 0; }
   .people i { width: .5rem; height: .5rem; border-radius: 50%; display: inline-block; }
   .people span { display: inline-flex; align-items: center; gap: .4rem; margin: 0 .5rem .3rem 0; padding: .15rem .65rem; border: 1px solid var(--b); border-radius: 999px; font-size: 13px; }
 </style></head>
@@ -48,6 +57,7 @@ export function joinPage(room: string, baseUrl: string): string {
 <div class="people" id="people"></div>
 <nav role="tablist">
   <button role="tab" data-tab="activity" aria-selected="true">Activity</button>
+  <button role="tab" data-tab="chats">Conversations</button>
   <button role="tab" data-tab="memory">Project memory</button>
   <button role="tab" data-tab="files">Files</button>
   <button role="tab" data-tab="connect">Connect your AI</button>
@@ -58,6 +68,11 @@ export function joinPage(room: string, baseUrl: string): string {
   <form id="send"><input id="who" placeholder="your name" size="12" required><input id="msg" placeholder="message to the room" required><button class="act">Send</button></form>
 </section>
 
+<section class="panel" id="chats" hidden>
+  <p class="muted">What each person asked their AI and what it answered, in order, like a notebook. <a href="#" id="ipynb">Download as a notebook (.ipynb)</a></p>
+  <div class="nb-who" id="nbWho"></div>
+  <div id="nb"><p class="muted">Loading…</p></div>
+</section>
 <section class="panel" id="memory" hidden><p class="muted">Loading…</p></section>
 
 <section class="panel" id="files" hidden>
@@ -121,6 +136,9 @@ async function start() {
   if (me.role === "owner") { $("owner").hidden = false; loadInvites(); }
 
   for (const b of document.querySelectorAll("nav button")) b.onclick = () => show(b.dataset.tab);
+  const params = new URLSearchParams(location.search);
+  if (params.get("who")) nbWho = params.get("who");
+  if (params.get("tab")) show(params.get("tab"));
   people();
   setInterval(people, 30000);
   poll();
@@ -129,6 +147,7 @@ async function start() {
 function show(tab) {
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
   for (const p of document.querySelectorAll(".panel")) p.hidden = p.id !== tab;
+  if (tab === "chats") loadChats();
   if (tab === "memory") loadMemory();
   if (tab === "files") loadFiles();
 }
@@ -191,6 +210,62 @@ $("send").onsubmit = async (ev) => {
   await api("/messages", { method: "POST", body: JSON.stringify({ text: msg.value }) });
   msg.value = "";
 };
+
+// ---- conversations, as a notebook: "In" = what the person asked, "Out" = what their AI answered ----
+let nbWho = "";
+let nbEvents = [];
+// text with \\x60\\x60\\x60 code blocks shown as code, the rest with **bold** and \\x60code\\x60
+function block(text) {
+  const f = document.createDocumentFragment();
+  const parts = String(text).split(/\\x60\\x60\\x60[^\\n]*\\n?/);
+  parts.forEach((p, i) => { if (i % 2) f.append(el("pre", "", p.replace(/\\n$/, ""))); else if (p) f.append(rich(p)); });
+  return f;
+}
+async function loadChats() {
+  try {
+    nbEvents = await (await api("/chat?limit=500")).json();
+  } catch (e) { $("nb").textContent = "Couldn't load the conversations: " + e.message; return; }
+  const people = [...new Set(nbEvents.filter((e) => e.type !== "message").map((e) => e.author))];
+  if (nbWho && !people.includes(nbWho)) nbWho = "";
+  const bar = $("nbWho"); bar.replaceChildren();
+  for (const p of ["", ...people]) {
+    const b = el("button", "", p || "Everyone");
+    b.setAttribute("aria-pressed", String(p === nbWho));
+    b.onclick = () => { nbWho = p; loadChats(); };
+    bar.append(b);
+  }
+  renderChats();
+}
+function renderChats() {
+  const box = $("nb"); box.replaceChildren();
+  const list = nbEvents.filter((e) => !nbWho || e.author === nbWho);
+  if (!list.length) { box.append(el("p", "muted", nbWho ? nbWho + " hasn't shared a conversation yet." : "No conversations shared yet. They appear here when people work with their AI in the room (chat sharing on).")); return; }
+  let n = 0;
+  for (const e of list) {
+    const isIn = e.type === "chat_user";
+    if (isIn) n++;
+    const cell = el("div", "cell " + (isIn ? "in" : e.type === "chat_ai" ? "out" : "note"));
+    cell.append(el("div", "n", isIn ? "In [" + n + "]" : e.type === "chat_ai" ? "Out [" + n + "]" : "note"));
+    const c = el("div", "c");
+    const label = isIn ? e.author + " asked their AI" + (e.client ? " (" + e.client + ")" : "") : e.type === "chat_ai" ? e.author + "'s AI" + (e.client ? " (" + e.client + ")" : "") + " answered" : e.author + " wrote to the room";
+    c.append(el("span", "meta", label + " · " + when(e.ts)));
+    c.append(block(e.text || ""));
+    cell.append(c); box.append(cell);
+  }
+}
+$("ipynb").onclick = (ev) => {
+  ev.preventDefault();
+  const list = nbEvents.filter((e) => !nbWho || e.author === nbWho);
+  const md = (t) => String(t).split("\\n").map((l, i, a) => l + (i < a.length - 1 ? "\\n" : ""));
+  const cells = list.map((e) => ({ cell_type: "markdown", metadata: {}, source: md(
+    (e.type === "chat_user" ? "### " + e.author + " asked their AI" : e.type === "chat_ai" ? "**" + e.author + "'s AI answered**" : "_" + e.author + " wrote to the room_") +
+    "  \\n_" + when(e.ts) + "_\\n\\n" + (e.type === "chat_user" ? "> " + String(e.text || "").replace(/\\n/g, "\\n> ") : (e.text || ""))) }));
+  const nb = { nbformat: 4, nbformat_minor: 5, metadata: { title: (me.room.name || "room") + " conversations" }, cells };
+  const a = el("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(nb, null, 1)], { type: "application/x-ipynb+json" }));
+  a.download = ((me.room.name || "room") + (nbWho ? "-" + nbWho : "") + "-conversations").replace(/[^\\p{L}\\p{N}.-]+/gu, "_") + ".ipynb";
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+setInterval(() => { if (!$("chats").hidden) loadChats(); }, 15000);
 
 // ---- memory: a tiny markdown view (headings, bullets, paragraphs) ----
 async function loadMemory() {

@@ -18,7 +18,8 @@ export type CaptureSource = "claude-code" | "gemini" | "cursor" | "codex";
 export async function roomContext(cfg: ProjectConfig, opts: { memory: boolean }): Promise<string> {
   const api = new HubClient(cfg);
   const r = await buildContext(api, { reader: `${cfg.name}:agent`, memory: opts.memory ? "always" : "fresh", audience: "agent" });
-  return r.text;
+  const { conflictReminder } = await import("./conflicts.js");
+  return r.text + (await conflictReminder(cfg.root).catch(() => ""));
 }
 
 export async function shareEntries(cfg: ProjectConfig, client: string, entries: ChatEntry[]) {

@@ -59,7 +59,14 @@ In **Claude Code**, install the plugin and do everything from the chat:
 /collab:join <link>      → your friends, in their Claude Code (or Gemini CLI / Codex, below)
 /collab:connect chatgpt  → a link for a friend's ChatGPT or claude.ai in the browser, nothing to install
 /collab:connect codex    → sets up OpenAI Codex on this computer
+/collab:chats Bob        → read Bob's conversation with his AI, as a notebook
+/collab:merge            → combine two people's edits of the same lines into one version
 ```
+
+When you join, your AI explains the whole project first: who's in the room, the shared memory, the files, recent
+activity and what each person last asked their AI. If two people change the same file, different parts are merged
+automatically; if they changed the same lines, the AI combines both into one version (the best of each) instead of
+keeping two.
 
 No questions, no names to type: names come from each computer, and the room is reachable over the internet
 through a free temporary tunnel: Cloudflare, or an SSH tunnel service where Cloudflare's is blocked (add `--local` to keep
@@ -207,6 +214,8 @@ The easiest way in: everything happens in your AI chat, nothing to configure per
 | Join a friend's room | `/collab:join <link>` | `/collab:join <link>` |
 | What did the others do? | `/collab:catch-up` | `/collab:catch-up` |
 | Hand over this chat's context | `/collab:save` | `/collab:save` |
+| See a teammate's conversation | `/collab:chats Bob` | `/collab:chats Bob` |
+| Merge clashing edits | `/collab:merge` | `/collab:merge` |
 
 Or just say it: *"let's work on this with my friend"*, *"join this: <link>"*. Behind the commands are MCP tools
 (`collab_start_room`, `collab_join_room`, `collab_invite`, `collab_revoke`), so any MCP client can do the same.

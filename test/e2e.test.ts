@@ -139,7 +139,7 @@ test("a teammate on ChatGPT/claude.ai (remote MCP) sees updates and edits the pr
 
   const tools = (await mcp.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(tools, [
-    "collab_chat_history", "collab_delete_file", "collab_diff", "collab_list_files", "collab_log_chat",
+    "collab_briefing", "collab_chat_history", "collab_delete_file", "collab_diff", "collab_list_files", "collab_log_chat",
     "collab_memory_read", "collab_memory_update", "collab_read_file", "collab_send", "collab_status",
     "collab_unshare", "collab_updates", "collab_write_file",
   ]);
@@ -182,7 +182,35 @@ test("simultaneous edits never lose data: the room wins, the local version is ke
   const copies = (await readdir(join(dirA, "src"))).filter((f) => f.startsWith("app.ts.conflict-alice-"));
   assert.equal(copies.length, 1);
   assert.equal(await read(join(dirA, "src", copies[0])), "alice version\n");
-  assert.match(syncA.notices.join("\n"), /Conflict on src\/app.ts/);
+  assert.match(syncA.notices.join("\n"), /Conflict on src\/app.ts[\s\S]*collab_conflicts/);
+  // the AI is reminded at its next prompt, and gets both versions to merge
+  const { conflictReminder, conflictReport } = await import("../src/conflicts.js");
+  assert.match(await conflictReminder(dirA), /couldn't be merged automatically: src\/app\.ts \(other version: src\/app\.ts\.conflict-alice-\d{8}T\d{6}\)[\s\S]*collab_conflicts/);
+  const report = await conflictReport(dirA);
+  assert.match(report, /=== src\/app\.ts ===\nVersion in the room \(now in src\/app\.ts\):\nbob version\n[\s\S]*\(alice's, \d+ bytes\):\nalice version/);
+  // once merged and the copy deleted, nothing is left to do
+  await writeFile(join(dirA, "src", "app.ts"), "alice and bob version\n");
+  await rm(join(dirA, "src", copies[0]));
+  assert.equal(await conflictReminder(dirA), "");
+  assert.match(await conflictReport(dirA), /No unmerged edits/);
+});
+
+test("simultaneous edits to different parts of a file are merged: both people's changes are kept", async () => {
+  const start = "<h1>Hi</h1>\n<p>one</p>\n<p>two</p>\n<p>three</p>\n<footer>x</footer>\n";
+  await alice.writeFile("page.html", start, { baseVersion: 0 });
+  await waitFor(async () => (await read(join(dirA, "page.html"))) === start, "page reaches alice");
+  const cur = (await bob.readFile("page.html"))!;
+  await syncA.stop();
+  await writeFile(join(dirA, "page.html"), start.replace("<h1>Hi</h1>", "<h1>Hello</h1>"));
+  await bob.writeFile("page.html", start.replace("<footer>x</footer>", "<footer>by Bob</footer>"), { baseVersion: cur.version });
+  syncA = new FolderSync(alice, room.id, dirA, { rescanMs: 500, debounceMs: 50 });
+  await syncA.start();
+  await syncA.idle();
+  const both = "<h1>Hello</h1>\n<p>one</p>\n<p>two</p>\n<p>three</p>\n<footer>by Bob</footer>\n";
+  assert.equal(await read(join(dirA, "page.html")), both);
+  await waitFor(async () => (await bob.readFile("page.html"))?.content === both, "the merged page reaches the room");
+  assert.ok(!(await readdir(dirA)).some((f) => f.startsWith("page.html.conflict-")), "no conflict copy");
+  assert.match(syncA.notices.join("\n"), /Merged your changes to page\.html with bob's/);
 });
 
 test("the local stdio MCP server works (Claude Code / Gemini CLI / Cursor path)", async () => {
@@ -538,6 +566,7 @@ test("web chats get the room's news on demand, once per chat, without the hub ma
 
 test("the room page has the dashboard and the project downloads as a zip", async () => {
   const page = await (await fetch(`${hub.url}/join/${room.id}`)).text();
+  assert.match(page, /data-tab="chats">Conversations<[\s\S]*id="ipynb"/);
   for (const t of ["Activity", "Project memory", "Files", "Connect your AI", "Download the project (.zip)", "github:Lipstickbot/ai-collab-hub", "/plugin install collab@ai-collab-hub", "rel=\"icon\""]) assert.ok(page.includes(t), t);
   assert.ok(!page.includes(room.key), "the key is never in the page");
   new Function(page.split("<script>")[1].split("</script>")[0]); // the page's script parses (a stray newline or backtick breaks it)
@@ -667,6 +696,18 @@ test("the MCP server runs in a folder that isn't in a room yet, joins from the c
     assert.ok(!existsSync(join(d, ".collab", "config.json")), "nothing joined without confirmation");
     const ok = await mcp.callTool({ name: "collab_join_room", arguments: { invite_link: invite, share_chat: true, merge_existing_files: true } });
     assert.match(text(ok), /Joined room "test room" as Pia/);
+    // a full briefing comes with it: the memory, people, every file, recent activity and teammates' conversations
+    assert.match(text(ok), /PROJECT BRIEFING for room "test room"[\s\S]*Explain all of this to your user now[\s\S]*People \(\d+\): [\s\S]*PROJECT MEMORY[\s\S]*FILES \(\d+\):\n- [\s\S]*RECENT ACTIVITY/);
+    assert.match(text(await mcp.callTool({ name: "collab_briefing", arguments: {} })), /^PROJECT BRIEFING/);
+    // chat sharing can be switched from the chat
+    assert.match(text(await mcp.callTool({ name: "collab_chat_sharing", arguments: { on: false } })), /Chat sharing is off/);
+    assert.equal(loadConfig(d).shareChat, false);
+    assert.match(text(await mcp.callTool({ name: "collab_log_chat", arguments: { user_request: "x", ai_reply: "y" } })), /turned off/);
+    await mcp.callTool({ name: "collab_chat_sharing", arguments: { on: true } });
+    assert.equal(loadConfig(d).shareChat, true);
+    // the room page, opened on the conversations notebook
+    const page = text(await mcp.callTool({ name: "collab_room_page", arguments: { tab: "chats", person: "alice" } }));
+    assert.match(page, /\/join\/[^?\s]+\?tab=chats&who=alice#\S+/);
     // the same server now works for the room and syncs the folder
     assert.match(text(await mcp.callTool({ name: "collab_status", arguments: {} })), /you are "Pia"/);
     await waitFor(async () => existsSync(join(d, "PROJECT_MEMORY.md")), "room files arrive", 10000);
@@ -780,7 +821,7 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   assert.equal(execFileSync(process.execPath, [bundled, "--version"], { encoding: "utf8" }).trim(), pkg.version, "bundle is up to date (npm run build)");
   execFileSync("sh", ["-n", launcher]);
   assert.equal(execFileSync(launcher, ["--version"], { encoding: "utf8" }).trim(), pkg.version, "the launcher finds Node and runs the CLI");
-  for (const c of ["start", "join", "invite", "catch-up", "save", "connect"]) {
+  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats"]) {
     assert.ok(existsSync(join(root, "plugin", "skills", c, "SKILL.md")), c);
     assert.match(await readFile(join(root, "commands", "collab", `${c}.toml`), "utf8"), /^description = .+\nprompt = """\n[\s\S]+"""\n$/);
   }

@@ -3,8 +3,9 @@
 // Local edits (by you or your AI) are uploaded within a fraction of a second; teammates' edits are
 // written to disk as soon as the hub announces them. Every file carries a version number; uploads
 // say which version they were based on, so concurrent edits are detected instead of lost.
-// On a conflict the room's version wins on disk and your copy is kept next to it as
-// "<file>.conflict-<you>-<time>", so nothing is ever silently overwritten.
+// When two people changed a file from the same version, changes in different places are merged (three-way,
+// like git). When both changed the same lines, the room's version wins on disk and your copy is kept next to it
+// as "<file>.conflict-<you>-<time>", so nothing is ever silently overwritten; your AI then merges the two.
 import { watch, type FSWatcher } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
@@ -12,6 +13,7 @@ import type { HubEvent, RoomApi } from "./api.js";
 import { ConflictError, HubError, MAX_FILE_BYTES, sha256 } from "./api.js";
 import { findSecretsInFile } from "./redact.js";
 import { Ignore } from "./ignore.js";
+import { merge3 } from "./merge.js";
 
 interface Entry { version: number; sha: string }
 interface StateFile { room: string; cursor: number; files: Record<string, Entry> }
@@ -173,16 +175,30 @@ export class FolderSync {
     const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
     const copy = conflictName(rel, this.api.me, stamp);
     await rename(this.abs(rel), this.abs(copy)).catch(() => {});
-    const note = `Conflict on ${rel} (${why}): the room's version is now in ${rel}; your local version was saved as ${copy}. Merge them and delete the copy.`;
+    const note = `Conflict on ${rel} (${why}): the room's version is now in ${rel}; your local version was saved as ${copy}. Call collab_conflicts and merge the two into one version (the best of both), then delete the copy.`;
     this.notices.push(note);
     this.log(note);
   }
 
-  private async download(rel: string, local: { sha: string } | null) {
+  private async download(rel: string, local: { sha: string } | null, depth = 0) {
     const f = await this.api.readFile(rel);
     if (!f) return;
     const known = this.state.files[rel];
     if (local && local.sha !== f.sha && (!known || local.sha !== known.sha)) {
+      // both changed it: combine the two when they touched different parts, like git does
+      if (known && depth < 3) {
+        const mine = await this.readLocal(rel);
+        const base = mine ? await this.api.readFile(rel, known.version).catch(() => null) : null;
+        const merged = mine && base ? merge3(base.content, mine.content, f.content) : null;
+        if (mine && merged !== null) {
+          await this.writeLocal(rel, merged, { version: f.version, sha: f.sha });
+          const note = `Merged your changes to ${rel} with ${f.updatedBy}'s (you edited different parts): both are kept.`;
+          this.notices.push(note);
+          this.log(note);
+          if (merged !== f.content) await this.upload(rel, { content: merged, sha: sha256(merged) }, depth + 1);
+          return;
+        }
+      }
       await this.keepLocalCopy(rel, `changed both locally and by ${f.updatedBy}`);
     }
     await this.writeLocal(rel, f.content, { version: f.version, sha: f.sha });
@@ -196,7 +212,7 @@ export class FolderSync {
     this.log(why);
   }
 
-  private async upload(rel: string, local: { content: string; sha: string }) {
+  private async upload(rel: string, local: { content: string; sha: string }, depth = 0) {
     const found = findSecretsInFile(local.content, this.opts.secrets);
     if (found.length) {
       return this.holdBack(
@@ -215,8 +231,8 @@ export class FolderSync {
     } catch (e) {
       if (e instanceof HubError && e.status === 422) return this.holdBack(rel, local.sha, `Not shared: ${e.message}`);
       if (!(e instanceof ConflictError)) throw e;
-      // someone else changed it first: take theirs, keep ours aside
-      await this.download(rel, local);
+      // someone else changed it first: merge, or take theirs and keep ours aside
+      await this.download(rel, local, depth);
     }
   }
 

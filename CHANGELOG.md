@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.6 — 2026-12-13
+
+**Joining explains the project**
+- Joining a room ends with a full briefing that your AI explains to you right away: who is in the room, the shared
+  project memory, every file, recent activity and what each person last asked their AI. `collab_briefing` repeats it.
+
+**Read a teammate's conversation as a notebook**
+- The room page has a "Conversations" tab: each person's requests and their AI's full answers as notebook cells
+  (In [n] / Out [n]), filterable by person, with a Jupyter `.ipynb` download.
+- `/collab:chats [name]` shows it in your chat; `collab_room_page` gives a link straight to a tab or a person.
+- `collab_chat_sharing` turns sharing this chat on or off ("share my conversation in collab").
+
+**Two people, one version**
+- When two people edit the same file at once, edits to different parts are now merged line by line (three-way merge)
+  and both are kept, with no copies.
+- When they edited the same lines, the AI is told right away and combines the two into one version that keeps the best
+  of both (`/collab:merge`, `collab_conflicts`), then deletes the aside copy.
+
 ## 0.9.5 — 2026-12-11
 
 **Rooms open to the internet on more networks**

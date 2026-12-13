@@ -2,6 +2,7 @@
 // Only the local (stdio) server has them: they act on this computer's folder. They are what /collab:start,
 // /collab:join and /collab:invite (Claude Code plugin, Gemini CLI extension) use, so nobody needs a terminal.
 import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { HubClient, parseInvite } from "../client.js";
@@ -9,6 +10,7 @@ import { findProjectRoot, loadConfig } from "../config.js";
 import { uniqueName } from "../setup.js";
 import { openRoom, roomSummary, TEMP_TUNNEL_HOST } from "../start.js";
 import { updateNote } from "../update-check.js";
+import { projectBriefing } from "./tools.js";
 
 const text = (t: string, isError = false) => ({ content: [{ type: "text" as const, text: t }], isError });
 
@@ -148,7 +150,7 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
         return text(
           `${rejoin ? "Reconnected to" : "Joined"} room "${st.room.name}" as ${cfg.name}. ${st.fileCount} shared files, people: ${st.members.map((m) => m.name).filter((n) => n !== "hub").join(", ")}.\n` +
             `Chat sharing is ${cfg.shareChat ? "on" : "off"}. The project files arrive in this folder within a few seconds.\n` +
-            `Next: call collab_memory_read and collab_updates and brief the user on the project.` +
+            `\n\n` + (await projectBriefing(new HubClient(cfg)).catch(() => "Next: call collab_briefing and brief the user on the project.")) +
             updateNote(),
         );
       } catch (e: any) {
@@ -181,6 +183,68 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
       } catch (e: any) {
         return text(String(e?.message ?? e), true);
       }
+    },
+  );
+
+  server.registerTool(
+    "collab_chat_sharing",
+    {
+      title: "Turn sharing this conversation on or off",
+      description:
+        "Turn on or off whether the user's conversation with you is shared with the room (teammates then see what they " +
+        "asked and what you answered; secrets are masked, messages with #private never shared). Use when the user asks.",
+      inputSchema: { on: z.boolean().describe("true: share; false: stop sharing") },
+    },
+    async ({ on }) => {
+      const cfg = connected();
+      if (!cfg) return text("This folder isn't in a room yet.", true);
+      const { updateJson } = await import("../config.js");
+      await updateJson(join(cfg.root, ".collab", "config.json"), (d) => void (d.shareChat = on));
+      await ctx.reconnect?.();
+      return text(
+        on
+          ? "Chat sharing is on: from now on this conversation is shared with the room (secrets masked; start a message with #private to keep it out)."
+          : "Chat sharing is off: this conversation stays here. Files and messages are still shared.",
+      );
+    },
+  );
+
+  server.registerTool(
+    "collab_room_page",
+    {
+      title: "Link to the room's page",
+      description:
+        "A link the user opens in their browser to see the room: live activity, everyone's conversations with their AIs " +
+        "as a notebook (what each person asked and what their AI answered; downloadable as .ipynb), the project memory and files.",
+      inputSchema: {
+        tab: z.enum(["activity", "chats", "memory", "files"]).optional().describe("Which part to open (chats = the conversations notebook)"),
+        person: z.string().optional().describe("With tab=chats: show only this person's conversation"),
+      },
+    },
+    async ({ tab, person }) => {
+      const cfg = connected();
+      if (!cfg) return text("This folder isn't in a room yet: start one with collab_start_room.", true);
+      const q = new URLSearchParams();
+      if (tab) q.set("tab", tab);
+      if (person) q.set("who", person);
+      const url = `${cfg.hub.replace(/\/+$/, "")}/join/${cfg.room}${q.size ? `?${q}` : ""}#${cfg.key}`;
+      return text(`Room page (the link contains your key: don't post it publicly):\n${url}`);
+    },
+  );
+
+  server.registerTool(
+    "collab_conflicts",
+    {
+      title: "Merge edits that collided",
+      description:
+        "List files that two people changed in the same place at the same time, with both versions, so you can merge " +
+        "them into one version that keeps the best of both. Call it when told there is a conflict (a <file>.conflict-<name>-<time> copy).",
+      inputSchema: {},
+    },
+    async () => {
+      const root = findProjectRoot(ctx.dir) ?? ctx.dir;
+      const { conflictReport } = await import("../conflicts.js");
+      return text(await conflictReport(root));
     },
   );
 
