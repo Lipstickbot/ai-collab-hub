@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.7 — 2026-12-13
+
+**Admins: manage the team**
+- One team link for everyone: `/collab:start` now gives a team link instead of the owner's own key. Each person who
+  joins with it gets their own access under their own name (made unique), so they can be removed one by one. Rejoining
+  the same folder with it (after the address changed) keeps the same name and access.
+- Roles: the owner (created the room) manages everything; admins invite people, remove members and replace the team
+  link; members work on the project. The owner makes admins and takes the role back; an admin can step down.
+- Removing someone who came in with the team link also replaces the link, so they can't simply join again (people
+  already in keep their access).
+- `/collab:team` ("make Masha an admin", "remove Petya", "new link") and the tools `collab_team`, `collab_make_admin`,
+  `collab_team_link`; `collab_invite` and `collab_revoke` now work for admins too.
+- The room page has a "Team" tab: people and roles, the team link, and buttons to make admins and remove people.
+
 ## 0.9.6 — 2026-12-13
 
 **Joining explains the project**

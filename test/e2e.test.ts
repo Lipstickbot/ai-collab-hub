@@ -12,6 +12,7 @@ import { startHub } from "../src/hub/server.js";
 import { HubClient, createRoom, makeInvite, parseInvite } from "../src/client.js";
 import { FolderSync } from "../src/sync.js";
 import { loadConfig, saveConfig } from "../src/config.js";
+import { joinFolder as joinFolderFn } from "../src/setup.js";
 import { ConflictError } from "../src/api.js";
 
 // the built CLI starts much faster than running TypeScript through tsx (`npm test` builds first)
@@ -519,14 +520,14 @@ test("personal invites: fixed name, owner-only management, revocation; rotating 
   assert.ok(Array.isArray(taken) && !taken.includes("hub"), "names in use come with whoami, without the hub itself");
   assert.equal((await dana.send("hello")).author, "Dana");
   // and can't hand out access
-  await assert.rejects(dana.invite("Eve"), /only the room owner/);
-  await assert.rejects(dana.rotateKey(), /only the room owner/);
+  await assert.rejects(dana.invite("Eve"), /only the room's owner or an admin/);
+  await assert.rejects(dana.rotateKey(), /only the room's owner/);
   assert.deepEqual((await owner.invites()).map((i) => [i.name, i.active]), [["Dana", 1]]);
 
   assert.equal((await owner.revoke("Dana")).revoked, 1);
-  await assert.rejects(dana.status(), /your invite to this room was revoked by the room's owner/);
+  await assert.rejects(dana.status(), /your access to this room was removed by the room's owner or an admin/);
   assert.equal((await owner.invites())[0].active, 0);
-  assert.match((await owner.chatHistory()).pop()!.text!, /access of Dana to this room was revoked/);
+  assert.match((await owner.chatHistory()).pop()!.text!, /Dana was removed from this room/);
   // the remote MCP endpoint refuses the revoked token too
   const res = await fetch(`${hub.url}/mcp/${r.id}/${inv.key}?name=x`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   assert.equal(res.status, 401);
@@ -536,6 +537,77 @@ test("personal invites: fixed name, owner-only management, revocation; rotating 
   await assert.rejects(owner.status(), /invalid room key/, "the old shared link stops working");
   assert.equal((await new HubClient({ hub: hub.url, room: r.id, key: newKey, name: "owner" }).whoami()).role, "owner");
   assert.equal((await frank.whoami()).name, "Frank", "personal invites survive a key rotation");
+});
+
+test("team: one team link gives each person their own access; the owner makes admins, who manage people", async () => {
+  const r = await createRoom(hub.url, "team room");
+  const owner = new HubClient({ hub: hub.url, room: r.id, key: r.key, name: "Olga" });
+  await owner.join();
+  const teamLink = await owner.teamLink();
+  assert.equal(await owner.teamLink(), teamLink, "the team link stays the same until replaced");
+  const t = parseInvite(teamLink).key;
+  assert.match(t, /^t_/);
+
+  // joining with the team link: each person trades it for their own access, names kept unique
+  const joinWith = async (link: string, name: string) => {
+    const d = join(tmp, `team-${name}-${Math.random().toString(36).slice(2, 7)}`);
+    await mkdir(d, { recursive: true });
+    const res = await joinFolderFn(link, { name, dir: d, shareChat: false, say: () => {} });
+    return { d, res, cfg: loadConfig(d) };
+  };
+  const p1 = await joinWith(teamLink, "Pavel");
+  assert.equal(p1.res.name, "Pavel");
+  assert.equal(p1.res.role, "member");
+  assert.match(p1.cfg.key, /^m_/, "the folder keeps its own access, not the team link");
+  const p2 = await joinWith(teamLink, "Pavel");
+  assert.equal(p2.res.name, "Pavel 2", "a second Pavel gets a free name");
+  const pavel = new HubClient(p1.cfg);
+  const pavel2 = new HubClient(p2.cfg);
+  // rejoining the same folder with the team link (say, a new address) keeps that access and name
+  const again = await joinFolderFn(teamLink, { dir: p1.d, shareChat: false, say: () => {} });
+  assert.equal(again.name, "Pavel");
+  assert.equal(loadConfig(p1.d).key, p1.cfg.key);
+
+  // members can't manage anyone
+  await assert.rejects(pavel.setAdmin("Pavel 2", true), /only the room's owner or an admin/);
+  await assert.rejects(pavel.revoke("Pavel 2"), /only the room's owner or an admin/);
+  await assert.rejects(pavel.teamLink(), /only the room's owner or an admin/);
+
+  // the owner makes Pavel an admin; everyone sees it, and the team list shows the roles
+  assert.deepEqual(await owner.setAdmin("Pavel", true), { name: "Pavel", admin: true });
+  assert.equal((await pavel.whoami()).role, "admin");
+  assert.match((await owner.chatHistory()).pop()!.text!, /Pavel is now an admin/);
+  const team = await pavel2.team();
+  assert.deepEqual(team.people.map((p) => [p.name, p.role]), [["Olga", "owner"], ["Pavel", "admin"], ["Pavel 2", "member"]]);
+  assert.equal(team.you.role, "member");
+
+  // the admin invites, sees the team link, and removes a member; since that member came with the team link, it is replaced
+  assert.equal(await pavel.teamLink(), teamLink);
+  const zoe = new HubClient({ hub: hub.url, room: r.id, key: parseInvite((await pavel.invite("Zoe")).invite).key, name: "x" });
+  assert.equal((await zoe.whoami()).name, "Zoe");
+  const gone = await pavel.revoke("Pavel 2");
+  assert.equal(gone.revoked, 1);
+  assert.ok(gone.teamLink && gone.teamLink !== teamLink, "the team link the removed person holds is replaced");
+  await assert.rejects(pavel2.status(), /access to this room was removed/);
+  await assert.rejects(new HubClient({ ...parseInvite(teamLink), name: "x" }).whoami(), /invalid room key/, "the old team link no longer lets anyone in");
+  assert.equal((await zoe.whoami()).name, "Zoe", "people already in keep their access");
+  // removing Zoe (personal invite) leaves the team link alone
+  assert.equal((await pavel.revoke("Zoe")).teamLink, null);
+
+  // an admin can't remove another admin or take away their role: that's the owner's
+  await owner.setAdmin("Pavel 2", true).then(
+    () => assert.fail("Pavel 2 was removed"),
+    (e) => assert.match(String(e), /has no personal access/),
+  );
+  const p3 = await joinWith(gone.teamLink!, "Nina");
+  await pavel.setAdmin("Nina", true);
+  await assert.rejects(pavel.revoke("Nina"), /only the room's owner can remove an admin/);
+  await assert.rejects(pavel.setAdmin("Nina", false), /only the room's owner can take away/);
+  assert.equal((await owner.setAdmin("Nina", false)).admin, false);
+  assert.equal((await new HubClient(p3.cfg).whoami()).role, "member");
+  // an admin can step down
+  assert.equal((await pavel.setAdmin("Pavel", false)).admin, false);
+  assert.equal((await pavel.whoami()).role, "member");
 });
 
 test("web chats get the room's news on demand, once per chat, without the hub marking it read on a peek", async () => {
@@ -567,6 +639,7 @@ test("web chats get the room's news on demand, once per chat, without the hub ma
 test("the room page has the dashboard and the project downloads as a zip", async () => {
   const page = await (await fetch(`${hub.url}/join/${room.id}`)).text();
   assert.match(page, /data-tab="chats">Conversations<[\s\S]*id="ipynb"/);
+  assert.match(page, /data-tab="team">Team<[\s\S]*id="teamTable"/);
   for (const t of ["Activity", "Project memory", "Files", "Connect your AI", "Download the project (.zip)", "github:Lipstickbot/ai-collab-hub", "/plugin install collab@ai-collab-hub", "rel=\"icon\""]) assert.ok(page.includes(t), t);
   assert.ok(!page.includes(room.key), "the key is never in the page");
   new Function(page.split("<script>")[1].split("</script>")[0]); // the page's script parses (a stray newline or backtick breaks it)
@@ -720,7 +793,7 @@ test("the MCP server runs in a folder that isn't in a room yet, joins from the c
     // the owner revokes Pia: the tools say so plainly, and a new link for the same room reconnects the same folder
     await owner.revoke("Pia");
     const gone = await mcp.callTool({ name: "collab_status", arguments: {} });
-    assert.ok(gone.isError && /revoked by the room's owner/.test(text(gone)), text(gone));
+    assert.ok(gone.isError && /access to this room was removed/.test(text(gone)), text(gone));
     const again = await owner.invite("Pia");
     const back = await mcp.callTool({ name: "collab_join_room", arguments: { invite_link: again.invite, share_chat: true } });
     assert.match(text(back), /Reconnected to room "test room" as Pia/, text(back));
@@ -821,7 +894,7 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   assert.equal(execFileSync(process.execPath, [bundled, "--version"], { encoding: "utf8" }).trim(), pkg.version, "bundle is up to date (npm run build)");
   execFileSync("sh", ["-n", launcher]);
   assert.equal(execFileSync(launcher, ["--version"], { encoding: "utf8" }).trim(), pkg.version, "the launcher finds Node and runs the CLI");
-  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats"]) {
+  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats", "team"]) {
     assert.ok(existsSync(join(root, "plugin", "skills", c, "SKILL.md")), c);
     assert.match(await readFile(join(root, "commands", "collab", `${c}.toml`), "utf8"), /^description = .+\nprompt = """\n[\s\S]+"""\n$/);
   }

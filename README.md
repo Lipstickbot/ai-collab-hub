@@ -61,7 +61,11 @@ In **Claude Code**, install the plugin and do everything from the chat:
 /collab:connect codex    → sets up OpenAI Codex on this computer
 /collab:chats Bob        → read Bob's conversation with his AI, as a notebook
 /collab:merge            → combine two people's edits of the same lines into one version
+/collab:team             → who's in, roles; "make Bob an admin", "remove Bob", "new link"
 ```
+
+The link from `/collab:start` is a team link: everyone who joins with it appears under their own name. You (the owner)
+can make people admins, who can then invite and remove people too; removing someone takes their access away at once.
 
 When you join, your AI explains the whole project first: who's in the room, the shared memory, the files, recent
 activity and what each person last asked their AI. If two people change the same file, different parts are merged
@@ -216,6 +220,7 @@ The easiest way in: everything happens in your AI chat, nothing to configure per
 | Hand over this chat's context | `/collab:save` | `/collab:save` |
 | See a teammate's conversation | `/collab:chats Bob` | `/collab:chats Bob` |
 | Merge clashing edits | `/collab:merge` | `/collab:merge` |
+| Admins, remove someone | `/collab:team` | `/collab:team` |
 
 Or just say it: *"let's work on this with my friend"*, *"join this: <link>"*. Behind the commands are MCP tools
 (`collab_start_room`, `collab_join_room`, `collab_invite`, `collab_revoke`), so any MCP client can do the same.

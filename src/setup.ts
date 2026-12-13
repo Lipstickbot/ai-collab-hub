@@ -10,7 +10,7 @@ export interface JoinResult {
   root: string;
   name: string;
   shareChat: boolean;
-  role: "owner" | "member";
+  role: "owner" | "admin" | "member" | "guest";
   roomName: string;
   fileCount: number;
   members: string[];
@@ -40,7 +40,7 @@ export async function joinFolder(
   const who = await guest.whoami();
   // a personal invite fixes the name; with the shared room link it's the name given, else one from this computer
   // (git user.name or the login name), made unique in the room: nobody has to type anything
-  let name = who.name ?? o.name;
+  let name: string = who.name ?? o.name ?? "";
   if (!name?.trim()) {
     const taken = new Set((who.taken ?? []).map((n) => n.toLowerCase()));
     name = uniqueName(defaultName(), taken);
@@ -54,7 +54,26 @@ export async function joinFolder(
     );
     if (a !== null) shareChat = !/^n/i.test(a.trim());
   }
-  const conn = { ...inv, name: name.trim(), shareChat };
+  let key = inv.key;
+  name = name.trim();
+  // back in the same room with the team link (say, after its address changed): keep the access this folder already has
+  let kept = false;
+  if (who.role === "guest" && prev?.room === inv.room && typeof prev.key === "string" && prev.key !== inv.key) {
+    const mine = await new HubClient({ ...inv, key: prev.key, name: prev.name ?? name, client: o.client ?? "cli" }).whoami().catch(() => null);
+    if (mine) {
+      key = prev.key;
+      name = (mine.name ?? prev.name ?? name).trim();
+      kept = true;
+    }
+  }
+  if (who.role === "guest" && !kept) {
+    // the team link: trade it for this person's own access, so the owner and admins can manage them one by one
+    const mine = await guest.joinSelf(name);
+    key = mine.token;
+    if (mine.name !== name) say(`("${name}" is taken in this room, so you appear as ${mine.name})`);
+    name = mine.name;
+  }
+  const conn = { ...inv, key, name, shareChat };
   const api = new HubClient({ hub: conn.hub, room: conn.room, key: conn.key, name: conn.name, client: o.client ?? "cli" });
   const st = await api.status();
   await saveConfig(root, conn);
@@ -67,7 +86,7 @@ export async function joinFolder(
           `continue where you stopped (obvious secrets are masked). Turn it off any time: collab-hub chat off\n`
       : `Chat sharing is OFF. Turn it on with: collab-hub chat on\n`,
   );
-  return { root, name: conn.name, shareChat, role: who.role, roomName: st.room.name, fileCount: st.fileCount, members: st.members.map((m) => m.name) };
+  return { root, name: conn.name, shareChat, role: who.role === "guest" ? "member" : who.role, roomName: st.room.name, fileCount: st.fileCount, members: st.members.map((m) => m.name) };
 }
 
 /** Ask on the terminal; null when there is no terminal. */

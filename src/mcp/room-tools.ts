@@ -166,7 +166,8 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
       title: "Invite someone to the room",
       description:
         "Create a personal invite link for one person (they always appear under this name, and it can be revoked). " +
-        "Only the room's owner can. Give the link to the user to send to that person only.",
+        "The room's owner and admins can. Give the link to the user to send to that person only. (For several people, " +
+        "the team link from collab_team does the same: each gets their own access.)",
       inputSchema: { name: z.string().min(1).max(64).describe("The person's name") },
     },
     async ({ name }) => {
@@ -297,7 +298,7 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
       description:
         "Make a link that a friend pastes into ChatGPT or claude.ai (as a custom connector / MCP server), so their AI in the " +
         "browser can read and edit the shared project files, read the project memory and the team's chats, and post updates, " +
-        "with nothing to install. It's a personal link: it can be revoked with collab_revoke. Only the room's owner can make one. " +
+        "with nothing to install. It's a personal link: it can be revoked with collab_revoke. Only the room's owner or an admin can make one. " +
         "Gemini in the browser can't add connectors: for it, use the browser extension.",
       inputSchema: {
         ai: z.enum(["chatgpt", "claude_ai"]).describe("Which web AI the friend uses"),
@@ -342,18 +343,122 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
     "collab_revoke",
     {
       title: "Remove someone from the room",
-      description: "Revoke every personal invite of a person: they lose access at once. Only the room's owner can.",
+      description:
+        "Remove a person from the room: they lose access at once. The room's owner and admins can (only the owner can " +
+        "remove an admin). Use when the user asks to remove, kick or ban someone.",
       inputSchema: { name: z.string().min(1).max(64) },
     },
     async ({ name }) => {
       const cfg = connected();
       if (!cfg) return text("This folder isn't in a room.", true);
       try {
-        const { revoked } = await new HubClient(cfg).revoke(name);
+        const { revoked, teamLink } = await new HubClient(cfg).revoke(name, cfg.publicHub);
+        if (!revoked) {
+          return text(
+            `${name} has no access of their own to remove (collab_team shows everyone). If they joined with the owner's ` +
+              `own room link, only replacing the room key stops them: "collab-hub rotate-key" (then everyone needs the new link).`,
+          );
+        }
         return text(
-          revoked
-            ? `${name} can no longer read or write the room. If they also had the shared room link, run "collab-hub rotate-key".`
-            : `${name} has no active personal invite.`,
+          `${name} was removed: they can no longer read or write the room.` +
+            (teamLink
+              ? `\n\nThey had come in with the team link, so it was replaced (the old one no longer lets anyone in; people ` +
+                `already in keep their access). New team link for future invites:\n${teamLink}`
+              : ""),
+        );
+      } catch (e: any) {
+        return text(String(e?.message ?? e), true);
+      }
+    },
+  );
+
+  const roleLabel = { owner: "owner", admin: "admin", member: "member", removed: "removed", link: "joined with the owner's link" } as const;
+
+  server.registerTool(
+    "collab_team",
+    {
+      title: "Show and manage the team",
+      description:
+        "Who is in the room and their role (owner, admins, members), what the user may do, and, for the owner and admins, " +
+        "the team link to invite people with. Use when the user asks who is in the team, or wants to manage it " +
+        "(then use collab_make_admin, collab_revoke, collab_invite, collab_team_link).",
+      inputSchema: {},
+    },
+    async () => {
+      const cfg = connected();
+      if (!cfg) return text("This folder isn't in a room yet: start one with collab_start_room.", true);
+      try {
+        const api = new HubClient(cfg);
+        const { you, people } = await api.team();
+        const manager = you.role === "owner" || you.role === "admin";
+        const lines = [
+          `Team of this room (you are ${cfg.name}, ${you.role === "guest" ? "joined with the team link" : you.role}):`,
+          ...people.map((p) => `- ${p.name}: ${roleLabel[p.role]}${p.lastSeen ? `, last active ${p.lastSeen.slice(0, 16).replace("T", " ")} UTC` : ""}`),
+          ``,
+        ];
+        if (manager) {
+          const link = await api.teamLink({ publicHub: cfg.publicHub }).catch(() => null);
+          if (link) lines.push(`Team link (everyone who joins with it gets their own access you can remove):`, link, ``);
+          lines.push(
+            `What ${you.role === "owner" ? "the owner" : "an admin"} can do: invite (team link above, or a personal link with ` +
+              `collab_invite), make someone an admin or take it back (collab_make_admin${you.role === "admin" ? "; taking it back is up to the owner" : ""}), ` +
+              `remove someone (collab_revoke${you.role === "admin" ? "; not other admins" : ""}), replace the team link (collab_team_link reset).`,
+          );
+        } else {
+          lines.push(`Only the owner and admins manage the team: to invite or remove someone, ask one of them (or ask the owner to make you an admin).`);
+        }
+        return text(lines.join("\n"));
+      } catch (e: any) {
+        return text(String(e?.message ?? e), true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "collab_make_admin",
+    {
+      title: "Make someone an admin (or take it back)",
+      description:
+        "Make a person an admin of the room: admins can invite people, remove members and replace the team link. The owner " +
+        "and admins can make admins; only the owner can take the role away (admins can give up their own). Use when the user asks.",
+      inputSchema: {
+        name: z.string().min(1).max(64).describe("The person's name, as collab_team shows it"),
+        admin: z.boolean().optional().describe("false: take the admin role away (default true)"),
+      },
+    },
+    async ({ name, admin }) => {
+      const cfg = connected();
+      if (!cfg) return text("This folder isn't in a room.", true);
+      try {
+        const r = await new HubClient(cfg).setAdmin(name, admin ?? true);
+        return text(
+          r.admin
+            ? `${r.name} is now an admin: they can invite people, remove members and replace the team link. Everyone in the room sees it in the feed.`
+            : `${r.name} is no longer an admin.`,
+        );
+      } catch (e: any) {
+        return text(String(e?.message ?? e), true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "collab_team_link",
+    {
+      title: "The team link",
+      description:
+        "Get the room's team link (to invite people: each one who joins with it gets their own access), or replace it " +
+        "with reset: true so the old one stops letting new people in (people already in keep their access). Owner and admins.",
+      inputSchema: { reset: z.boolean().optional() },
+    },
+    async ({ reset }) => {
+      const cfg = connected();
+      if (!cfg) return text("This folder isn't in a room.", true);
+      try {
+        const link = await new HubClient(cfg).teamLink({ reset: !!reset, publicHub: cfg.publicHub });
+        return text(
+          (reset ? `The team link was replaced; the old one no longer lets anyone in.\n\n` : "") +
+            `Team link (send it to the people you want in; they type /collab:join <link>):\n${link}`,
         );
       } catch (e: any) {
         return text(String(e?.message ?? e), true);

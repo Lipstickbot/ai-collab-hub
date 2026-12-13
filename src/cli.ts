@@ -169,9 +169,10 @@ async function main() {
       const cfg = loadConfig(o.dir);
       const who = args.join(" ").trim();
       if (!who) throw new Error("usage: collab-hub revoke <name>");
-      const { revoked } = await new HubClient(cfg).revoke(who);
-      console.log(revoked ? `Revoked ${revoked} personal invite(s) of ${who}: they can no longer read or write the room.` : `No active personal invite for ${who}.`);
-      if (revoked) console.log(`If they also had the shared room link, run: collab-hub rotate-key`);
+      const { revoked, teamLink } = await new HubClient(cfg).revoke(who, cfg.publicHub);
+      console.log(revoked ? `Removed ${who}: they can no longer read or write the room.` : `${who} has no access of their own to remove.`);
+      if (teamLink) console.log(`They had joined with the team link, so it was replaced. New team link:  ${teamLink}`);
+      else if (revoked) console.log(`If they also had the owner's room link, run: collab-hub rotate-key`);
       return;
     }
 

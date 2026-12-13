@@ -5,6 +5,9 @@ import { ConflictError, sha256 } from "../api.js";
 
 export { ConflictError, sha256 };
 
+/** Who a key belongs to (see Store.auth). */
+export type Who = { role: "owner" } | { role: "guest" } | { role: "admin" | "member"; name: string };
+
 export type EventType = "message" | "file_put" | "file_delete" | "join" | "chat_user" | "chat_ai";
 
 export interface HubEvent {
@@ -64,7 +67,22 @@ export class Store {
         room TEXT NOT NULL, name TEXT NOT NULL, token_hash TEXT NOT NULL, created_at TEXT NOT NULL,
         revoked_at TEXT, PRIMARY KEY (room, token_hash)
       );
+      CREATE TABLE IF NOT EXISTS admins (
+        room TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (room, name)
+      );
+      CREATE TABLE IF NOT EXISTS team_links (
+        room TEXT PRIMARY KEY, token TEXT NOT NULL, created_at TEXT NOT NULL
+      );
     `);
+    // members who came in through the team link (rather than a personal invite) are marked, so removing one also
+    // replaces the team link they still hold
+    try {
+      this.db.exec("ALTER TABLE members ADD COLUMN via TEXT");
+    } catch {}
+    // the name of the room's owner (the first one to use the room key under a name), shown in the team list
+    try {
+      this.db.exec("ALTER TABLE rooms ADD COLUMN owner_name TEXT");
+    } catch {}
   }
 
   close() {
@@ -92,19 +110,85 @@ export class Store {
   }
 
   /**
-   * Who a key belongs to: the room key (owner: may use any name and manage invites) or a personal
-   * invite token (member: always appears under the name it was issued for, can be revoked).
+   * Who a key belongs to:
+   * - the room key: the owner (may use any name, manages everything);
+   * - the team link's token: a guest, who trades it for their own personal access on joining (old clients keep
+   *   using it and choose their name, like before);
+   * - a personal invite token: a member or an admin (admins manage the team), always under the name it was issued
+   *   for, and revocable.
    */
-  auth(id: string, key: string): { role: "owner" } | { role: "member"; name: string } | null {
+  auth(id: string, key: string): Who | null {
     if (!key) return null;
     const h = sha256(key);
     const r = this.db.prepare("SELECT key_hash FROM rooms WHERE id = ?").get(id) as any;
     if (!r) return null;
     if (r.key_hash === h) return { role: "owner" };
+    const t = this.db.prepare("SELECT token FROM team_links WHERE room = ?").get(id) as any;
+    if (t && t.token === key) return { role: "guest" };
     const m = this.db
       .prepare("SELECT name FROM members WHERE room = ? AND token_hash = ? AND revoked_at IS NULL")
       .get(id, h) as any;
-    return m ? { role: "member", name: m.name } : null;
+    if (!m) return null;
+    return { role: this.isAdmin(id, m.name) ? "admin" : "member", name: m.name };
+  }
+
+  // ---- team: the shared team link and admins ---------------------------------
+
+  /**
+   * The room's team link token, created on first use. Kept as is (not hashed) because owners and admins need to
+   * hand it out again; it only lets someone join and get their own revocable access.
+   */
+  teamLink(room: string): string {
+    const r = this.db.prepare("SELECT token FROM team_links WHERE room = ?").get(room) as any;
+    return r ? r.token : this.resetTeamLink(room);
+  }
+
+  /** Replace the team link: the old one stops letting people in (those already in keep their own access). */
+  resetTeamLink(room: string): string {
+    const token = "t_" + randomBytes(18).toString("base64url");
+    this.db
+      .prepare("INSERT INTO team_links (room, token, created_at) VALUES (?, ?, ?) ON CONFLICT(room) DO UPDATE SET token = excluded.token, created_at = excluded.created_at")
+      .run(room, token, new Date().toISOString());
+    return token;
+  }
+
+  isAdmin(room: string, name: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM admins WHERE room = ? AND name = ?").get(room, name);
+  }
+
+  setAdmin(room: string, name: string, on: boolean): void {
+    if (on) this.db.prepare("INSERT OR IGNORE INTO admins (room, name) VALUES (?, ?)").run(room, name);
+    else this.db.prepare("DELETE FROM admins WHERE room = ? AND name = ?").run(room, name);
+  }
+
+  noteOwner(room: string, name: string): void {
+    if (name === "hub") return;
+    this.db.prepare("UPDATE rooms SET owner_name = ? WHERE id = ? AND owner_name IS NULL").run(name, room);
+  }
+
+  /**
+   * Everyone in the room and their role: owner, admin, member (personal access), removed, or "link" (came in with
+   * the owner's room link before the team link existed, so they can't be managed one by one).
+   */
+  team(room: string): { name: string; role: "owner" | "admin" | "member" | "removed" | "link"; lastSeen: string | null }[] {
+    const owner = (this.db.prepare("SELECT owner_name FROM rooms WHERE id = ?").get(room) as any)?.owner_name ?? null;
+    const seen = new Map(this.members(room).map((m) => [m.name, m.lastSeen]));
+    const invites = new Map(this.listInvites(room).map((i) => [i.name, i]));
+    const names = new Set([...(owner ? [owner] : []), ...invites.keys(), ...seen.keys()]);
+    names.delete("hub");
+    const order = { owner: 0, admin: 1, member: 2, link: 3, removed: 4 } as const;
+    return [...names]
+      .map((name) => {
+        const i = invites.get(name);
+        const role = name === owner ? "owner" : i ? (i.active ? (i.admin ? "admin" : "member") : "removed") : "link";
+        return { name, role, lastSeen: seen.get(name) ?? null } as const;
+      })
+      .sort((a, b) => order[a.role] - order[b.role] || a.name.localeCompare(b.name));
+  }
+
+  /** Whether `name` holds an active personal access (invite or joined through the team link). */
+  hasAccess(room: string, name: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM members WHERE room = ? AND name = ? AND revoked_at IS NULL").get(room, name);
   }
 
   /** Whether `key` is a personal invite for this room that its owner revoked. */
@@ -115,12 +199,12 @@ export class Store {
       .get(id, sha256(key));
   }
 
-  /** Issue a personal invite token for `name`. */
-  addMember(room: string, name: string): string {
+  /** Issue a personal access token for `name` (`via`: "team" when they came in through the team link). */
+  addMember(room: string, name: string, via: "invite" | "team" = "invite"): string {
     const token = "m_" + randomBytes(24).toString("base64url");
     this.db
-      .prepare("INSERT INTO members (room, name, token_hash, created_at) VALUES (?, ?, ?, ?)")
-      .run(room, name, sha256(token), new Date().toISOString());
+      .prepare("INSERT INTO members (room, name, token_hash, created_at, via) VALUES (?, ?, ?, ?, ?)")
+      .run(room, name, sha256(token), new Date().toISOString(), via);
     return token;
   }
 
@@ -129,16 +213,24 @@ export class Store {
     return (this.db.prepare("SELECT DISTINCT name FROM members WHERE room = ? AND revoked_at IS NULL").all(room) as any[]).map((r) => r.name);
   }
 
-  /** Revoke every personal invite issued for `name`. Returns how many were active. */
-  revokeMember(room: string, name: string): number {
-    return Number(
+  /**
+   * Revoke every personal access of `name` (and their admin role). `revoked`: how many were active; `viaTeam`:
+   * whether one came from the team link (which they then still hold).
+   */
+  revokeMember(room: string, name: string): { revoked: number; viaTeam: boolean } {
+    const viaTeam = !!this.db
+      .prepare("SELECT 1 FROM members WHERE room = ? AND name = ? AND revoked_at IS NULL AND via = 'team'")
+      .get(room, name);
+    const revoked = Number(
       this.db
         .prepare("UPDATE members SET revoked_at = ? WHERE room = ? AND name = ? AND revoked_at IS NULL")
         .run(new Date().toISOString(), room, name).changes,
     );
+    this.setAdmin(room, name, false);
+    return { revoked, viaTeam };
   }
 
-  listInvites(room: string): { name: string; active: number; createdAt: string; revokedAt: string | null }[] {
+  listInvites(room: string): { name: string; active: number; admin: boolean; createdAt: string; revokedAt: string | null }[] {
     return (
       this.db
         .prepare(
@@ -147,7 +239,13 @@ export class Store {
            FROM members WHERE room = ? GROUP BY name ORDER BY name`,
         )
         .all(room) as any[]
-    ).map((r) => ({ name: r.name, active: Number(r.active), createdAt: r.created_at, revokedAt: r.revoked_at ?? null }));
+    ).map((r) => ({
+      name: r.name,
+      active: Number(r.active),
+      admin: this.isAdmin(room, r.name),
+      createdAt: r.created_at,
+      revokedAt: r.revoked_at ?? null,
+    }));
   }
 
   /** Replace the room key (the old one, and every invite link containing it, stop working). */

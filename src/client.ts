@@ -1,6 +1,6 @@
 // HTTP implementation of RoomApi.
 import { redactSecrets } from "./redact.js";
-import { ConflictError, HubError, type ChatEntry, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult, type WhoAmI } from "./api.js";
+import { ConflictError, HubError, type ChatEntry, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type UpdatesOptions, type UpdatesResult, type WhoAmI } from "./api.js";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
 
 export interface Connection {
@@ -187,8 +187,36 @@ export class HubClient implements RoomApi {
     return this.req("GET", "/invites");
   }
 
-  revoke(name: string): Promise<{ revoked: number }> {
-    return this.req("POST", "/revoke", {}, { name });
+  /** Owner or admin: remove someone. `teamLink`: the new team link, when the old one had to be replaced. */
+  async revoke(name: string, publicHub?: string): Promise<{ revoked: number; teamLink: string | null }> {
+    const r = await this.req("POST", "/revoke", {}, { name });
+    return { revoked: r.revoked, teamLink: r.teamLink ? this.relink(r.teamLink, publicHub) : null };
+  }
+
+  /** Everyone in the room and their role. */
+  team(): Promise<{ you: { role: WhoAmI["role"]; name: string | null }; people: TeamPerson[] }> {
+    return this.req("GET", "/team");
+  }
+
+  /** Owner or admin: the team link (anyone who joins with it gets their own access, which can be removed). */
+  async teamLink(o: { reset?: boolean; publicHub?: string } = {}): Promise<string> {
+    const r = o.reset ? await this.req("POST", "/team-link") : await this.req("GET", "/team-link");
+    return makeInvite(o.publicHub ?? this.c.hub, this.c.room, r.token);
+  }
+
+  /** Owner or admin: make someone an admin, or (owner, or an admin about themself) take it away. */
+  setAdmin(name: string, admin: boolean): Promise<{ name: string; admin: boolean }> {
+    return this.req("POST", "/admins", {}, { name, admin });
+  }
+
+  /** Guest (team link): get personal access under this name (made unique). */
+  joinSelf(name: string): Promise<{ name: string; token: string }> {
+    return this.req("POST", "/join-self", {}, { name });
+  }
+
+  /** A link the hub made, moved onto the public address. */
+  private relink(link: string, publicHub?: string): string {
+    return makeInvite(publicHub ?? this.c.hub, this.c.room, link.split("#")[1] ?? "");
   }
 
   /** Owner only: replace the room key. Returns the new key; links with the old key stop working. */

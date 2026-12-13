@@ -60,8 +60,28 @@ export function joinPage(room: string, baseUrl: string): string {
   <button role="tab" data-tab="chats">Conversations</button>
   <button role="tab" data-tab="memory">Project memory</button>
   <button role="tab" data-tab="files">Files</button>
+  <button role="tab" data-tab="team">Team</button>
   <button role="tab" data-tab="connect">Connect your AI</button>
 </nav>
+
+<section class="panel" id="team" hidden>
+  <p id="teamYou" class="muted"></p>
+  <div id="teamLinkBox" hidden>
+    <h2>Team link</h2>
+    <p class="muted">Send it to the people you want in. Everyone who joins with it appears under their own name, and you can remove them one by one.</p>
+    <pre id="teamLink"></pre>
+    <button class="act" id="teamCopy">Copy</button> <button class="act" id="teamReset">New link (the old one stops working)</button>
+  </div>
+  <h2>People</h2>
+  <table id="teamTable"></table>
+  <div id="inviteBox" hidden>
+    <h2>Personal link for one person</h2>
+    <p class="muted">They always appear under that name.</p>
+    <form id="inviteForm"><input id="inviteName" placeholder="their name" required><button class="act">Create link</button></form>
+    <pre id="inviteOut" hidden></pre>
+  </div>
+  <p class="muted">Owner: created the room, manages everything. Admins: invite people, remove members, replace the team link. Members: work on the project.</p>
+</section>
 
 <section class="panel" id="activity">
   <div id="feed"></div>
@@ -92,13 +112,6 @@ export function joinPage(room: string, baseUrl: string): string {
   <p>Install the ai-collab-hub browser extension and paste this page's link into it. Click <b>⤵ Team</b> on a chat to give that AI your team's news; click the badge to share that chat with the room.</p>
   <p>To let ChatGPT or claude.ai also read and edit the shared files, add a custom connector (MCP) with this URL:</p>
   <pre id="remote"></pre>
-  <div id="owner" hidden>
-    <h2>Invite someone</h2>
-    <p class="muted">A personal link: they always appear under that name, and you can revoke it at any time.</p>
-    <form id="inviteForm"><input id="inviteName" placeholder="their name" required><button class="act">Create link</button></form>
-    <pre id="inviteOut" hidden></pre>
-    <table id="invites"></table>
-  </div>
   <p class="muted">Anyone with this page's link can read and change the project. Treat it like a password.</p>
 </section>
 </div>
@@ -133,7 +146,14 @@ async function start() {
   $("cli").textContent = RUN + " start '" + invite + "'" + (me.name ? "" : " --name YourName");
   $("plugin").textContent = "/plugin marketplace add Lipstickbot/ai-collab-hub\\n/plugin install collab@ai-collab-hub\\n/collab:join " + invite;
   $("remote").textContent = base + "/mcp/" + room + "/" + key + (me.name ? "" : "?name=YourName");
-  if (me.role === "owner") { $("owner").hidden = false; loadInvites(); }
+  if (me.role === "owner" || me.role === "admin") {
+    // owners and admins send friends the team link, not their own key
+    api("/team-link").then((r) => r.json()).then((t) => {
+      const link = base + "/join/" + room + "#" + t.token;
+      $("cli").textContent = RUN + " start '" + link + "'";
+      $("plugin").textContent = "/plugin marketplace add Lipstickbot/ai-collab-hub\\n/plugin install collab@ai-collab-hub\\n/collab:join " + link;
+    }).catch(() => {});
+  }
 
   for (const b of document.querySelectorAll("nav button")) b.onclick = () => show(b.dataset.tab);
   const params = new URLSearchParams(location.search);
@@ -150,6 +170,7 @@ function show(tab) {
   if (tab === "chats") loadChats();
   if (tab === "memory") loadMemory();
   if (tab === "files") loadFiles();
+  if (tab === "team") loadTeam();
 }
 
 async function people() {
@@ -311,30 +332,52 @@ $("zip").onclick = async () => {
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
 
-// ---- invites (owner) ----
-async function loadInvites() {
-  const list = await (await api("/invites")).json();
-  const t = $("invites"); t.replaceChildren();
-  for (const i of list) {
+// ---- team: roles, team link, invites (owner and admins manage) ----
+const ROLE = { owner: "owner", admin: "admin", member: "member", removed: "removed", link: "joined with the owner's link" };
+const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
+async function loadTeam() {
+  let t;
+  try { t = await (await api("/team")).json(); } catch (e) { $("teamYou").textContent = String(e.message || e); return; }
+  const role = t.you.role, manager = role === "owner" || role === "admin";
+  const nm = t.you.name && t.you.name !== "viewer" ? t.you.name : "";
+  $("teamYou").textContent = (nm ? "You are " + nm + " (" + (role === "guest" ? "team link" : role) + ")." : role === "owner" ? "You opened the room owner's link." : "") +
+    (manager ? "" : " Only the owner and admins manage the team.");
+  $("teamLinkBox").hidden = !manager; $("inviteBox").hidden = !manager;
+  if (manager) {
+    try { const l = await (await api("/team-link")).json(); $("teamLink").textContent = base + "/join/" + room + "#" + l.token; } catch {}
+  }
+  const tb = $("teamTable"); tb.replaceChildren();
+  for (const p of t.people) {
+    if (p.name === "viewer") continue;
     const tr = el("tr");
-    tr.append(el("td", "", i.name), el("td", "meta", i.active ? "active" : "revoked " + (i.revokedAt || "").slice(0, 10)));
+    tr.append(el("td", "", p.name), el("td", "meta", ROLE[p.role] || p.role), el("td", "meta", p.lastSeen ? "active " + when(p.lastSeen) : ""));
     const td = el("td");
-    if (i.active) {
-      const b = el("button", "act", "Revoke");
-      b.onclick = async () => { if (confirm("Revoke " + i.name + "'s access now?")) { await api("/revoke", { method: "POST", body: JSON.stringify({ name: i.name }) }); loadInvites(); } };
-      td.append(b);
+    const btn = (label, fn) => { const b = el("button", "act", label); b.onclick = async () => { try { await fn(); } catch (e) { alert(e.message || e); } loadTeam(); }; td.append(b, " "); };
+    if (manager && p.role === "member") btn("Make admin", () => post("/admins", { name: p.name, admin: true }));
+    if (p.role === "admin" && (role === "owner" || p.name === t.you.name)) btn("Remove admin", () => post("/admins", { name: p.name, admin: false }));
+    if (manager && (p.role === "member" || (p.role === "admin" && role === "owner"))) {
+      btn("Remove", async () => {
+        if (!confirm("Remove " + p.name + " from the room now?")) return;
+        const r = await (await post("/revoke", { name: p.name })).json();
+        if (r.teamLink) alert(p.name + " came in with the team link, so it was replaced. Use the new link for future invites.");
+      });
     }
-    tr.append(td); t.append(tr);
+    tr.append(td); tb.append(tr);
   }
 }
+$("teamCopy").onclick = () => navigator.clipboard && navigator.clipboard.writeText($("teamLink").textContent);
+$("teamReset").onclick = async () => {
+  if (!confirm("Make a new team link? The old one stops letting people in; people already in keep their access.")) return;
+  await post("/team-link"); loadTeam();
+};
 $("inviteForm").onsubmit = async (ev) => {
   ev.preventDefault();
-  const r = await (await api("/invites", { method: "POST", body: JSON.stringify({ name: $("inviteName").value }) })).json();
+  const r = await (await post("/invites", { name: $("inviteName").value })).json();
   const link = base + "/join/" + room + "#" + r.token;
   $("inviteOut").hidden = false;
-  $("inviteOut").textContent = "Send this to " + r.name + " (only to them):\\n\\n" + link + "\\n\\nThey run:  " + RUN + " start '" + link + "'";
+  $("inviteOut").textContent = "Send this to " + r.name + " (only to them):\\n\\n" + link + "\\n\\nIn Claude Code with the collab plugin:  /collab:join " + link;
   $("inviteName").value = "";
-  loadInvites();
+  loadTeam();
 };
 </script>
 </body></html>`;

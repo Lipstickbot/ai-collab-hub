@@ -106,21 +106,36 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
 /** The lines to show once a room is open: who you are, how to invite people, caveats of hosting here. */
 export async function roomSummary(root: string, publicBase: string | null): Promise<string[]> {
   const cfg = loadConfig(root);
-  const me = await new HubClient({ ...cfg, client: "cli" }).whoami();
+  const api = new HubClient({ ...cfg, client: "cli" });
+  const me = await api.whoami();
   const roomLink = makeInvite((publicBase ?? cfg.publicHub ?? cfg.hub).replace(/\/+$/, ""), cfg.room, cfg.key);
-  const out = [`Room "${me.room.name}" is live. You are ${cfg.name}${me.role === "owner" ? " (owner)" : ""}.`];
-  if (me.role === "owner") {
+  const base = (publicBase ?? cfg.publicHub ?? cfg.hub).replace(/\/+$/, "");
+  const roleNote = me.role === "owner" ? " (owner)" : me.role === "admin" ? " (admin)" : "";
+  const out = [`Room "${me.room.name}" is live. You are ${cfg.name}${roleNote}.`];
+  if (me.role === "owner" || me.role === "admin") {
+    // the team link: everyone who joins with it gets their own access, which the owner and admins can take away
+    const team = await api.teamLink({ publicHub: base }).catch(() => null);
+    const link = team ?? roomLink;
     out.push(
       ``,
       `Send this link to your friends. In Claude Code with the collab plugin they type:`,
-      `  /collab:join ${roomLink}`,
-      `(without the plugin, in a terminal: ${RUN} start '${roomLink}')`,
+      `  /collab:join ${link}`,
+      `(without the plugin, in a terminal: ${RUN} start '${link}')`,
       ``,
-      `Anyone with the link can join, so share it only with people you trust. To be able to remove one person later,`,
-      `give them a personal link instead: /collab:invite <name> (or collab-hub invite <name>).`,
+      team
+        ? `Everyone who joins with it appears under their own name, and you can manage the team: make someone an admin ` +
+            `(they can then invite and remove people), or remove someone (/collab:team).\n` +
+            `Share it only with people you trust. A personal link for one person: /collab:invite <name> (or collab-hub invite <name>).`
+        : `Anyone with the link can join, so share it only with people you trust. To be able to remove one person later,\n` +
+            `give them a personal link instead: /collab:invite <name> (or collab-hub invite <name>).`,
     );
   }
-  out.push(``, `Room page (live feed, project memory, files, download): ${roomLink}`);
+  out.push(
+    ``,
+    me.role === "owner"
+      ? `Your room page (live feed, conversations, project memory, files; it uses your owner key, so keep it to yourself): ${roomLink}`
+      : `Room page (live feed, conversations, project memory, files): ${roomLink}`,
+  );
   if (publicBase && /\/\/(10|172\.(1[6-9]|2\d|3[01])|192\.168)\./.test(publicBase)) {
     out.push(``, `This link works for people on the same network. For friends anywhere: use a tunnel,`, `or host a hub online (see "Host a hub online" in the README).`);
   }

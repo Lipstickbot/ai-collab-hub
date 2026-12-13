@@ -59,12 +59,20 @@ export interface Memory {
 
 /** Who the key in use belongs to. */
 export interface WhoAmI {
-  role: "owner" | "member";
-  /** Fixed name for members (personal invites); owners choose their name. */
+  /** owner: holds the room key; admin/member: personal access; guest: the team link, traded for personal access on joining. */
+  role: "owner" | "admin" | "member" | "guest";
+  /** Fixed name for members and admins (personal access); owners and guests choose their name. */
   name: string | null;
   room: { id: string; name: string };
   /** Names already in use in the room. */
   taken?: string[];
+}
+
+/** Someone in the room and their role (see Store.team). */
+export interface TeamPerson {
+  name: string;
+  role: "owner" | "admin" | "member" | "removed" | "link";
+  lastSeen: string | null;
 }
 
 export interface RoomStatus {

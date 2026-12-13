@@ -99,7 +99,7 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
     const who = store.auth(roomId, bearer(req) ?? "");
     if (!who) {
       if (store.wasRevoked(roomId, bearer(req) ?? "")) {
-        throw new HubError(401, "your invite to this room was revoked by the room's owner; ask them for a new invite link");
+        throw new HubError(401, "your access to this room was removed by the room's owner or an admin; ask them for a new invite link");
       }
       throw new HubError(401, "invalid room key");
     }
@@ -107,24 +107,78 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
     const q = url.searchParams;
     const num = (k: string) => (q.has(k) && q.get(k) !== "" ? Number(q.get(k)) : undefined);
     const ownerOnly = () => {
-      if (who.role !== "owner") throw new HubError(403, "only the room owner (holder of the room key) can do this");
+      if (who.role !== "owner") throw new HubError(403, "only the room's owner can do this");
     };
+    // the owner and the admins they chose manage the team
+    const managerOnly = () => {
+      if (who.role !== "owner" && who.role !== "admin") {
+        throw new HubError(403, "only the room's owner or an admin can do this; ask them to make you an admin if you need to");
+      }
+    };
+    const myName = "name" in who ? who.name : decodeURIComponent(String(req.headers["x-collab-name"] ?? "")).trim();
+    if (who.role === "owner" && myName && req.headers["x-collab-client"] !== "web") store.noteOwner(roomId, myName);
+    const teamInvite = (token: string) => `${baseUrl}/join/${roomId}#${token}`;
+    const say = (m: string) => svc.api(roomId, "hub", "hub").send(m);
 
     // routes that don't need a participant name
     switch (route) {
       case "GET /whoami":
         return sendJson(res, 200, {
           role: who.role,
-          name: who.role === "member" ? who.name : null,
+          name: "name" in who ? who.name : null,
           room: { id: room.id, name: room.name },
           // names already in use, so a newcomer can pick a free one without asking
           taken: [...new Set([...store.members(roomId).map((m) => m.name), ...store.invitedNames(roomId)])].filter((n) => n !== "hub"),
         });
       case "GET /invites":
-        ownerOnly();
+        managerOnly();
         return sendJson(res, 200, store.listInvites(roomId));
+      case "GET /team":
+        return sendJson(res, 200, { you: { role: who.role, name: myName || null }, people: store.team(roomId) });
+      case "GET /team-link":
+        managerOnly();
+        return sendJson(res, 200, { token: store.teamLink(roomId), invite: teamInvite(store.teamLink(roomId)) });
+      case "POST /team-link": {
+        managerOnly();
+        const token = store.resetTeamLink(roomId);
+        log(`team link replaced in ${roomId}`);
+        return sendJson(res, 200, { token, invite: teamInvite(token) });
+      }
+      case "POST /join-self": {
+        // a guest (holder of the team link) gets their own personal access, so the owner and admins can manage them
+        if (who.role !== "guest") throw new HubError(400, "only needed when joining with the team link");
+        const wanted = String((await readJson(req))?.name ?? "").trim().slice(0, 64);
+        if (!wanted) throw new HubError(400, "a name is required");
+        const taken = new Set(store.team(roomId).filter((p) => p.role !== "removed").map((p) => p.name.toLowerCase()));
+        let n = wanted;
+        for (let i = 2; taken.has(n.toLowerCase()); i++) n = `${wanted} ${i}`;
+        const token = store.addMember(roomId, n, "team");
+        log(`"${n}" joined ${roomId} with the team link`);
+        return sendJson(res, 201, { name: n, token });
+      }
+      case "POST /admins": {
+        const b = (await readJson(req)) ?? {};
+        const n = String(b.name ?? "").trim();
+        const on = b.admin !== false;
+        if (on) managerOnly();
+        else if (!(who.role === "owner" || (who.role === "admin" && who.name === n))) {
+          throw new HubError(403, "only the room's owner can take away someone's admin role");
+        }
+        if (!store.hasAccess(roomId, n)) {
+          throw new HubError(
+            400,
+            `${n || "That person"} has no personal access to this room (they joined with the owner's own link, or aren't in the room). ` +
+              `Send them the team link or a personal invite, and make them an admin once they're in with it.`,
+          );
+        }
+        if (store.isAdmin(roomId, n) !== on) {
+          store.setAdmin(roomId, n, on);
+          await say(on ? `(${n} is now an admin of this room)` : `(${n} is no longer an admin of this room)`);
+        }
+        return sendJson(res, 200, { name: n, admin: on });
+      }
       case "POST /invites": {
-        ownerOnly();
+        managerOnly();
         const n = String((await readJson(req))?.name ?? "").trim();
         if (!n || n.length > 64) throw new HubError(400, "a name (1-64 chars) is required");
         const token = store.addMember(roomId, n);
@@ -132,11 +186,16 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
         return sendJson(res, 201, { name: n, token, invite: `${baseUrl}/join/${roomId}#${token}` });
       }
       case "POST /revoke": {
-        ownerOnly();
+        managerOnly();
         const n = String((await readJson(req))?.name ?? "").trim();
-        const revoked = store.revokeMember(roomId, n);
-        if (revoked) await svc.api(roomId, "hub", "hub").send(`(access of ${n} to this room was revoked)`);
-        return sendJson(res, 200, { revoked });
+        if (store.isAdmin(roomId, n) && who.role !== "owner" && n !== myName) {
+          throw new HubError(403, `${n} is an admin: only the room's owner can remove an admin`);
+        }
+        const { revoked, viaTeam } = store.revokeMember(roomId, n);
+        if (revoked) await say(`(${n} was removed from this room)`);
+        // they still hold the team link they came in with: replace it, so they can't simply join again
+        const token = viaTeam ? store.resetTeamLink(roomId) : null;
+        return sendJson(res, 200, { revoked, teamLink: token ? teamInvite(token) : null });
       }
       case "POST /rotate-key":
         ownerOnly();
@@ -153,8 +212,8 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
       }
     }
 
-    // members always act under the name their invite was issued for; owners say who they are
-    const name = who.role === "member" ? who.name : decodeURIComponent(String(req.headers["x-collab-name"] ?? "")).trim();
+    // members and admins always act under the name their invite was issued for; owners and guests say who they are
+    const name = myName;
     const client = req.headers["x-collab-client"] ? String(req.headers["x-collab-client"]).slice(0, 40) : null;
     const api = svc.api(roomId, name, client);
 
@@ -237,13 +296,13 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
     const roomId = parts[1];
     const key = parts[2] ?? bearer(req) ?? "";
     const who = roomId ? store.auth(roomId, key) : null;
-    if (!who) throw new HubError(401, "invalid room or key (or your invite was revoked)");
+    if (!who) throw new HubError(401, "invalid room or key (or your access to this room was removed)");
     if (req.method !== "POST") {
       res.writeHead(405, { allow: "POST" });
       return void res.end();
     }
     const name =
-      who.role === "member" ? who.name : (url.searchParams.get("name") ?? req.headers["x-collab-name"]?.toString() ?? "").trim();
+      "name" in who ? who.name : (url.searchParams.get("name") ?? req.headers["x-collab-name"]?.toString() ?? "").trim();
     if (!name) throw new HubError(400, "add ?name=YourName to the MCP URL so teammates know who you are");
     const client = url.searchParams.get("client") ?? "remote-mcp";
     const api = svc.api(roomId, name, client);
