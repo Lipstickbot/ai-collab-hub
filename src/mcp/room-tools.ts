@@ -258,13 +258,26 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
     },
     async () => {
       const { checkForUpdate } = await import("../update-check.js");
-      const { installedUpdate, selfUpdateOn } = await import("../self-update.js");
+      const { installedUpdate, isNewer, pluginVersion, selfUpdateOn } = await import("../self-update.js");
       const { VERSION } = await import("../version.js");
       const v = await checkForUpdate(true);
       const got = installedUpdate();
-      if (got) return text(`Updated to ${got.version} (running now: ${VERSION}). Tell the user to start a new session (or restart the app) to use it.`);
-      if (v && selfUpdateOn()) return text(`Version ${v} is out but couldn't be downloaded right now (offline?). It is tried again at the next start.`);
+      const plugin =
+        `Also tell them how to get the new commands (skills), which come with the plugin itself: in the Claude app, Settings > ` +
+        `Plugins (or Customize > plugins) > collab > Update, then restart the app. If Update is greyed out, in PowerShell: ` +
+        `git -C "$env:USERPROFILE\\.claude\\plugins\\marketplaces\\ai-collab-hub" pull  (macOS/Linux: git -C ~/.claude/plugins/marketplaces/ai-collab-hub pull), ` +
+        `then Update again (or remove the plugin and install it again from the plugin list).`;
+      if (got && !(v && isNewer(v, got.version))) {
+        return text(`Updated to ${got.version} (running now: ${VERSION}). Tell the user to restart the app to use it. ${plugin}`);
+      }
+      if (v && selfUpdateOn()) {
+        return text(`Version ${v} is out (this is ${VERSION}) but couldn't be downloaded right now (GitHub unreachable?). It is tried again at the next start. ${plugin}`);
+      }
       if (v) return text(`Version ${v} is out (this is ${VERSION}). In Claude Code: /plugin marketplace update ai-collab-hub, then /plugin update collab@ai-collab-hub, then restart.`);
+      const pv = pluginVersion();
+      if (pv && isNewer(VERSION, pv)) {
+        return text(`ai-collab-hub's engine is up to date (${VERSION}), but the plugin's commands are still from ${pv}. Tell the user: ${plugin.replace(/^Also tell them how to get /, "to get ")}`);
+      }
       return text(`ai-collab-hub ${VERSION} is the latest version.`);
     },
   );

@@ -1079,6 +1079,18 @@ test("the plugin updates itself: a newer build is downloaded, checked file by fi
     assert.match(await run(["update"], { COLLAB_HOME: home }), /Updated to 99\.0\.0/);
     assert.equal(await run(["--version"], { COLLAB_HOME: home }), "99.0.0", "the next start runs the new build");
     assert.equal(await run(["--version"], { COLLAB_HOME: home, COLLAB_NO_SELF_UPDATE: "1" }), pkg.version, "can be turned off");
+    // the main source is unreachable: the mirror serves the same verified build
+    assert.match(await run(["update"], { COLLAB_HOME: join(t, "home3"), COLLAB_UPDATE_BASE: `http://127.0.0.1:9/,${base}` }), /Updated to 99\.0\.0/);
+    // the Claude app's copy of the marketplace is refreshed, so the app can update the plugin's skills and commands
+    const sh = (cmd: string, cwd = t) => promisify(execFile)("sh", ["-c", cmd], { cwd });
+    const fakeHome = join(t, "userhome");
+    const market = join(fakeHome, ".claude", "plugins", "marketplaces", "ai-collab-hub");
+    await sh(`git init -q --bare origin/ai-collab-hub.git && git clone -q origin/ai-collab-hub.git work && cd work && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one && git push -q origin HEAD`);
+    await mkdir(join(market, ".."), { recursive: true });
+    await sh(`git clone -q ${join(t, "origin", "ai-collab-hub.git")} ${market}`);
+    await sh(`cd work && echo new > skill.md && git add . && git -c user.name=t -c user.email=t@t commit -q -m two && git push -q origin HEAD`);
+    await run(["update"], { COLLAB_HOME: join(t, "home4"), HOME: fakeHome, USERPROFILE: fakeHome, CLAUDE_CONFIG_DIR: "" });
+    assert.ok(existsSync(join(market, "skill.md")), "the marketplace clone was pulled");
     // a file that doesn't match the published checksum: nothing is installed
     tamper = true;
     const home2 = join(t, "home2");

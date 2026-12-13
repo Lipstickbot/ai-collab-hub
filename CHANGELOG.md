@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.8 — 2026-12-13
+
+**Updates that really arrive**
+- When a new version is out, the plugin also refreshes the Claude app's copy of its marketplace (what
+  `/plugin marketplace update ai-collab-hub` does), so the app's Update button works and new commands such as
+  `/collab:team` arrive; before, only the code behind them updated.
+- If GitHub's file server doesn't answer (some networks block it), updates come from the jsDelivr mirror of this
+  repository, still checked file by file against the published SHA-256 list.
+- "update collab" says plainly what's up to date and what isn't: the code, and the plugin's commands, with the steps
+  for the Claude app (and a PowerShell line for when its Update button is greyed out).
+
 ## 0.9.7 — 2026-12-13
 
 **Admins: manage the team**

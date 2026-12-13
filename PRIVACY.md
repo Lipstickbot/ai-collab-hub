@@ -11,8 +11,11 @@ the computer of the person who started the room, or a server they host. Whoever 
 stored on it, and so can everyone in the room. Only join rooms of people you trust.
 
 Two other connections carry none of your data: at most once an hour the tool asks GitHub for the latest version
-(`raw.githubusercontent.com`) and, if there is one, downloads it from this repository and checks every file against
-the published SHA-256 list (`COLLAB_NO_SELF_UPDATE=1`: only tell me; `COLLAB_NO_UPDATE_CHECK=1`: don't check); and a room opened to the internet
+(`raw.githubusercontent.com`, or its mirror `cdn.jsdelivr.net` when GitHub doesn't answer) and, if there is one, downloads
+it from this repository and checks every file against the published SHA-256 list. It then also refreshes the Claude
+app's copy of this plugin's marketplace (`git pull` in `~/.claude/plugins/marketplaces/ai-collab-hub`, from GitHub), so
+the app can update the plugin's commands (`COLLAB_NO_SELF_UPDATE=1`: only tell me; `COLLAB_NO_UPDATE_CHECK=1`: don't
+check). A room opened to the internet
 uses a Cloudflare quick tunnel (`trycloudflare.com`): Cloudflare relays the room's traffic to your computer, the same way it
 serves many websites. Use `--local` or your own hub if you don't want that.
 

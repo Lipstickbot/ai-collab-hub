@@ -7,13 +7,14 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { VERSION } from "./version.js";
-import { fetchManifest, installUpdate, installedUpdate, isNewer, selfUpdateOn } from "./self-update.js";
+import { fetchManifest, installUpdate, installedUpdate, isNewer, refreshMarketplace, selfUpdateOn } from "./self-update.js";
 
 export { isNewer };
 
 const HOUR = 3600 * 1000;
 let latest: string | null = null;
 let installed: string | null = null;
+let refreshed = false;
 
 /** The newer published version, if the last check found one. */
 export function updateAvailable(): string | null {
@@ -46,6 +47,8 @@ export async function checkForUpdate(force = false): Promise<string | null> {
     } catch {}
   }
   if (installedUpdate()) installed = installedUpdate()!.version;
+  // skills and commands come with the plugin itself: make the Claude app see the new version, so it can update it
+  if (v && selfUpdateOn() && !refreshed) refreshed = await refreshMarketplace().catch(() => false);
   return v;
 }
 
@@ -54,7 +57,11 @@ export function updateNote(): string {
   const v = updateAvailable();
   if (!v) return "";
   if (installed && !isNewer(v, installed)) {
-    return `\n\n(ai-collab-hub updated itself to ${installed}; it takes over the next time this AI session starts. Mention it only if the user asks about versions.)`;
+    return (
+      `\n\nTell the user (once, briefly): ai-collab-hub updated itself to ${installed}; it takes over when the app restarts. ` +
+      `New commands (skills) come with the plugin itself: in the Claude app, Settings > Plugins (or Customize > plugins) > collab > Update, ` +
+      `then restart the app${refreshed ? " (the plugin list was refreshed, so Update is available)" : ""}.`
+    );
   }
   return (
     `\n\nTell the user (once): a newer version of ai-collab-hub is out (${v}; this is ${VERSION}). To update in Claude Code: ` +
