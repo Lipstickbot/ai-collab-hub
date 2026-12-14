@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.9 — 2026-12-14
+
+**Steadier**
+- Settings files (`.collab/config.json`) are now replaced in one step, so the sync, the hooks and the tunnel watchdog
+  never read one half-written (this could make a command fail with "Unexpected end of JSON input").
+- A project website with step-by-step install for each AI: https://lipstickbot.github.io/ai-collab-hub/
+- Each version is published as a GitHub release, with the browser extension as a zip to download.
+
 ## 0.9.8 — 2026-12-13
 
 **Updates that really arrive**

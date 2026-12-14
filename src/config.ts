@@ -1,7 +1,7 @@
 // Where connection details live: <project>/.collab/config.json (written by `collab-hub join`),
 // overridable with environment variables. The file contains the room key: never commit it.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parseInvite, type Connection } from "./client.js";
 import { looksRandom } from "./redact.js";
@@ -95,7 +95,7 @@ export async function saveConfig(root: string, c: Omit<Connection, "secrets"> & 
     prev = JSON.parse(readFileSync(join(root, ".collab", "config.json"), "utf8"));
   } catch { /* new */ }
   const data = { ...prev, hub: c.hub, room: c.room, key: c.key, name: c.name, shareChat: c.shareChat !== false };
-  await writeFile(join(root, ".collab", "config.json"), JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
+  await writeAtomic(join(root, ".collab", "config.json"), JSON.stringify(data, null, 2) + "\n", 0o600);
   await writeFile(join(root, ".collab", ".gitignore"), "*\n");
 }
 
@@ -107,5 +107,27 @@ export async function updateJson(file: string, fn: (data: any) => void) {
   } catch { /* new file */ }
   fn(data);
   await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(data, null, 2) + "\n");
+  await writeAtomic(file, JSON.stringify(data, null, 2) + "\n");
+}
+
+/**
+ * Replace a file's content in one step (write a temporary file, then rename it over), so another process reading it
+ * at the same moment (the sync, a hook, the tunnel watchdog) never sees it half written. Keeps the file's permissions.
+ */
+export async function writeAtomic(file: string, text: string, mode?: number) {
+  const m = mode ?? (await stat(file).then((s) => s.mode & 0o777).catch(() => undefined));
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  await writeFile(tmp, text, m === undefined ? {} : { mode: m });
+  for (let i = 0; ; i++) {
+    try {
+      return await rename(tmp, file);
+    } catch (e: any) {
+      // Windows refuses while another process has the file open: wait a moment, and in the end write it in place
+      if (i < 5 && (e?.code === "EPERM" || e?.code === "EACCES" || e?.code === "EBUSY")) await new Promise((r) => setTimeout(r, 20 * (i + 1)));
+      else {
+        await rm(tmp, { force: true });
+        return writeFile(file, text, m === undefined ? {} : { mode: m });
+      }
+    }
+  }
 }
