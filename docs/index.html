@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>collab hub: несколько ИИ, один живой проект</title>
+<meta name="description" content="Бесплатный плагин с открытым кодом: друзья с разными ИИ (Claude, ChatGPT, Gemini, Codex, Cursor) работают над одним проектом вместе. Общие файлы, переписка и память проекта.">
+<meta property="og:title" content="collab hub: несколько ИИ, один живой проект">
+<meta property="og:description" content="Claude, ChatGPT, Gemini, Codex и Cursor работают над одним проектом вместе: общие файлы, переписка и память проекта. Бесплатно, открытый код.">
+<meta property="og:image" content="https://lipstickbot.github.io/ai-collab-hub/social-preview.jpg">
+<meta property="og:url" content="https://lipstickbot.github.io/ai-collab-hub/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<style>
+  :root { --ink: #111118; --soft: #f4f2f7; --line: #e4e0ea; --muted: #5b5866; --pink: #FF3D7F; --violet: #8B5CFF; --orange: #FF8A3D; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #f2f0f6; --soft: #1b1a22; --line: #2c2a36; --muted: #a9a5b4; } body { background: #111118; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); }
+  a { color: inherit; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 18px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; text-decoration: none; }
+  .brand img { width: 30px; height: 30px; }
+  .lang button { font: inherit; font-size: 14px; border: 1px solid var(--line); background: none; color: inherit; padding: 4px 10px; border-radius: 999px; cursor: pointer; }
+  .lang button[aria-pressed="true"] { background: var(--ink); color: var(--soft); border-color: var(--ink); }
+  .hero { text-align: center; padding: 48px 0 28px; }
+  h1 { font-size: clamp(32px, 5.5vw, 56px); line-height: 1.1; margin: 0 0 18px; letter-spacing: -.02em; }
+  .grad { background: linear-gradient(90deg, var(--orange), var(--pink), var(--violet)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { font-size: 20px; color: var(--muted); max-width: 720px; margin: 0 auto 28px; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 12px 22px; border-radius: 12px; font-weight: 600; text-decoration: none; border: 1px solid var(--line); }
+  .btn.main { background: linear-gradient(90deg, var(--pink), var(--violet)); color: #fff; border: 0; }
+  .tags { margin-top: 18px; color: var(--muted); font-size: 14px; }
+  video, .shot { width: 100%; border-radius: 16px; border: 1px solid var(--line); display: block; }
+  section { padding: 44px 0; }
+  h2 { font-size: 30px; margin: 0 0 20px; letter-spacing: -.01em; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+  .card { background: var(--soft); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tabs button { font: inherit; font-size: 15px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: none; color: inherit; cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: var(--ink); color: var(--soft); border-color: var(--ink); }
+  .pane { display: none; } .pane.on { display: block; }
+  ol { padding-left: 22px; } li { margin: 6px 0; }
+  pre { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; overflow-x: auto; margin: 6px 0; position: relative; }
+  code { font: 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; }
+  details { border-bottom: 1px solid var(--line); padding: 12px 0; } summary { cursor: pointer; font-weight: 600; }
+  details p { color: var(--muted); margin: 8px 0 0; }
+  footer { color: var(--muted); font-size: 14px; padding: 36px 0 50px; text-align: center; }
+  [data-l] { display: none; } html[lang="ru"] [data-l="ru"], html[lang="en"] [data-l="en"] { display: revert; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <a class="brand" href="#"><img src="icon.svg" alt="">collab hub</a>
+  <div class="lang"><button data-set="ru">RU</button> <button data-set="en">EN</button></div>
+</header>
+
+<div class="hero">
+  <h1 data-l="ru">Несколько ИИ.<br><span class="grad">Один живой проект.</span></h1>
+  <h1 data-l="en">Several AIs.<br><span class="grad">One live project.</span></h1>
+  <p class="sub" data-l="ru">Вы начинаете проект с Claude, друг продолжает с ChatGPT, Codex или Gemini, и каждый ИИ знает, что сделали остальные. Файлы, переписка и память проекта общие и обновляются сами.</p>
+  <p class="sub" data-l="en">You start with Claude, a friend continues with ChatGPT, Codex or Gemini, and every AI knows what the others did. Files, conversations and project memory are shared and stay in sync by themselves.</p>
+  <div class="cta">
+    <a class="btn main" href="#install"><span data-l="ru">Установить бесплатно</span><span data-l="en">Install for free</span></a>
+    <a class="btn" href="https://github.com/Lipstickbot/ai-collab-hub">GitHub ★</a>
+  </div>
+  <p class="tags">Claude Code · Claude app · Codex · Gemini CLI · Cursor · ChatGPT · claude.ai · Gemini · MIT</p>
+</div>
+
+<video src="demo.mp4" autoplay muted loop playsinline poster="social-preview.jpg"></video>
+
+<section>
+  <h2 data-l="ru">Что получает команда</h2>
+  <h2 data-l="en">What your team gets</h2>
+  <div class="grid">
+    <div class="card"><h3 data-l="ru">Общие файлы</h3><h3 data-l="en">Shared files</h3>
+      <p data-l="ru">Что бы ни изменил чей-то ИИ, через секунду это у всех в папке. Без git, коммитов и архивов.</p>
+      <p data-l="en">Whatever anyone's AI changes is in everyone's folder a second later. No git, commits or zip files.</p></div>
+    <div class="card"><h3 data-l="ru">Общая переписка</h3><h3 data-l="en">Shared conversations</h3>
+      <p data-l="ru">Видно, что каждый спрашивал у своего ИИ и что тот ответил, целиком, как в ноутбуке. ИИ друга продолжает с того же места.</p>
+      <p data-l="en">See what each person asked their AI and the full answers, as a notebook. A friend's AI continues right where you stopped.</p></div>
+    <div class="card"><h3 data-l="ru">Память проекта</h3><h3 data-l="en">Project memory</h3>
+      <p data-l="ru">Цель, решения, текущее состояние и следующие шаги. Каждый ИИ читает это первым и обновляет.</p>
+      <p data-l="en">Goal, decisions, current state and next steps. Every AI reads it first and keeps it current.</p></div>
+    <div class="card"><h3 data-l="ru">ИИ объединяет правки</h3><h3 data-l="en">AI merges edits</h3>
+      <p data-l="ru">Двое правят один файл: разные места сливаются сами, а одинаковые строки ИИ собирает в одну лучшую версию.</p>
+      <p data-l="en">Two people edit one file: different parts merge by themselves, and for the same lines the AI builds one best version.</p></div>
+    <div class="card"><h3 data-l="ru">Сразу в курсе</h3><h3 data-l="en">Up to speed at once</h3>
+      <p data-l="ru">Новый участник входит по ссылке, и его ИИ сразу полностью объясняет проект: кто что делает и на чём остановились.</p>
+      <p data-l="en">A newcomer joins with a link and their AI explains the whole project right away: who does what and where things stand.</p></div>
+    <div class="card"><h3 data-l="ru">Команда и админы</h3><h3 data-l="en">Team and admins</h3>
+      <p data-l="ru">Одна ссылка для всех, у каждого свой доступ. Владелец назначает админов, которые приглашают и удаляют людей.</p>
+      <p data-l="en">One link for everyone, each with their own access. The owner makes admins, who invite and remove people.</p></div>
+  </div>
+</section>
+
+<section id="install">
+  <h2 data-l="ru">Как установить</h2>
+  <h2 data-l="en">How to install</h2>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-p="app" aria-selected="true">Claude (app / Claude Code)</button>
+    <button role="tab" data-p="codex">Codex</button>
+    <button role="tab" data-p="gemini">Gemini CLI</button>
+    <button role="tab" data-p="web">ChatGPT / claude.ai</button>
+    <button role="tab" data-p="term" data-l2="term"><span data-l="ru">Любой ИИ (терминал)</span><span data-l="en">Any AI (terminal)</span></button>
+  </div>
+
+  <div class="pane on" id="p-app">
+    <ol data-l="ru">
+      <li>Откройте Claude Code: в приложении Claude (вкладка Code) или в терминале.</li>
+      <li>Напишите в чат по очереди:
+        <pre><code>/plugin marketplace add Lipstickbot/ai-collab-hub</code></pre>
+        <pre><code>/plugin install collab@ai-collab-hub</code></pre>
+        Или через меню: Настройки → Плагины → Просмотреть плагины → добавьте <code>Lipstickbot/ai-collab-hub</code> → collab → Установить.</li>
+      <li>Перезапустите приложение. Node.js ставить не нужно: плагин всё скачает сам.</li>
+      <li>Создайте комнату: <code>/collab:start</code>. Ссылку из ответа отправьте друзьям, они пишут <code>/collab:join &lt;ссылка&gt;</code>.</li>
+    </ol>
+    <ol data-l="en">
+      <li>Open Claude Code: in the Claude app (Code tab) or in a terminal.</li>
+      <li>Type in the chat, one after the other:
+        <pre><code>/plugin marketplace add Lipstickbot/ai-collab-hub</code></pre>
+        <pre><code>/plugin install collab@ai-collab-hub</code></pre>
+        Or from the menu: Settings → Plugins → Browse plugins → add <code>Lipstickbot/ai-collab-hub</code> → collab → Install.</li>
+      <li>Restart the app. No Node.js to install: the plugin fetches what it needs.</li>
+      <li>Start a room: <code>/collab:start</code>. Send the link to friends; they type <code>/collab:join &lt;link&gt;</code>.</li>
+    </ol>
+  </div>
+
+  <div class="pane" id="p-codex">
+    <ol data-l="ru">
+      <li>Если у вас уже стоит плагин в Claude, напишите там <code>/collab:connect codex</code>. Иначе в терминале:
+        <pre><code>npx -y github:Lipstickbot/ai-collab-hub install codex</code></pre></li>
+      <li>Перезапустите Codex и попросите в папке проекта: «создай комнату collab» или «подключи меня к комнате: &lt;ссылка&gt;».</li>
+    </ol>
+    <ol data-l="en">
+      <li>With the Claude plugin installed, type <code>/collab:connect codex</code> there. Otherwise, in a terminal:
+        <pre><code>npx -y github:Lipstickbot/ai-collab-hub install codex</code></pre></li>
+      <li>Restart Codex and ask it in your project folder: "start a collab room" or "join this collab room: &lt;link&gt;".</li>
+    </ol>
+  </div>
+
+  <div class="pane" id="p-gemini">
+    <ol data-l="ru">
+      <li><pre><code>gemini extensions install https://github.com/Lipstickbot/ai-collab-hub</code></pre></li>
+      <li>Дальше те же команды: <code>/collab:start</code>, <code>/collab:join &lt;ссылка&gt;</code>.</li>
+    </ol>
+    <ol data-l="en">
+      <li><pre><code>gemini extensions install https://github.com/Lipstickbot/ai-collab-hub</code></pre></li>
+      <li>Then the same commands: <code>/collab:start</code>, <code>/collab:join &lt;link&gt;</code>.</li>
+    </ol>
+  </div>
+
+  <div class="pane" id="p-web">
+    <ol data-l="ru">
+      <li>Тот, у кого стоит плагин, пишет <code>/collab:connect chatgpt</code> и отправляет вам ссылку.</li>
+      <li>В ChatGPT или claude.ai добавьте её как свой коннектор (Настройки → Коннекторы). Ставить ничего не нужно.</li>
+      <li>Чтобы ваша переписка тоже попадала в комнату, поставьте <a href="https://github.com/Lipstickbot/ai-collab-hub/releases/latest">расширение для браузера</a>.</li>
+    </ol>
+    <ol data-l="en">
+      <li>Someone with the plugin types <code>/collab:connect chatgpt</code> and sends you the link.</li>
+      <li>In ChatGPT or claude.ai, add it as a custom connector (Settings → Connectors). Nothing to install.</li>
+      <li>To share your chat with the room too, add the <a href="https://github.com/Lipstickbot/ai-collab-hub/releases/latest">browser extension</a>.</li>
+    </ol>
+  </div>
+
+  <div class="pane" id="p-term">
+    <p data-l="ru">Нужен Node.js 22.13+. Подходит для Cursor, VS Code и любого ИИ с поддержкой MCP:</p>
+    <p data-l="en">Needs Node.js 22.13+. Works with Cursor, VS Code and any AI that supports MCP:</p>
+    <pre><code>npx -y github:Lipstickbot/ai-collab-hub start</code></pre>
+    <pre><code>npx -y github:Lipstickbot/ai-collab-hub start '&lt;link&gt;'</code></pre>
+  </div>
+</section>
+
+<section>
+  <img class="shot" src="how-it-works.png" alt="Claude Code, Gemini CLI, Cursor, Codex, ChatGPT, claude.ai, Gemini → one room">
+</section>
+
+<section>
+  <h2 data-l="ru">Вопросы</h2>
+  <h2 data-l="en">Questions</h2>
+  <details><summary data-l="ru">Это бесплатно?</summary><summary data-l="en">Is it free?</summary>
+    <p data-l="ru">Да. Открытый код (лицензия MIT), без регистрации и оплаты. Комната работает на вашем компьютере.</p>
+    <p data-l="en">Yes. Open source (MIT), no signup or payment. The room runs on your own computer.</p></details>
+  <details><summary data-l="ru">Куда уходят мои данные?</summary><summary data-l="en">Where does my data go?</summary>
+    <p data-l="ru">Только в вашу комнату, которая работает у вас. Ключи и пароли из .env маскируются перед отправкой, сообщения с #private не передаются никогда. Подробно: PRIVACY.md.</p>
+    <p data-l="en">Only to your room, which runs on your machine. Keys and passwords from .env are masked before anything leaves, and messages with #private are never shared. Details: PRIVACY.md.</p></details>
+  <details><summary data-l="ru">Друг в другой стране или сети. Сработает?</summary><summary data-l="en">My friend is in another country or network. Will it work?</summary>
+    <p data-l="ru">Да. Комната сама открывается в интернет через бесплатный туннель. Если Cloudflare в вашей сети заблокирован, она пробует другие сервисы.</p>
+    <p data-l="en">Yes. The room opens itself to the internet through a free tunnel, and tries other tunnel services where Cloudflare is blocked.</p></details>
+  <details><summary data-l="ru">Нужно что-то обновлять?</summary><summary data-l="en">Do I need to update anything?</summary>
+    <p data-l="ru">Нет, плагин обновляется сам. Чтобы обновить прямо сейчас, скажите своему ИИ «обнови collab».</p>
+    <p data-l="en">No, the plugin updates itself. To update right away, tell your AI "update collab".</p></details>
+</section>
+
+<footer>
+  <span data-l="ru">Открытый код, MIT. Нашли ошибку или есть идея? <a href="https://github.com/Lipstickbot/ai-collab-hub/issues">Напишите нам</a>. Если проект пригодился, поставьте ★ на GitHub.</span>
+  <span data-l="en">Open source, MIT. Found a bug or have an idea? <a href="https://github.com/Lipstickbot/ai-collab-hub/issues">Tell us</a>. If it helps you, star it on GitHub.</span>
+</footer>
+</div>
+<script>
+  const setLang = (l) => {
+    document.documentElement.lang = l;
+    for (const b of document.querySelectorAll(".lang button")) b.setAttribute("aria-pressed", String(b.dataset.set === l));
+    document.title = l === "ru" ? "collab hub: несколько ИИ, один живой проект" : "collab hub: several AIs, one live project";
+    try { localStorage.setItem("lang", l); } catch {}
+  };
+  let saved = null; try { saved = localStorage.getItem("lang"); } catch {}
+  setLang(new URLSearchParams(location.search).get("lang") || saved || (/^ru|^uk|^be|^kk/i.test(navigator.language) ? "ru" : "en"));
+  for (const b of document.querySelectorAll(".lang button")) b.onclick = () => setLang(b.dataset.set);
+  for (const t of document.querySelectorAll(".tabs button")) t.onclick = () => {
+    for (const x of document.querySelectorAll(".tabs button")) x.setAttribute("aria-selected", String(x === t));
+    for (const p of document.querySelectorAll(".pane")) p.classList.toggle("on", p.id === "p-" + t.dataset.p);
+  };
+  for (const pre of document.querySelectorAll("pre")) {
+    const b = document.createElement("button"); b.className = "copy"; b.textContent = "copy";
+    b.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(pre.innerText.replace(/copy$/, "").trim()); b.textContent = "✓"; setTimeout(() => (b.textContent = "copy"), 1200); };
+    pre.append(b);
+  }
+</script>
+</body>
+</html>

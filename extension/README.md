@@ -9,8 +9,9 @@ Connects ChatGPT, claude.ai and Gemini in the browser to your ai-collab-hub room
 
 ## Install (Chrome, Edge, Brave, Arc)
 
-1. Open `chrome://extensions`, turn on **Developer mode**.
-2. **Load unpacked** and pick this `extension` folder.
+1. Download **`ai-collab-hub-extension.zip`** from the [latest release](https://github.com/Lipstickbot/ai-collab-hub/releases/latest)
+   and unzip it (or use this `extension` folder from a copy of the repository).
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder.
 3. Click the extension icon, paste your invite link (with a personal invite your name is filled in), **Save**.
 
 ## Use

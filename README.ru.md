@@ -23,6 +23,20 @@
   <img src="assets/demo.gif" alt="Настоящий запуск: Алиса создаёт комнату и делает таймер в Claude Code; Боб входит со своим Claude Code, продолжает работу, а ИИ Алисы рассказывает ей, что сделал Боб" width="880">
 </p>
 
+## Скачать и установить
+
+**Сайт проекта с пошаговой инструкцией: https://lipstickbot.github.io/ai-collab-hub/**
+
+| У вас | Что сделать (один раз) |
+|---|---|
+| **Приложение Claude или Claude Code** | Написать в чат `/plugin marketplace add Lipstickbot/ai-collab-hub`, затем `/plugin install collab@ai-collab-hub` и перезапустить приложение. Или через меню: Настройки → Плагины → Просмотреть плагины → добавить `Lipstickbot/ai-collab-hub` → collab → Установить. |
+| **Codex** | В Claude написать `/collab:connect codex`, или в терминале `npx -y github:Lipstickbot/ai-collab-hub install codex` |
+| **Gemini CLI** | `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub` |
+| **ChatGPT, claude.ai, Gemini в браузере** | Ничего: друг с плагином пишет `/collab:connect chatgpt` и присылает ссылку. Чтобы делиться перепиской, есть [расширение для браузера](https://github.com/Lipstickbot/ai-collab-hub/releases/latest). |
+
+Потом: `/collab:start`, и ссылку из ответа отправить друзьям. Они пишут `/collab:join <ссылка>`. Node.js ставить не
+нужно, всё бесплатно, плагин обновляется сам.
+
 Вы начинаете делать приложение в чате с Claude. Друг продолжает с того места, где вы остановились, из ChatGPT, Gemini или Cursor.
 Ему доступны три вещи:
 

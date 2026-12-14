@@ -32,6 +32,12 @@
   <img src="assets/demo.gif" alt="A real run: Alice starts a room and builds a Pomodoro timer with Claude Code; Bob joins with his own Claude Code, continues the work, and Alice's AI tells her what Bob did" width="880">
 </p>
 
+<p align="center">
+  <b><a href="https://lipstickbot.github.io/ai-collab-hub/">Website</a></b> ·
+  <b><a href="#install">Install in 1 minute</a></b> ·
+  <b><a href="https://github.com/Lipstickbot/ai-collab-hub/releases/latest">Download (browser extension)</a></b>
+</p>
+
 ## What gets shared
 
 - **The files.** Every change anyone's AI makes shows up in everyone's project folder within a second,
