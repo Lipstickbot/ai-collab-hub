@@ -11,6 +11,7 @@ import { ConflictError, Store } from "./store.js";
 import { VERSION } from "../version.js";
 import { buildContext } from "../context.js";
 import { zipFiles } from "../zip.js";
+import { signAddress } from "../rendezvous.js";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -130,6 +131,17 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
           // names already in use, so a newcomer can pick a free one without asking
           taken: [...new Set([...store.members(roomId).map((m) => m.name), ...store.invitedNames(roomId)])].filter((n) => n !== "hub"),
         });
+      case "GET /rendezvous":
+        // everyone in the room gets the room's public key, to find the room again when its address changes
+        return sendJson(res, 200, { pub: store.roomKeys(roomId).pub });
+      case "POST /announce": {
+        // the computer hosting the room has a new public address: sign it, to post where friends' computers look
+        ownerOnly();
+        const u = String((await readJson(req))?.url ?? "").trim().replace(/\/+$/, "");
+        if (!/^https?:\/\/[^\s/]+$/i.test(u)) throw new HubError(400, "url must be an address like https://name.example.com");
+        const k = store.roomKeys(roomId);
+        return sendJson(res, 200, { pub: k.pub, message: signAddress(roomId, k.priv, u) });
+      }
       case "GET /invites":
         managerOnly();
         return sendJson(res, 200, store.listInvites(roomId));

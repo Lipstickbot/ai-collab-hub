@@ -7,7 +7,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
-import { HubClient, makeInvite } from "./client.js";
+import { HubClient, makeInvite, TEMP_TUNNEL_HOST as TUNNEL_HOSTS } from "./client.js";
+import { postAddress } from "./rendezvous.js";
+import { robustFetch } from "./net.js";
 import { findProjectRoot, loadConfig, updateJson } from "./config.js";
 import { joinFolder, setup } from "./setup.js";
 import { ensureCloudflared } from "./cloudflared.js";
@@ -95,7 +97,10 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
       if (hosted) await updateJson(join(root, ".collab", "config.json"), (d) => void (d.hostedHub = hosted));
       how = "created";
     }
-    if (publicBase) await updateJson(join(root, ".collab", "config.json"), (d) => void (d.publicHub = publicBase));
+    if (publicBase) {
+      await updateJson(join(root, ".collab", "config.json"), (d) => void (d.publicHub = publicBase));
+      if (how !== "joined") announceNew(root, publicBase);
+    }
   } catch (e) {
     for (const s of stops) await Promise.resolve(s()).catch(() => {});
     throw e;
@@ -140,7 +145,11 @@ export async function roomSummary(root: string, publicBase: string | null): Prom
     out.push(``, `This link works for people on the same network. For friends anywhere: use a tunnel,`, `or host a hub online (see "Host a hub online" in the README).`);
   }
   if (publicBase && TEMP_TUNNEL_HOST.test(new URL(publicBase).hostname)) {
-    out.push(``, `The tunnel address changes every time it restarts. For a permanent address, host a hub online.`);
+    out.push(
+      ``,
+      `The tunnel address changes every time it restarts; friends' computers find the new address by themselves.`,
+      `For an address that never changes (and a room that works while this computer is off), host a hub online.`,
+    );
   }
   return out;
 }
@@ -201,7 +210,10 @@ export async function resumeHostedHub(root: string, say: (m: string) => void): P
   // so the room's link (collab_status, /collab:start, invites) works again
   if (saved.hostedHub.tunnel !== false) {
     void publicAddress(saved.hostedHub.port, true, [], say, [], root).then(
-      (url) => updateJson(join(root, ".collab", "config.json"), (d) => void (d.publicHub = url)),
+      async (url) => {
+        await updateJson(join(root, ".collab", "config.json"), (d) => void (d.publicHub = url));
+        announceNew(root, url);
+      },
       () => {},
     );
   }
@@ -264,7 +276,7 @@ export async function ensureLocalHub(port: number, db: string, stops: Stop[], tr
  * the public address every minute and, when it stops answering (cloudflared died, the edge dropped it, or it never
  * came up), opens a new tunnel and saves the new address in the config of every folder that uses it.
  */
-type Keeper = { url: Promise<string>; current?: string; proc?: ChildProcess; roots: Set<string>; timer?: NodeJS.Timeout; busy?: boolean };
+type Keeper = { url: Promise<string>; current?: string; proc?: ChildProcess; roots: Set<string>; timer?: NodeJS.Timeout; busy?: boolean; posted?: number };
 const keepers = new Map<number, Keeper>();
 const tunnelProcs = new Set<ChildProcess>();
 process.once("exit", () => tunnelProcs.forEach((p) => p.kill()));
@@ -273,7 +285,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Whether a hub answers at `url` (its health page). */
 async function hubAnswers(url: string, ms: number): Promise<boolean> {
-  return fetch(url, { signal: AbortSignal.timeout(ms) })
+  return robustFetch(url, { signal: AbortSignal.timeout(ms) })
     .then((r) => (r.ok ? r.json() : null))
     .then((j: any) => j?.name === "ai-collab-hub")
     .catch(() => false);
@@ -288,13 +300,40 @@ const TUNNELS: Record<string, (port: number, say: (m: string) => void) => Promis
   cloudflare: (port, say) => startTunnel(port, say),
   "localhost.run": (port, say) => startSshTunnel(port, say, "localhost.run"),
   pinggy: (port, say) => startSshTunnel(port, say, "pinggy"),
+  serveo: (port, say) => startSshTunnel(port, say, "serveo"),
 };
 
 /** Temporary public addresses: they change when the tunnel is reopened. */
-export const TEMP_TUNNEL_HOST = /\.(trycloudflare\.com|lhr\.life|pinggy\.(link|online))$/i;
+export const TEMP_TUNNEL_HOST = TUNNEL_HOSTS;
+
+/**
+ * Tell friends' computers where the room is now: the hub signs the address with the room's key and it is posted on
+ * a public notice board, where their AI looks when the old address stops answering (see rendezvous.ts).
+ */
+async function announceRoom(root: string, url: string): Promise<boolean> {
+  try {
+    const cfg = loadConfig(root);
+    const r = await new HubClient({ ...cfg, client: "cli" }).announce(url);
+    return (await postAddress(cfg.room, r.pub, r.message)) > 0;
+  } catch {
+    return false; // an older hub, or no internet: friends then need the new link
+  }
+}
+
+/** After a room's public address is saved in its folder: post it (tunnels only; a local-network address isn't news). */
+function announceNew(root: string, url: string) {
+  if (!/^https:/.test(url)) return;
+  for (const k of keepers.values()) if (k.roots.has(root)) k.posted = Date.now();
+  void announceRoom(root, url);
+}
+
+async function announceAll(k: Keeper, url: string) {
+  k.posted = Date.now();
+  for (const r of k.roots) await announceRoom(r, url);
+}
 
 async function openTunnel(port: number, say: (m: string) => void, k: Keeper): Promise<string> {
-  const order = (process.env.COLLAB_TUNNEL || "cloudflare,localhost.run,pinggy").split(",").map((x) => x.trim()).filter((x) => TUNNELS[x]);
+  const order = (process.env.COLLAB_TUNNEL || "cloudflare,localhost.run,pinggy,serveo").split(",").map((x) => x.trim()).filter((x) => TUNNELS[x]);
   const wait = envMs("COLLAB_TUNNEL_WAIT_MS", 30_000);
   const problems: string[] = [];
   for (const name of order) {
@@ -337,7 +376,12 @@ function watchTunnel(port: number, k: Keeper, say: (m: string) => void) {
   let fails = 0;
   k.timer = setInterval(async () => {
     if (k.busy) return;
-    if (k.proc && k.current && (await hubAnswers(k.current, 10_000))) return void (fails = 0);
+    if (k.proc && k.current && (await hubAnswers(k.current, 10_000))) {
+      fails = 0;
+      // the notice board forgets after a while (ntfy.sh: 12 hours): post the address again now and then
+      if (Date.now() - (k.posted ?? 0) > envMs("COLLAB_REPOST_MS", 6 * 3600_000)) await announceAll(k, k.current);
+      return;
+    }
     if (k.proc && k.current && ++fails < 3) return; // a hiccup: give it three minutes
     if (!(await hubAnswers(`http://localhost:${port}`, 2000))) return; // the hub itself is gone: nothing to publish
     k.busy = true;
@@ -346,8 +390,9 @@ function watchTunnel(port: number, k: Keeper, say: (m: string) => void) {
       k.proc?.kill();
       const url = await openTunnel(port, say, k);
       k.url = Promise.resolve(url);
-      say(`The room has a new public link (${url}): send friends the new link.`);
+      say(`The room has a new public link (${url}); friends' computers find it by themselves.`);
       for (const r of k.roots) await updateJson(join(r, ".collab", "config.json"), (d) => void (d.publicHub = url)).catch(() => {});
+      await announceAll(k, url);
     } catch {
       /* offline or blocked: try again at the next check */
     } finally {
@@ -393,7 +438,8 @@ async function publicAddress(
       notices.push(
         `The room couldn't get an address reachable from anywhere (${why}), so for now it works only for people on ` +
           `the same network. It keeps trying in the background; ask for the link again later. If it never works, this network ` +
-          `blocks these services (a VPN usually helps), or use a hub on a server.`,
+          `blocks these services (it happens in some countries, e.g. Russia). Then: let a teammate on another network ` +
+          `start the room and join theirs, or turn on a VPN on this computer and start the room again, or use a hub on a server.`,
       );
     }
   }
@@ -448,7 +494,7 @@ function sshProgram(): string | null {
 }
 
 /** Public HTTPS address through a free SSH tunnel service (no account, nothing to install). */
-export async function startSshTunnel(port: number, _say: (m: string) => void, service: "localhost.run" | "pinggy") {
+export async function startSshTunnel(port: number, _say: (m: string) => void, service: "localhost.run" | "pinggy" | "serveo") {
   const ssh = sshProgram();
   if (!ssh) throw new Error("no ssh program on this computer");
   const home = process.env.COLLAB_HOME ?? join(homedir(), ".collab-hub");
@@ -464,6 +510,8 @@ export async function startSshTunnel(port: number, _say: (m: string) => void, se
     "-o", "ServerAliveCountMax=3",
     "-o", "ExitOnForwardFailure=yes",
   ];
+  if (service === "serveo")
+    return spawnForUrl(ssh, [...common, "-R", `80:localhost:${port}`, "serveo.net"], /https:\/\/[a-z0-9-]+\.(?:serveo\.net|serveousercontent\.com)/i, "serveo", 30_000);
   return service === "localhost.run"
     ? spawnForUrl(ssh, [...common, "-R", `80:localhost:${port}`, "nokey@localhost.run"], /https:\/\/[a-z0-9-]+\.lhr\.life/, "localhost.run", 30_000)
     : spawnForUrl(ssh, [...common, "-p", "443", "-R", `0:localhost:${port}`, "a.pinggy.io"], /https:\/\/[a-z0-9.-]+\.pinggy\.(?:link|online)/i, "pinggy", 30_000);

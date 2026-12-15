@@ -65,7 +65,7 @@ export function findProjectRoot(start: string): string | null {
 export function loadConfig(start = process.cwd()): ProjectConfig {
   const env = process.env;
   const root = env.COLLAB_DIR ? resolve(env.COLLAB_DIR) : findProjectRoot(start);
-  let file: Partial<Connection> & { shareChat?: boolean; captured?: string[]; publicHub?: string; autopilot?: boolean } = {};
+  let file: Partial<Connection> & { shareChat?: boolean; captured?: string[]; publicHub?: string; autopilot?: boolean; rendezvous?: string } = {};
   if (root && existsSync(join(root, ".collab", "config.json"))) {
     file = JSON.parse(readFileSync(join(root, ".collab", "config.json"), "utf8"));
   }
@@ -87,7 +87,7 @@ export function loadConfig(start = process.cwd()): ProjectConfig {
   }
   const shareChat = env.COLLAB_SHARE_CHAT ? !/^(0|false|off|no)$/i.test(env.COLLAB_SHARE_CHAT) : file.shareChat !== false;
   const dir = root ?? resolve(start);
-  return { hub: c.hub, room: c.room, key: c.key, name: c.name, client: c.client, root: dir, shareChat, secrets: loadLocalSecrets(dir), captured: file.captured ?? [], publicHub: file.publicHub, autopilot: file.autopilot === true };
+  return { hub: c.hub, room: c.room, key: c.key, name: c.name, client: c.client, root: dir, shareChat, secrets: loadLocalSecrets(dir), captured: file.captured ?? [], publicHub: file.publicHub, autopilot: file.autopilot === true, rendezvous: typeof file.rendezvous === "string" ? file.rendezvous : undefined };
 }
 
 export async function saveConfig(root: string, c: Omit<Connection, "secrets"> & { shareChat?: boolean }) {
@@ -99,6 +99,24 @@ export async function saveConfig(root: string, c: Omit<Connection, "secrets"> & 
   const data = { ...prev, hub: c.hub, room: c.room, key: c.key, name: c.name, shareChat: c.shareChat !== false };
   await writeAtomic(join(root, ".collab", "config.json"), JSON.stringify(data, null, 2) + "\n", 0o600);
   await writeFile(join(root, ".collab", ".gitignore"), "*\n");
+}
+
+/**
+ * Remember the room's public key in the folder's config, so this computer can find the room by itself when the room's
+ * address changes (a tunnel reopened). Asked once; hubs older than 0.12 don't have one.
+ */
+export async function rememberRendezvous(root: string, api: { rendezvousKey(): Promise<string | null> }): Promise<string | null> {
+  const file = join(root, ".collab", "config.json");
+  let cur: any = {};
+  try {
+    cur = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  if (cur.rendezvous) return cur.rendezvous;
+  const pub = await api.rendezvousKey().catch(() => null);
+  if (pub) await updateJson(file, (d) => void (d.rendezvous = pub)).catch(() => {});
+  return pub;
 }
 
 /** Read-modify-write a JSON file, creating it if needed. */

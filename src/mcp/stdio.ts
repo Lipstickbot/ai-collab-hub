@@ -9,7 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { ChatEntry, MemoryUpdate, RoomApi, UpdatesOptions } from "../api.js";
 import { HubClient } from "../client.js";
-import { findProjectRoot, loadConfig, type ProjectConfig } from "../config.js";
+import { findProjectRoot, loadConfig, rememberRendezvous, type ProjectConfig } from "../config.js";
 import { FolderSync } from "../sync.js";
 import { GuardedSync } from "../sync-guard.js";
 import { VERSION } from "../version.js";
@@ -41,6 +41,11 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
     conn = { ...cfg, client: cfg.client ?? client };
     api = new HubClient(conn);
     log(`connected to room ${cfg.room} on ${cfg.hub} as ${cfg.name}`);
+    // so this computer can find the room again by itself if its address changes
+    if (!conn.rendezvous) {
+      const c = conn;
+      void rememberRendezvous(cfg.root, api).then((pub) => void (pub && (c.rendezvous = pub)));
+    }
     return api;
   };
   const need = (): HubClient => {

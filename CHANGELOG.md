@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.12.0 — 2026-12-15
+
+**Rooms that work across countries, and friends who reconnect by themselves**
+- When the room's temporary address changes (the host restarted their AI, or the tunnel was replaced), friends'
+  computers find the room again by themselves and carry on: no new link to send. The host's computer posts the room's
+  address, signed with the room's own key, on a public notice board (ntfy.sh) under a topic only people in the room can
+  work out; a friend's computer reads it when the old address stops answering, checks the signature and reconnects.
+  Nobody else can post an address there that a friend's computer would accept. `COLLAB_RENDEZVOUS=off` turns it off.
+- One more free tunnel service, Serveo, after Cloudflare, localhost.run and Pinggy, for networks that block the others.
+- Where a computer can't resolve a tunnel's name (some providers can't resolve `*.trycloudflare.com`), the name is looked
+  up through public DNS servers, and the request still checks the real certificate.
+- When no tunnel works from the host's network, the message says what to do: let a teammate on another network start
+  the room, or turn on a VPN, or use a hub on a server.
+
 ## 0.11.0 — 2026-12-15
 
 **Autopilot**

@@ -2,6 +2,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
 import { ConflictError, sha256, type Task } from "../api.js";
+import { newRoomKeys } from "../rendezvous.js";
 
 export { ConflictError, sha256 };
 
@@ -282,6 +283,18 @@ export class Store {
   }
 
   // ---- tasks and room settings -------------------------------------------------
+
+  /** The room's key pair for posting its address when it moves (made on first use). */
+  roomKeys(room: string): { pub: string; priv: string } {
+    let pub = this.setting(room, "rv_pub");
+    let priv = this.setting(room, "rv_priv");
+    if (!pub || !priv) {
+      ({ pub, priv } = newRoomKeys());
+      this.setSetting(room, "rv_pub", pub);
+      this.setSetting(room, "rv_priv", priv);
+    }
+    return { pub, priv };
+  }
 
   setting(room: string, key: string): string | null {
     return (this.db.prepare("SELECT value FROM room_settings WHERE room = ? AND key = ?").get(room, key) as any)?.value ?? null;

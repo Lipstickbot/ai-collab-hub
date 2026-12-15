@@ -91,7 +91,8 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
             (hosted
               ? `\nThe room's hub runs inside this AI session on this computer: it is reachable while this session is open.` +
                 (r.publicBase && TEMP_TUNNEL_HOST.test(new URL(r.publicBase).hostname)
-                  ? ` Its address changes when the session restarts: then send friends the new link (they just /collab:join it again).`
+                  ? ` Its address changes when the session restarts; friends' computers (version 0.12 or newer) find the new ` +
+                    `address by themselves and reconnect, so nobody needs a new link.`
                   : "")
               : "") +
             (r.notice ? `\n\nNote: ${r.notice}` : "") +

@@ -22,6 +22,8 @@ process.env.COLLAB_TUNNEL_WAIT_MS = "0";
 process.env.COLLAB_TUNNEL = "cloudflare"; // the SSH fallbacks get their own test
 process.env.COLLAB_NO_UPDATE_CHECK = "1";
 process.env.COLLAB_NO_SELF_UPDATE = "1";
+process.env.COLLAB_RENDEZVOUS = "off"; // the notice board gets its own test
+process.env.COLLAB_NO_DNS_FALLBACK = "1";
 let tmp: string;
 let hub: Awaited<ReturnType<typeof startHub>>;
 let room: { id: string; key: string };
@@ -55,6 +57,29 @@ const runHook = (cwd: string, event: string, transcript?: string) =>
 
 const read = (p: string) => readFile(p, "utf8").catch(() => null);
 const text = (r: any) => r.content.map((c: any) => c.text).join("\n") as string;
+
+/** A stand-in for the public notice board (ntfy.sh): posts are kept per topic and read back as JSON lines. */
+async function noticeBoard() {
+  const { createServer } = await import("node:http");
+  const board = new Map<string, string[]>();
+  const srv = createServer(async (q, r) => {
+    const [topic, what] = new URL(q.url!, "http://x").pathname.split("/").filter(Boolean);
+    if (q.method === "POST" && topic && !what) {
+      let b = "";
+      for await (const c of q) b += c;
+      board.set(topic, [...(board.get(topic) ?? []), b]);
+      return r.end("{}");
+    }
+    if (q.method === "GET" && what === "json") {
+      return r.end((board.get(topic) ?? []).map((m, i) => JSON.stringify({ id: String(i), event: "message", topic, message: m })).join("\n"));
+    }
+    r.writeHead(404).end();
+  }).listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  /** Addresses posted so far, oldest first. */
+  const posted = () => [...board.values()].flat().map((m) => JSON.parse(m).u as string);
+  return { srv, url: `http://127.0.0.1:${(srv.address() as any).port}`, posted };
+}
 
 before(async () => {
   tmp = await mkdtemp(join(tmpdir(), "collab-test-"));
@@ -1132,7 +1157,8 @@ test("a tunnel that dies is replaced by itself, and the room's link follows it",
     `#!/bin/sh\n[ "$1" = --version ] && { echo "cloudflared version 2026.12.0"; exit 0; }\necho "$$" >> "${join(base, "launches")}"\necho "INF |  https://brook-$$.trycloudflare.com  |" >&2\nexec sleep 120\n`,
   );
   await chmod(join(bin, "cloudflared"), 0o755);
-  const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin`, COLLAB_HOME: join(base, "home"), COLLAB_TUNNEL_CHECK_MS: "300" } as Record<string, string>;
+  const nb = await noticeBoard();
+  const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin`, COLLAB_HOME: join(base, "home"), COLLAB_TUNNEL_CHECK_MS: "300", COLLAB_RENDEZVOUS: nb.url } as Record<string, string>;
   const c = new Client({ name: "claude-code", version: "1" });
   await c.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp"], cwd: folder, env, stderr: "ignore" }));
   try {
@@ -1141,11 +1167,57 @@ test("a tunnel that dies is replaced by itself, and the room's link follows it",
     assert.match(first, /^https:\/\/brook-\d+\.trycloudflare\.com$/);
     const pid = Number((await readFile(join(base, "launches"), "utf8")).trim().split("\n")[0]);
     process.kill(pid); // cloudflared dies (or the edge drops it)
+    // the room's address is posted for friends' computers to find
+    await waitFor(() => nb.posted().includes(first), "the address posted on the notice board", 5000);
     await waitFor(() => loadConfig(folder).publicHub !== first, "a new tunnel and link", 10000);
     assert.match(loadConfig(folder).publicHub!, /^https:\/\/brook-\d+\.trycloudflare\.com$/);
+    await waitFor(() => nb.posted().at(-1) === loadConfig(folder).publicHub, "the new address posted too", 5000);
     assert.match(text(await c.callTool({ name: "collab_start_room", arguments: {} })), new RegExp(loadConfig(folder).publicHub!.replace(/[/.]/g, "\\$&")));
   } finally {
     await c.close();
+    nb.srv.close();
+  }
+});
+
+test("when the room's address changes, friends' computers find it again by themselves", async () => {
+  const { postAddress, newRoomKeys, signAddress } = await import("../src/rendezvous.js");
+  const { srv, url: boardUrl } = await noticeBoard();
+  const saved = { b: process.env.COLLAB_RENDEZVOUS, g: process.env.COLLAB_RENDEZVOUS_GAP_MS };
+  process.env.COLLAB_RENDEZVOUS = boardUrl;
+  process.env.COLLAB_RENDEZVOUS_GAP_MS = "0";
+  try {
+    // Kim joins: her computer keeps the room's public key
+    const owner = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "alice" });
+    const kim = await owner.invite("Kim");
+    const dirK = join(tmp, "kim");
+    await joinFolderFn(kim.invite, { dir: dirK, say: () => {} });
+    const pub = loadConfig(dirK).rendezvous;
+    assert.ok(pub && pub === (await owner.rendezvousKey()), "the room's public key is saved on joining");
+
+    // the room's address changes (the owner's tunnel reopened elsewhere); Kim's config still has the old one
+    const { updateJson } = await import("../src/config.js");
+    await updateJson(join(dirK, ".collab", "config.json"), (d) => void (d.hub = "http://127.0.0.1:9"));
+    await assert.rejects(new HubClient({ ...loadConfig(dirK), rendezvous: undefined }).status(), /can't reach the room's server/);
+    // nothing posted yet: still unreachable
+    await assert.rejects(new HubClient(loadConfig(dirK)).status(), /can't reach the room's server/);
+
+    // only the owner's computer can have the hub sign an address
+    await assert.rejects(new HubClient({ hub: hub.url, room: room.id, key: kim.invite.split("#")[1], name: "Kim" }).announce(hub.url), /only the room's owner/);
+    // someone posts a forged newer address: ignored
+    const forged = signAddress(room.id, newRoomKeys().priv, "http://127.0.0.1:10", Date.now() + 60_000);
+    assert.equal(await postAddress(room.id, pub!, forged), 1);
+    // the owner's computer posts the room's new address, signed by the hub
+    const a = await owner.announce(hub.url);
+    assert.equal(await postAddress(room.id, a.pub, a.message), 1);
+
+    // Kim's AI just carries on: her computer finds the room at its new address and remembers it
+    const st = await new HubClient(loadConfig(dirK)).status();
+    assert.equal(st.room.id, room.id);
+    assert.equal(loadConfig(dirK).hub, hub.url.replace(/\/+$/, ""));
+  } finally {
+    process.env.COLLAB_RENDEZVOUS = saved.b ?? "off";
+    process.env.COLLAB_RENDEZVOUS_GAP_MS = saved.g ?? "";
+    srv.close();
   }
 });
 
@@ -1229,7 +1301,7 @@ test("when Cloudflare's tunnel doesn't work from this network, the room tries SS
   await writeFile(join(bin, "cloudflared"), `#!/bin/sh\n[ "$1" = --version ] && { echo "cloudflared version 2026.12.0"; exit 0; }\necho "cloudflared $*" >> "${log}"\necho "INF https://blocked-net-1.trycloudflare.com" >&2\nexec sleep 120\n`);
   await writeFile(
     join(bin, "ssh"),
-    `#!/bin/sh\necho "ssh $*" >> "${log}"\ncase "$*" in *nokey@localhost.run*) echo "abc tunneled with tls termination, https://abc123def.lhr.life" ;; *a.pinggy.io*) echo "https://rnxyz-1-2-3-4.a.free.pinggy.link" ;; esac\nexec sleep 120\n`,
+    `#!/bin/sh\necho "ssh $*" >> "${log}"\ncase "$*" in *nokey@localhost.run*) echo "abc tunneled with tls termination, https://abc123def.lhr.life" ;; *a.pinggy.io*) echo "https://rnxyz-1-2-3-4.a.free.pinggy.link" ;; *serveo.net*) echo "Forwarding HTTP traffic from https://f00d1234.serveousercontent.com" ;; esac\nexec sleep 120\n`,
   );
   for (const f of ["cloudflared", "ssh"]) await chmod(join(bin, f), 0o755);
   const start = async (dir: string, extra: Record<string, string>) => {
@@ -1245,7 +1317,7 @@ test("when Cloudflare's tunnel doesn't work from this network, the room tries SS
   const a = await start(join(base, "a"), { COLLAB_TUNNEL_WAIT_MS: "800" });
   try {
     await waitFor(() => a.out().includes("Send this link"), "host is live", 30000);
-    assert.match(a.out(), /cloudflare: https:\/\/blocked-net-1\.trycloudflare\.com didn't answer from the internet; localhost\.run: https:\/\/abc123def\.lhr\.life didn't answer[^;]*; pinggy: https:\/\/rnxyz-1-2-3-4\.a\.free\.pinggy\.link didn't answer/);
+    assert.match(a.out(), /cloudflare: https:\/\/blocked-net-1\.trycloudflare\.com didn't answer from the internet; localhost\.run: https:\/\/abc123def\.lhr\.life didn't answer[^;]*; pinggy: https:\/\/rnxyz-1-2-3-4\.a\.free\.pinggy\.link didn't answer[^;]*; serveo: https:\/\/f00d1234\.serveousercontent\.com didn't answer/);
     assert.match(a.out(), /\/collab:join http:\/\//);
   } finally {
     a.p.kill();
@@ -1253,6 +1325,7 @@ test("when Cloudflare's tunnel doesn't work from this network, the room tries SS
   const calls = await readFile(log, "utf8");
   assert.match(calls, /ssh .*-R 80:localhost:\d+ nokey@localhost\.run/);
   assert.match(calls, /ssh .*-p 443 -R 0:localhost:\d+ a\.pinggy\.io/);
+  assert.match(calls, /ssh .*-R 80:localhost:\d+ serveo\.net/);
   assert.match(calls, /BatchMode=yes/);
   // where an SSH service works, its link is the room's link
   const b = await start(join(base, "b"), { COLLAB_TUNNEL: "localhost.run" });

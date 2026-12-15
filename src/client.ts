@@ -1,5 +1,7 @@
 // HTTP implementation of RoomApi.
 import { redactSecrets } from "./redact.js";
+import { findRoomAgain } from "./rendezvous.js";
+import { robustFetch } from "./net.js";
 import { ConflictError, HubError, type ChatEntry, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI } from "./api.js";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
 
@@ -11,7 +13,14 @@ export interface Connection {
   client?: string; // "claude-code", "gemini-cli", ...
   /** Literal secret values (from .env) to mask in anything this client shares. */
   secrets?: string[];
+  /** The room's public key: lets this client find the room again by itself when its address changes. */
+  rendezvous?: string;
+  /** The project folder, whose config gets the room's new address. */
+  root?: string;
 }
+
+/** Temporary public addresses (tunnels): they change when the tunnel is reopened. */
+export const TEMP_TUNNEL_HOST = /\.(trycloudflare\.com|lhr\.life|pinggy\.(link|online)|serveo\.net|serveousercontent\.com)$/i;
 
 export async function createRoom(hub: string, name: string): Promise<{ id: string; key: string; name: string; invite: string }> {
   const res = await fetchOrExplain(new URL("/api/rooms", hub), {
@@ -25,20 +34,22 @@ export async function createRoom(hub: string, name: string): Promise<{ id: strin
 
 /** fetch, with a plain explanation when the room's server can't be reached at all. */
 async function fetchOrExplain(url: URL, init: RequestInit): Promise<Response> {
-  const tunnel = /\.(trycloudflare\.com|lhr\.life|pinggy\.(link|online))$/i.test(url.hostname);
+  const tunnel = TEMP_TUNNEL_HOST.test(url.hostname);
   const explain = () =>
     new HubError(
       0,
       `can't reach the room's server at ${url.origin}: the computer hosting the room may be off, or the AI session that ` +
         `runs it closed. Files you change stay on disk and are shared when the room is back.` +
         (tunnel
-          ? ` This is a temporary internet link: it changes when the room's owner restarts their AI ` +
-            `session. Ask them for the current link (they type /collab:start) and join with it: /collab:join <new link>.`
+          ? ` This is a temporary internet link: it changes when the room's owner restarts their AI session. ` +
+            `This computer looks for the room's new address by itself and reconnects as soon as the room is back ` +
+            `(the owner just opens their AI in the project folder). If that doesn't happen, ask them for the current ` +
+            `link (they type /collab:start) and join with it: /collab:join <new link>.`
           : ""),
     );
   let res: Response;
   try {
-    res = await fetch(url, init);
+    res = await robustFetch(url, init);
   } catch (e: any) {
     if (e?.name === "AbortError" || init.signal?.aborted) throw e;
     throw explain();
@@ -70,7 +81,20 @@ export class HubClient implements RoomApi {
     this.me = c.name;
   }
 
-  private async req(method: string, path: string, query: Record<string, any> = {}, body?: any, signal?: AbortSignal) {
+  private async req(method: string, path: string, query: Record<string, any> = {}, body?: any, signal?: AbortSignal): Promise<any> {
+    try {
+      return await this.req1(method, path, query, body, signal);
+    } catch (e) {
+      // the room's address stopped answering: if it moved, follow it and try once more
+      if (!(e instanceof HubError && e.status === 0)) throw e;
+      const moved = await findRoomAgain(this.c).catch(() => null);
+      if (!moved) throw e;
+      this.c.hub = moved;
+      return this.req1(method, path, query, body, signal);
+    }
+  }
+
+  private async req1(method: string, path: string, query: Record<string, any> = {}, body?: any, signal?: AbortSignal) {
     const url = new URL(`/api/rooms/${encodeURIComponent(this.c.room)}${path}`, this.c.hub);
     for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
     const res = await fetchOrExplain(url, {
@@ -89,6 +113,16 @@ export class HubClient implements RoomApi {
     if (res.status === 409 && data?.error === "conflict") throw new ConflictError(data.current ?? null);
     if (!res.ok) throw new HubError(res.status, data?.error ?? `HTTP ${res.status}`, data);
     return data;
+  }
+
+  /** The room's public key, for finding the room again when its address changes (null on older hubs). */
+  async rendezvousKey(): Promise<string | null> {
+    return this.req("GET", "/rendezvous").then((r) => r?.pub ?? null, () => null);
+  }
+
+  /** Room owner: the room's new public address, signed by the hub, to post where friends' computers look for it. */
+  announce(url: string): Promise<{ pub: string; message: { u: string; t: number; s: string } }> {
+    return this.req("POST", "/announce", {}, { url });
   }
 
   status(): Promise<RoomStatus> {

@@ -16,8 +16,14 @@ it from this repository and checks every file against the published SHA-256 list
 app's copy of this plugin's marketplace (`git pull` in `~/.claude/plugins/marketplaces/ai-collab-hub`, from GitHub), so
 the app can update the plugin's commands (`COLLAB_NO_SELF_UPDATE=1`: only tell me; `COLLAB_NO_UPDATE_CHECK=1`: don't
 check). A room opened to the internet
-uses a Cloudflare quick tunnel (`trycloudflare.com`): Cloudflare relays the room's traffic to your computer, the same way it
-serves many websites. Use `--local` or your own hub if you don't want that.
+uses a free tunnel service: a Cloudflare quick tunnel (`trycloudflare.com`), or where that doesn't work from your
+network, localhost.run, Pinggy or Serveo (over SSH). The service relays the room's traffic to your computer, the same way
+Cloudflare serves many websites. So that friends' computers can follow the room when this temporary address changes,
+the computer hosting the room posts the address, signed with the room's key, to the public notice board `ntfy.sh` under a
+topic that only people in the room can work out; their computers read it there when the old address stops answering.
+Only the address is posted, nothing that lets anyone in (`COLLAB_RENDEZVOUS=off` turns this off). Where this computer
+can't resolve a tunnel's name, it is looked up through public DNS servers (Cloudflare, Google, Yandex, Quad9;
+`COLLAB_NO_DNS_FALLBACK=1` turns that off). Use `--local` or your own hub if you don't want any of this.
 
 ## What is shared
 

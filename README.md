@@ -80,8 +80,11 @@ In **Claude Code**, install the plugin and do everything from the chat:
 Everything about splitting the work, the autopilot and who did what is in [Work as a team](#work-as-a-team).
 
 No questions, no names to type: names come from each computer, and the room is reachable over the internet
-through a free temporary tunnel: Cloudflare, or an SSH tunnel service where Cloudflare's is blocked (add `--local` to keep
-it on your network).
+through a free temporary tunnel: Cloudflare, or where it's blocked an SSH tunnel service (localhost.run, Pinggy, Serveo);
+add `--local` to keep it on your network. The tunnel's address changes when the host restarts their AI, and friends'
+computers **find the room again by themselves**: no new link to send. If the room still says it works only on the same
+network, that network blocks all of these services: turn on a VPN on the host's computer and open the room again
+(*"start a collab room"*), or host a hub online.
 The plugin keeps itself up to date: when a new version is out, it downloads it in the background (checked file by
 file) and uses it from the next session. To get it right away, ask your AI *"update collab"*.
 
@@ -489,7 +492,9 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
   a selector change in `sites.json`, deliverable through the hub.
 - MCP clients without hooks or the extension rely on the AI calling `collab_log_chat`; the hub reminds it,
   but can't force it.
-- A quick tunnel changes address on every restart; teammates then need the new link (they just join it again). Host a hub for a fixed address.
+- A quick tunnel changes address on every restart. Teammates' computers find the new address by themselves (the host posts
+  it, signed, on a public notice board), but the room only works while the host's computer and AI session are on. Host a
+  hub for a fixed address that is always up.
 - Secret detection is thorough but pattern-based: it can't recognise a secret that looks like an ordinary word.
 
 ## Roadmap

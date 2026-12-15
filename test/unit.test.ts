@@ -321,6 +321,7 @@ test("a temporary link whose room moved explains how to get the new one, not 'HT
     srv.close();
   }
   // a trycloudflare address that doesn't resolve: how to get the current link
+  process.env.COLLAB_NO_DNS_FALLBACK = "1";
   const gone = new HubClient({ hub: "https://gone-link-test.invalid.trycloudflare.com", room: "r", key: "k", name: "Ann" });
   await assert.rejects(gone.status(), /temporary internet link: it changes[\s\S]*\/collab:join <new link>/);
 });
@@ -344,4 +345,18 @@ test("three-way merge: changes in different places combine; the same lines chang
   assert.equal(merge3("a\nc", "a\nann\nc", "a\nbob\nc"), null);
   // empty base (both created the file)
   assert.equal(merge3("", "x", "y"), null);
+});
+
+test("a room's new address is signed: anyone can read it, only the room's hub can write it", async () => {
+  const { newRoomKeys, signAddress, checkAddress, topicFor } = await import("../src/rendezvous.js");
+  const k = newRoomKeys(), other = newRoomKeys();
+  const m = signAddress("room1", k.priv, "https://new-place.trycloudflare.com");
+  assert.ok(checkAddress("room1", k.pub, m));
+  assert.ok(!checkAddress("room2", k.pub, m), "bound to the room");
+  assert.ok(!checkAddress("room1", k.pub, { ...m, u: "https://evil.example.com" }), "the address can't be swapped");
+  assert.ok(!checkAddress("room1", k.pub, { ...m, t: m.t + 1 }), "nor its time");
+  assert.ok(!checkAddress("room1", k.pub, signAddress("room1", other.priv, "https://evil.example.com")), "another key");
+  assert.ok(!checkAddress("room1", k.pub, signAddress("room1", k.priv, "https://x.example.com/path")), "an origin only");
+  assert.match(topicFor("room1", k.pub), /^aich-[0-9a-f]{40}$/);
+  assert.notEqual(topicFor("room1", k.pub), topicFor("room1", other.pub));
 });

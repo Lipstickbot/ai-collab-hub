@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { homedir, platform, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { HubClient, parseInvite } from "./client.js";
-import { findProjectRoot, loadConfig, saveConfig, updateJson } from "./config.js";
+import { findProjectRoot, loadConfig, rememberRendezvous, saveConfig, updateJson } from "./config.js";
 
 export interface JoinResult {
   root: string;
@@ -77,6 +77,7 @@ export async function joinFolder(
   const api = new HubClient({ hub: conn.hub, room: conn.room, key: conn.key, name: conn.name, client: o.client ?? "cli" });
   const st = await api.status();
   await saveConfig(root, conn);
+  await rememberRendezvous(root, api);
   await api.join();
   say(`Joined room "${st.room.name}" as ${conn.name}. Config saved to ${join(root, ".collab", "config.json")} (git-ignored).`);
   say(`${st.fileCount} shared files, ${st.members.length} members so far.\n`);

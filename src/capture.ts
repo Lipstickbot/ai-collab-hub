@@ -8,7 +8,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ChatEntry } from "./api.js";
 import { HubClient } from "./client.js";
-import { findProjectRoot, loadConfig, type ProjectConfig } from "./config.js";
+import { findProjectRoot, loadConfig, rememberRendezvous, type ProjectConfig } from "./config.js";
 import { buildContext } from "./context.js";
 import { isPrivate } from "./redact.js";
 
@@ -17,6 +17,7 @@ export type CaptureSource = "claude-code" | "gemini" | "cursor" | "codex";
 /** Text to put in the model's context: the project memory (optional) and teammates' new activity. */
 export async function roomContext(cfg: ProjectConfig, opts: { memory: boolean }): Promise<string> {
   const api = new HubClient(cfg);
+  if (!cfg.rendezvous) cfg.rendezvous = (await rememberRendezvous(cfg.root, api)) ?? undefined;
   const r = await buildContext(api, { reader: `${cfg.name}:agent`, memory: opts.memory ? "always" : "fresh", audience: "agent" });
   const { conflictReminder } = await import("./conflicts.js");
   return r.text + (await conflictReminder(cfg.root).catch(() => ""));
