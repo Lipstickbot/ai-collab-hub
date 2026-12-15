@@ -1,6 +1,6 @@
 // In-process implementation of RoomApi on top of the Store, plus long-poll wakeups.
 import { EventEmitter } from "node:events";
-import { ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult } from "../api.js";
+import { ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult } from "../api.js";
 import { unifiedDiff, diffStats } from "../diff.js";
 import { findSecretsInFile, redactSecrets } from "../redact.js";
 import { MAX_MEMORY_BYTES, MEMORY_PATH, MEMORY_TEMPLATE, applyMemoryUpdate, memoryIsEmpty } from "../memory.js";
@@ -220,7 +220,97 @@ class LocalRoomApi implements RoomApi {
   // ---- task board ----------------------------------------------------------
 
   async tasks(): Promise<TaskBoard> {
-    return { coordinator: this.store.setting(this.room, "coordinator"), tasks: this.store.tasks(this.room) };
+    return {
+      coordinator: this.store.setting(this.room, "coordinator"),
+      autopilot: this.store.setting(this.room, "autopilot") === "1",
+      tasks: this.store.tasks(this.room),
+    };
+  }
+
+  async setAutopilot(on: boolean): Promise<TaskBoard> {
+    const coordinator = this.store.setting(this.room, "coordinator");
+    if (coordinator && coordinator !== this.me) throw new HubError(403, `only the coordinator (${coordinator}) turns the room's autopilot on or off`);
+    this.store.setSetting(this.room, "autopilot", on ? "1" : null);
+    this.event({
+      type: "message",
+      text: on
+        ? "[tasks] turned the autopilot on: when a task is accepted, its person gets the next free task, and people are told when their task can start"
+        : "[tasks] turned the autopilot off",
+      path: null,
+      version: null,
+    });
+    return this.tasks();
+  }
+
+  async contributions(): Promise<Contribution[]> {
+    const tasks = this.store.tasks(this.room);
+    const act = new Map(this.store.activity(this.room).map((a) => [a.name, a]));
+    const names = new Set([...act.keys(), ...tasks.map((t) => t.assignee).filter((n): n is string => !!n)]);
+    names.delete("viewer");
+    return [...names]
+      .map((name) => {
+        const mine = tasks.filter((t) => t.assignee === name);
+        const done = mine.filter((t) => t.status === "done");
+        const a = act.get(name);
+        return {
+          name,
+          tasksDone: done.length,
+          firstTime: done.filter((t) => t.reopens === 0).length,
+          sentBack: mine.reduce((n, t) => n + t.reopens, 0),
+          inProgress: mine.filter((t) => t.status === "doing").length,
+          inReview: mine.filter((t) => t.status === "review").length,
+          blocked: mine.filter((t) => t.status === "blocked").length,
+          fileEdits: a?.fileEdits ?? 0,
+          filesTouched: a?.filesTouched ?? 0,
+          chatTurns: a?.chatTurns ?? 0,
+          messages: a?.messages ?? 0,
+          lastActive: a?.lastActive ?? null,
+        };
+      })
+      .sort((x, y) => y.tasksDone - x.tasksDone || y.fileEdits - x.fileEdits || x.name.localeCompare(y.name));
+  }
+
+  /**
+   * The room's autopilot, after a task was accepted: its person gets their next task (theirs if they have one ready,
+   * else the first free one), people whose tasks waited for it are told they can start, and when nothing is left the
+   * coordinator is told to check the result and plan what's next. Posted as one message that mentions each person.
+   */
+  private async autopilot(t: Task) {
+    if (this.store.setting(this.room, "autopilot") !== "1") return;
+    const all = this.store.tasks(this.room);
+    const byId = new Map(all.map((x) => [x.id, x]));
+    const ready = (x: Task) => x.status === "todo" && x.after.every((id) => ["done", "cancelled"].includes(byId.get(id)?.status ?? "done"));
+    const lines: string[] = [];
+    const told = new Set<string>();
+    const who = t.assignee;
+    if (who) {
+      const busy = all.find((x) => x.assignee === who && x.status === "doing");
+      const own = all.find((x) => x.assignee === who && ready(x));
+      if (!busy && own) {
+        lines.push(`@${who}: next for you: #${own.id} ${own.title} (collab_task take ${own.id}).`);
+        told.add(who);
+      } else if (!busy) {
+        const free = all.find((x) => !x.assignee && ready(x));
+        if (free && this.store.saveTask(this.room, { ...free, assignee: who }, { status: free.status, assignee: null })) {
+          lines.push(`@${who}: #${free.id} ${free.title} is yours now (collab_task take ${free.id}).`);
+          told.add(who);
+        }
+      }
+    }
+    for (const x of all) {
+      if (x.after.includes(t.id) && ready(x)) {
+        if (x.assignee && !told.has(x.assignee)) {
+          lines.push(`@${x.assignee}: #${x.id} ${x.title} can start now (#${t.id} is done).`);
+          told.add(x.assignee);
+        } else if (!x.assignee) lines.push(`#${x.id} ${x.title} can start now; anyone can take it.`);
+      }
+    }
+    if (all.every((x) => x.status === "done" || x.status === "cancelled")) {
+      const c = this.store.setting(this.room, "coordinator");
+      lines.push(`${c ? `@${c}: ` : ""}all tasks are done. Check the result against the goal, then plan the next step (/collab:plan).`);
+    }
+    if (!lines.length) return;
+    await this.svc.api(this.room, "hub", "autopilot").send(clip(`[autopilot] ${lines.join("\n")}`, 3000));
   }
 
   async plan(list: NewTask[], opts: { coordinate?: boolean; replace?: boolean } = {}): Promise<Task[]> {
@@ -295,6 +385,7 @@ class LocalRoomApi implements RoomApi {
         says = `approved #${t.id} "${t.title}"`;
         break;
       case "reopen":
+        if (t.status === "review" || t.status === "done") next.reopens = t.reopens + 1;
         next.status = "todo";
         says = `reopened #${t.id} "${t.title}"${t.assignee ? ` for ${t.assignee}` : ""}`;
         break;
@@ -330,6 +421,7 @@ class LocalRoomApi implements RoomApi {
     const saved = this.store.saveTask(this.room, next, { status: t.status, assignee: t.assignee });
     if (!saved) throw new HubError(409, `task #${t.id} changed just now; look at it again (collab_tasks)`);
     this.event({ type: "message", text: clip(`[tasks] ${says}${note ? `: ${note}` : ""}`, 1500), path: null, version: null });
+    if (saved.status === "done" && t.status !== "done") await this.autopilot(saved).catch(() => {});
     return saved;
   }
 }

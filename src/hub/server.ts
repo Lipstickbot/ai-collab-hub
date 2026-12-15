@@ -291,6 +291,10 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
         const b = (await readJson(req)) ?? {};
         return sendJson(res, 201, await api.plan(b.tasks, { coordinate: b.coordinate, replace: b.replace }));
       }
+      case "POST /autopilot":
+        return sendJson(res, 200, await api.setAutopilot(!!(await readJson(req))?.on));
+      case "GET /contributions":
+        return sendJson(res, 200, await api.contributions());
       case "POST /task": {
         const b = (await readJson(req)) ?? {};
         return sendJson(res, 200, await api.updateTask(Number(b.id), { action: b.action, note: b.note, assignee: b.assignee }));

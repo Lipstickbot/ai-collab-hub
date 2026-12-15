@@ -149,7 +149,13 @@ export async function handleCapture(source: CaptureSource, input: any, opts: { p
         const { takeNewEntries } = await import("./transcript.js");
         await shareEntries(cfg, "claude-code", await takeNewEntries(cfg.root, transcript));
       }
-      if (event === "Stop" || event === "SessionEnd") return "";
+      if (event === "Stop") {
+        // personal autopilot: go on with the next task from the room's board instead of waiting for the user
+        const { autopilotContinue } = await import("./autopilot.js");
+        const reason = await autopilotContinue(cfg).catch(() => null);
+        return reason ? JSON.stringify({ decision: "block", reason }) : "";
+      }
+      if (event === "SessionEnd") return "";
       return roomContext(cfg, { memory: event === "SessionStart" });
     }
   }

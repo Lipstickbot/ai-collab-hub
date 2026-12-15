@@ -70,6 +70,8 @@ In **Claude Code**, install the plugin and do everything from the chat:
 /collab:team             → who's in, roles; "make Bob an admin", "remove Bob", "new link"
 /collab:plan <goal>      → split the work into tasks for everyone in the room; you coordinate and review
 /collab:tasks            → the task board; "next" takes your task, "review" checks the team's work
+/collab:autopilot        → accepted work brings each person their next task; your Claude goes on by itself
+/collab:stats            → who did how much: tasks, file changes, conversation
 ```
 
 **The orchestrator.** `/collab:plan` turns a goal into small tasks on the room's board, each with the files it

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.0 — 2026-12-15
+
+**Autopilot**
+- The room's autopilot (`/collab:autopilot`, or "turn on the autopilot"): when the coordinator accepts a task, its
+  person gets their next task (the next free one is assigned to them if they have none) and a message that mentions
+  them; people whose task waited for it are told it can start; when everything is done, the coordinator is told to
+  check the result and plan what's next.
+- On your own computer, Claude Code with the autopilot on goes straight on to your next task when it finishes one,
+  telling you in one line, instead of waiting for your message. It stops when you said to wait or a task needs your
+  decision, never pushes the same task twice, and does at most a dozen tasks a day.
+
+**Who did how much**
+- `/collab:stats` (`collab_contributions`) and a table on the room page's "Tasks" tab: tasks done and how many were
+  accepted the first time, sent back for fixes, in progress, file changes, requests to the AI, last active.
+
 ## 0.10.0 — 2026-12-15
 
 **The orchestrator: one plan, everyone's AI on its own part**

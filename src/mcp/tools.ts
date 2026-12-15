@@ -6,7 +6,7 @@ import type { RoomApi, HubEvent } from "../api.js";
 import { ConflictError, type Memory } from "../api.js";
 import { MEMORY_PATH, MEMORY_SECTIONS } from "../memory.js";
 import { isPrivate } from "../redact.js";
-import { briefingTasks, claimedBy, nextFor, renderBoard, tasksReminder, waitingFor } from "../tasks.js";
+import { briefingTasks, claimedBy, nextFor, renderBoard, renderContributions, tasksReminder, waitingFor } from "../tasks.js";
 
 export interface ToolOptions {
   /** Hub-side cursor name for collab_updates, e.g. "alice:mcp". */
@@ -78,7 +78,7 @@ export async function projectBriefing(api: RoomApi): Promise<string> {
     api.listFiles(),
     api.updates({ since: 0, includeOwn: true, peek: true, limit: 500 }).catch(() => ({ events: [] as HubEvent[] })),
     api.chatHistory({ limit: 200 }).catch(() => [] as HubEvent[]),
-    api.tasks().catch(() => ({ coordinator: null, tasks: [] })),
+    api.tasks().catch(() => ({ coordinator: null, autopilot: false, tasks: [] })),
   ]);
   const people = st.members.filter((m) => m.name !== "hub");
   const out: string[] = [
@@ -311,7 +311,7 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
     async ({ path, content, base_version, summary }) => {
       try {
         const m = await api.writeFile(path, content, { baseVersion: base_version, summary });
-        const busy = claimedBy(await api.tasks().catch(() => ({ coordinator: null, tasks: [] })), api.me, m.path);
+        const busy = claimedBy(await api.tasks().catch(() => ({ coordinator: null, autopilot: false, tasks: [] })), api.me, m.path);
         const warn = busy.length
           ? ` Note: ${busy.map((t) => `${t.assignee} is working on this file (task #${t.id} ${t.title})`).join("; ")}; tell them with collab_send what you changed.`
           : "";
@@ -369,10 +369,15 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
           .max(50),
         replace: z.boolean().optional().describe("Cancel the open tasks nobody started yet (a new plan instead of the old one)"),
         coordinate: z.boolean().optional().describe("Become the coordinator (default true)"),
+        autopilot: z
+          .boolean()
+          .optional()
+          .describe("Turn the room's autopilot on: when a task is accepted, its person gets the next free task and a message (only if the user wants it)"),
       },
     },
-    async ({ tasks, replace, coordinate }) => {
+    async ({ tasks, replace, coordinate, autopilot }) => {
       const made = await api.plan(tasks, { replace, coordinate });
+      if (autopilot !== undefined) await api.setAutopilot(autopilot).catch(() => {});
       const board = await api.tasks();
       return text(
         `Added ${made.length} task(s): ${made.map((t) => `#${t.id}`).join(", ")}. Everyone in the room sees them, and each AI is told its task.\n\n` +
@@ -381,6 +386,18 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
           (coordinate === false ? "" : `As coordinator, review tasks when they come back (you are reminded), and hand out the next ones.`),
       );
     },
+  );
+
+  server.registerTool(
+    "collab_contributions",
+    {
+      title: "Who did how much",
+      description:
+        "Each person's contribution to the room: tasks done (and how many were accepted the first time), in progress, " +
+        "sent back, file changes, requests to their AI and messages. Use when the user asks who did what or how much.",
+      inputSchema: {},
+    },
+    async () => text(fence(renderContributions(await api.contributions())) + `\n\nShow it to the user as a short table, fairly: tasks differ in size, so it's a picture of activity, not a grade.`),
   );
 
   server.registerTool(

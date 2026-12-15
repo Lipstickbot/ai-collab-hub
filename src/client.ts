@@ -1,6 +1,6 @@
 // HTTP implementation of RoomApi.
 import { redactSecrets } from "./redact.js";
-import { ConflictError, HubError, type ChatEntry, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI } from "./api.js";
+import { ConflictError, HubError, type ChatEntry, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI } from "./api.js";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
 
 export interface Connection {
@@ -179,6 +179,14 @@ export class HubClient implements RoomApi {
 
   plan(tasks: NewTask[], opts: { coordinate?: boolean; replace?: boolean } = {}): Promise<Task[]> {
     return this.req("POST", "/tasks", {}, { tasks: tasks.map((t) => ({ ...t, title: this.mask(t.title), details: t.details && this.mask(t.details) })), ...opts });
+  }
+
+  setAutopilot(on: boolean): Promise<TaskBoard> {
+    return this.req("POST", "/autopilot", {}, { on });
+  }
+
+  contributions(): Promise<Contribution[]> {
+    return this.req("GET", "/contributions");
   }
 
   updateTask(id: number, change: TaskChange): Promise<Task> {

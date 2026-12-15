@@ -1,6 +1,6 @@
 // The room's task board, as text for the AIs: the whole board, what to do next, and the short reminder that goes
 // into each AI's context (its own task, files others are working on, and for the coordinator what waits for review).
-import type { Task, TaskBoard } from "./api.js";
+import type { Contribution, Task, TaskBoard } from "./api.js";
 
 const OPEN = new Set(["todo", "doing", "review", "blocked"]);
 const LABEL: Record<string, string> = { todo: "To do", doing: "In progress", review: "Waiting for review", blocked: "Blocked", done: "Done", cancelled: "Cancelled" };
@@ -27,7 +27,7 @@ const line = (b: TaskBoard, t: Task, me: string) => {
 /** The whole board, open tasks first; done tasks listed briefly. */
 export function renderBoard(b: TaskBoard, me: string): string {
   if (!b.tasks.length) return "The room has no tasks yet. Make a plan with collab_plan (it splits the goal into tasks and assigns them).";
-  const out = [`Task board${b.coordinator ? ` (coordinator: ${b.coordinator === me ? "you" : b.coordinator})` : ""}:`];
+  const out = [`Task board${b.coordinator ? ` (coordinator: ${b.coordinator === me ? "you" : b.coordinator})` : ""}${b.autopilot ? ", autopilot on" : ""}:`];
   for (const s of ["doing", "review", "blocked", "todo"]) {
     const ts = b.tasks.filter((t) => t.status === s);
     if (ts.length) out.push("", `${LABEL[s]}:`, ...ts.map((t) => "  " + line(b, t, me)));
@@ -95,5 +95,26 @@ export function briefingTasks(b: TaskBoard, me: string): string {
   return [
     `TASKS (${open.length} open, ${done} done${b.coordinator ? `; coordinator: ${b.coordinator}` : ""}):`,
     ...open.slice(0, 40).map((t) => `- [${LABEL[t.status]}] ${line(b, t, me)}`),
+  ].join("\n");
+}
+
+/** Who did how much, as a short table for the AI to show. */
+export function renderContributions(list: Contribution[]): string {
+  const people = list.filter((c) => c.tasksDone || c.inProgress || c.inReview || c.blocked || c.fileEdits || c.chatTurns || c.messages);
+  if (!people.length) return "Nobody has done anything in the room yet.";
+  const total = people.reduce((n, c) => n + c.tasksDone, 0);
+  return [
+    `Contribution (tasks accepted; first time = accepted without being sent back):`,
+    ...people.map(
+      (c) =>
+        `- ${c.name}: ${c.tasksDone} task(s) done${total ? ` (${Math.round((100 * c.tasksDone) / total)}% of all)` : ""}` +
+        (c.tasksDone ? `, ${c.firstTime} first time` : "") +
+        (c.sentBack ? `, sent back ${c.sentBack}x` : "") +
+        (c.inProgress ? `, ${c.inProgress} in progress` : "") +
+        (c.inReview ? `, ${c.inReview} in review` : "") +
+        (c.blocked ? `, ${c.blocked} blocked` : "") +
+        `; ${c.fileEdits} file change(s) in ${c.filesTouched} file(s), ${c.chatTurns} request(s) to their AI, ${c.messages} message(s)` +
+        (c.lastActive ? `; last active ${c.lastActive.replace("T", " ").slice(0, 16)} UTC` : ""),
+    ),
   ].join("\n");
 }

@@ -39,6 +39,8 @@ export interface Task {
   after: number[];
   /** Latest note: what was done, why it's blocked, review feedback. */
   note: string;
+  /** How many times it was sent back for fixes. */
+  reopens: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -64,7 +66,30 @@ export interface TaskChange {
 
 export interface TaskBoard {
   coordinator: string | null;
+  /** The room's autopilot: when a task is accepted, its person gets the next free task and a message, and people whose tasks were waiting for it are told they can start. */
+  autopilot: boolean;
   tasks: Task[];
+}
+
+/** What one person contributed to the room. */
+export interface Contribution {
+  name: string;
+  /** Tasks they finished that were accepted. */
+  tasksDone: number;
+  /** Of those, accepted the first time (never sent back). */
+  firstTime: number;
+  /** Times their tasks were sent back for fixes. */
+  sentBack: number;
+  inProgress: number;
+  inReview: number;
+  blocked: number;
+  /** Changes they saved to shared files, and how many different files. */
+  fileEdits: number;
+  filesTouched: number;
+  /** Requests to their AI shared with the room, and messages to the team. */
+  chatTurns: number;
+  messages: number;
+  lastActive: string | null;
 }
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -160,6 +185,10 @@ export interface RoomApi {
   plan(tasks: NewTask[], opts?: { coordinate?: boolean; replace?: boolean }): Promise<Task[]>;
   /** Move a task along (take it, finish it, approve it...). Throws ConflictError if someone else is working on it. */
   updateTask(id: number, change: TaskChange): Promise<Task>;
+  /** Turn the room's autopilot on or off (the coordinator, or anyone while nobody coordinates). */
+  setAutopilot(on: boolean): Promise<TaskBoard>;
+  /** Who did how much: tasks, file changes, conversation. */
+  contributions(): Promise<Contribution[]>;
 }
 
 export class HubError extends Error {

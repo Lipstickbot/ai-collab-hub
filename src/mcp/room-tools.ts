@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { HubClient, parseInvite } from "../client.js";
-import { findProjectRoot, loadConfig } from "../config.js";
+import { findProjectRoot, loadConfig, updateJson } from "../config.js";
 import { uniqueName } from "../setup.js";
 import { openRoom, roomSummary, TEMP_TUNNEL_HOST } from "../start.js";
 import { updateNote } from "../update-check.js";
@@ -386,6 +386,47 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
   );
 
   const roleLabel = { owner: "owner", admin: "admin", member: "member", removed: "removed", link: "joined with the owner's link" } as const;
+
+  server.registerTool(
+    "collab_autopilot",
+    {
+      title: "Turn the autopilot on or off",
+      description:
+        "Autopilot for the task board. On this computer: when the user's AI (Claude Code) finishes a task, it goes on " +
+        "to their next task by itself instead of waiting for a message (at most a dozen tasks a day; it stops when " +
+        "the user said to wait or a task needs their decision). For the room (the coordinator): when a task is accepted, " +
+        "its person gets the next free task and a message, and people are told when their task can start. Use when the " +
+        "user asks to turn the autopilot on or off.",
+      inputSchema: {
+        on: z.boolean(),
+        room: z.boolean().optional().describe("Also the room's autopilot (default true; only the coordinator, or anyone while nobody coordinates)"),
+      },
+    },
+    async ({ on, room }) => {
+      const cfg = connected();
+      if (!cfg) return text("This folder isn't in a room yet.", true);
+      await updateJson(join(cfg.root, ".collab", "config.json"), (d) => void (d.autopilot = on));
+      const out = [
+        on
+          ? `Autopilot is on for ${cfg.name} on this computer: when you finish a task, you go on to the next one on the board by yourself` +
+            ` (Claude Code; up to a dozen tasks a day).`
+          : `Autopilot is off on this computer: you wait for the user after each task.`,
+      ];
+      if (room !== false) {
+        try {
+          await new HubClient(cfg).setAutopilot(on);
+          out.push(
+            on
+              ? `The room's autopilot is on too: when a task is accepted, its person gets the next free task and a message, and people are told when theirs can start.`
+              : `The room's autopilot is off.`,
+          );
+        } catch (e: any) {
+          out.push(`The room's autopilot wasn't changed: ${e?.message ?? e}.`);
+        }
+      }
+      return text(out.join("\n"));
+    },
+  );
 
   server.registerTool(
     "collab_team",

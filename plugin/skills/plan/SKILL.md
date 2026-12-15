@@ -24,7 +24,8 @@ You are about to coordinate the team's AIs. Work like a good lead:
    project memory (`collab_memory_update`, section "Next steps", short) and tell the team with `collab_send`:
    "The plan is on the board: ask your AI for your task (/collab:tasks)".
 5. Tell the user, in their language: who does what, that they are the coordinator now, and that when someone
-   finishes you'll be reminded to review it ("check the tasks" / `/collab:tasks review`). Offer to start the user's own first task.
+   finishes you'll be reminded to review it ("check the tasks" / `/collab:tasks review`). Offer to start the user's own first task,
+   and offer the autopilot (`/collab:autopilot`): accepted work then brings each person their next task by itself.
 
 Later, when you're reminded that tasks wait for review: look at the actual changes (the files, `collab_diff`),
 then `collab_task approve`, or `collab_task reopen` with concrete feedback. Help with blocked tasks. When everything

@@ -18,6 +18,7 @@ const taskRow = (r: any): Task => ({
   files: JSON.parse(r.files),
   after: JSON.parse(r.after),
   note: r.note,
+  reopens: Number(r.reopens ?? 0),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -100,6 +101,9 @@ export class Store {
     // replaces the team link they still hold
     try {
       this.db.exec("ALTER TABLE members ADD COLUMN via TEXT");
+    } catch {}
+    try {
+      this.db.exec("ALTER TABLE tasks ADD COLUMN reopens INTEGER NOT NULL DEFAULT 0");
     } catch {}
     // the name of the room's owner (the first one to use the room key under a name), shown in the team list
     try {
@@ -297,7 +301,7 @@ export class Store {
     return r ? taskRow(r) : null;
   }
 
-  addTask(room: string, t: Omit<Task, "id" | "createdAt" | "updatedAt">): Task {
+  addTask(room: string, t: Omit<Task, "id" | "createdAt" | "updatedAt" | "reopens">): Task {
     const now = new Date().toISOString();
     const id = Number((this.db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS n FROM tasks WHERE room = ?").get(room) as any).n);
     this.db
@@ -312,14 +316,31 @@ export class Store {
   saveTask(room: string, t: Task, expect?: { status: string; assignee: string | null }): Task | null {
     const res = this.db
       .prepare(
-        `UPDATE tasks SET title = ?, details = ?, status = ?, assignee = ?, files = ?, after = ?, note = ?, updated_at = ?
+        `UPDATE tasks SET title = ?, details = ?, status = ?, assignee = ?, files = ?, after = ?, note = ?, reopens = ?, updated_at = ?
          WHERE room = ? AND id = ?` + (expect ? " AND status = ? AND assignee IS ?" : ""),
       )
       .run(
-        t.title, t.details, t.status, t.assignee, JSON.stringify(t.files), JSON.stringify(t.after), t.note, new Date().toISOString(),
+        t.title, t.details, t.status, t.assignee, JSON.stringify(t.files), JSON.stringify(t.after), t.note, t.reopens, new Date().toISOString(),
         room, t.id, ...(expect ? [expect.status, expect.assignee] : []),
       );
     return Number(res.changes) ? this.task(room, t.id) : null;
+  }
+
+  /** Per author: file changes saved, distinct files, shared requests to their AI, messages (not the task log). */
+  activity(room: string): { name: string; fileEdits: number; filesTouched: number; chatTurns: number; messages: number; lastActive: string }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT author AS name,
+             SUM(type = 'file_put') AS edits,
+             COUNT(DISTINCT CASE WHEN type = 'file_put' THEN path END) AS files,
+             SUM(type = 'chat_user') AS turns,
+             SUM(type = 'message' AND text NOT LIKE '[tasks]%' AND text NOT LIKE '[autopilot]%') AS msgs,
+             MAX(ts) AS last
+           FROM events WHERE room = ? AND author <> 'hub' GROUP BY author`,
+        )
+        .all(room) as any[]
+    ).map((r) => ({ name: r.name, fileEdits: Number(r.edits), filesTouched: Number(r.files), chatTurns: Number(r.turns), messages: Number(r.msgs), lastActive: r.last }));
   }
 
   /** Run `fn` in one transaction (several tasks at once, all or nothing). */

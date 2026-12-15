@@ -140,7 +140,7 @@ test("a teammate on ChatGPT/claude.ai (remote MCP) sees updates and edits the pr
 
   const tools = (await mcp.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(tools, [
-    "collab_briefing", "collab_chat_history", "collab_delete_file", "collab_diff", "collab_list_files", "collab_log_chat",
+    "collab_briefing", "collab_chat_history", "collab_contributions", "collab_delete_file", "collab_diff", "collab_list_files", "collab_log_chat",
     "collab_memory_read", "collab_memory_update", "collab_plan", "collab_read_file", "collab_send", "collab_status",
     "collab_task", "collab_tasks", "collab_unshare", "collab_updates", "collab_write_file",
   ]);
@@ -597,6 +597,63 @@ test("orchestrator: the coordinator plans and assigns, each AI takes its task an
   await assert.rejects(lead.updateTask(99, { action: "take" }), /no task #99/);
 });
 
+test("autopilot: accepted work brings the next task and a message; my Claude goes on by itself; contributions are counted", async () => {
+  const r = await createRoom(hub.url, "autopilot room");
+  const lead = new HubClient({ hub: hub.url, room: r.id, key: r.key, name: "Lena" });
+  const ivan = new HubClient({ hub: hub.url, room: r.id, key: r.key, name: "Ivan" });
+  await lead.plan([
+    { title: "API", assignee: "Ivan", files: ["api.js"] },
+    { title: "UI", assignee: "Lena", files: ["ui.js"], after: [-1] },
+    { title: "Docs" },
+  ]);
+  await assert.rejects(ivan.setAutopilot(true), /only the coordinator \(Lena\)/);
+  assert.equal((await lead.setAutopilot(true)).autopilot, true);
+
+  // Ivan's API is accepted: he gets the free Docs task, and Lena is told her UI can start
+  await ivan.updateTask(1, { action: "take" });
+  await ivan.updateTask(1, { action: "done", note: "endpoints ready" });
+  await lead.updateTask(1, { action: "reopen", note: "add errors" });
+  await ivan.updateTask(1, { action: "take" });
+  await ivan.updateTask(1, { action: "done", note: "errors added" });
+  await lead.updateTask(1, { action: "approve" });
+  const msg = (await lead.chatHistory()).filter((e) => e.text?.startsWith("[autopilot]")).pop()!;
+  assert.equal(msg.author, "hub");
+  assert.match(msg.text!, /@Ivan: #3 Docs is yours now/);
+  assert.match(msg.text!, /@Lena: #2 UI can start now \(#1 is done\)/);
+  assert.equal((await lead.tasks()).tasks[2].assignee, "Ivan");
+
+  // Ivan's Claude Code, with his personal autopilot on, goes on to Docs when it finishes a turn
+  const { handleCapture } = await import("../src/capture.js");
+  const d = join(tmp, "autopilot-ivan");
+  await mkdir(d, { recursive: true });
+  await saveConfig(d, { hub: hub.url, room: r.id, key: r.key, name: "Ivan", shareChat: false });
+  const stop = () => handleCapture("claude-code", { hook_event_name: "Stop", cwd: d });
+  assert.equal(await stop(), "", "off unless turned on");
+  const { updateJson } = await import("../src/config.js");
+  await updateJson(join(d, ".collab", "config.json"), (c) => void (c.autopilot = true));
+  const go = JSON.parse(await stop());
+  assert.equal(go.decision, "block");
+  assert.match(go.reason, /next task for Ivan: #3\. Take it with collab_task take 3/);
+  assert.equal(await stop(), "", "not twice for the same task: the AI chose not to take it");
+  await ivan.updateTask(3, { action: "take" });
+  assert.equal(await stop(), "", "a task in progress: the AI is waiting for the user");
+
+  // the last task accepted: the coordinator is told everything is done
+  await ivan.updateTask(3, { action: "done" });
+  await lead.updateTask(3, { action: "approve" });
+  await lead.updateTask(2, { action: "take" });
+  await lead.updateTask(2, { action: "done" });
+  assert.match((await lead.chatHistory()).filter((e) => e.text?.startsWith("[autopilot]")).pop()!.text!, /@Lena: all tasks are done/);
+
+  // contributions: Ivan did two tasks, one of them sent back once
+  const c = await lead.contributions();
+  const iv = c.find((x) => x.name === "Ivan")!;
+  assert.deepEqual([iv.tasksDone, iv.firstTime, iv.sentBack], [2, 1, 1]);
+  assert.deepEqual(c.map((x) => x.name).slice(0, 2), ["Ivan", "Lena"]);
+  const { renderContributions } = await import("../src/tasks.js");
+  assert.match(renderContributions(c), /- Ivan: 2 task\(s\) done \(67% of all\), 1 first time, sent back 1x/);
+});
+
 test("team: one team link gives each person their own access; the owner makes admins, who manage people", async () => {
   const r = await createRoom(hub.url, "team room");
   const owner = new HubClient({ hub: hub.url, room: r.id, key: r.key, name: "Olga" });
@@ -952,7 +1009,7 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   assert.equal(execFileSync(process.execPath, [bundled, "--version"], { encoding: "utf8" }).trim(), pkg.version, "bundle is up to date (npm run build)");
   execFileSync("sh", ["-n", launcher]);
   assert.equal(execFileSync(launcher, ["--version"], { encoding: "utf8" }).trim(), pkg.version, "the launcher finds Node and runs the CLI");
-  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats", "team", "plan", "tasks"]) {
+  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats", "team", "plan", "tasks", "autopilot", "stats"]) {
     assert.ok(existsSync(join(root, "plugin", "skills", c, "SKILL.md")), c);
     assert.match(await readFile(join(root, "commands", "collab", `${c}.toml`), "utf8"), /^description = .+\nprompt = """\n[\s\S]+"""\n$/);
   }

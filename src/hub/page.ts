@@ -73,6 +73,9 @@ export function joinPage(room: string, baseUrl: string): string {
 <section class="panel" id="tasks" hidden>
   <p id="tasksHead" class="muted"></p>
   <div class="board" id="board"></div>
+  <h2>Contribution</h2>
+  <p class="muted">Tasks differ in size: this is a picture of who did what, not a grade.</p>
+  <table id="contrib"></table>
 </section>
 
 <section class="panel" id="team" hidden>
@@ -350,7 +353,7 @@ async function loadTasks() {
   let b;
   try { b = await (await api("/tasks")).json(); } catch { return; }
   $("tasksHead").textContent = b.tasks.length
-    ? (b.coordinator ? "Coordinator: " + b.coordinator + ". " : "") + "Each AI takes its task, marks it done, and the coordinator reviews it."
+    ? (b.coordinator ? "Coordinator: " + b.coordinator + ". " : "") + (b.autopilot ? "Autopilot on: accepted work brings the next task. " : "") + "Each AI takes its task, marks it done, and the coordinator reviews it."
     : "No tasks yet. In your AI chat: /collab:plan (or ask it to split the work among the team).";
   const board = $("board"); board.replaceChildren();
   if (!b.tasks.length) return;
@@ -370,6 +373,20 @@ async function loadTasks() {
       col.append(c);
     }
     board.append(col);
+  }
+  loadContrib();
+}
+async function loadContrib() {
+  let list;
+  try { list = await (await api("/contributions")).json(); } catch { return; }
+  const t = $("contrib"); t.replaceChildren();
+  const head = el("tr");
+  for (const h of ["", "Tasks done", "First time", "Sent back", "In progress", "File changes", "Requests to AI", "Last active"]) head.append(el("th", "meta", h));
+  t.append(head);
+  for (const c of list) {
+    const tr = el("tr");
+    for (const v of [c.name, c.tasksDone, c.firstTime, c.sentBack, c.inProgress + c.inReview, c.fileEdits + " in " + c.filesTouched + (c.filesTouched === 1 ? " file" : " files"), c.chatTurns, c.lastActive ? when(c.lastActive) : ""]) tr.append(el("td", "", String(v)));
+    t.append(tr);
   }
 }
 setInterval(() => { if (!$("tasks").hidden) loadTasks(); }, 15000);
