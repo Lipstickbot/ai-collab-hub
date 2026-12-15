@@ -23,6 +23,7 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#what-gets-shared">What gets shared</a> ·
+  <a href="#work-as-a-team">Tasks &amp; autopilot</a> ·
   <a href="#claude-code-plugin-and-gemini-cli-extension">Commands</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="README.ru.md">По-русски</a>
@@ -45,6 +46,8 @@
 - **The conversation.** What you asked your AI and what it answered is shared with the room, so your
   friend's AI can read it and carry on.
 - **The project memory.** A shared summary of the goal, decisions, current state and next steps that every AI reads first.
+- **The plan.** A task board: who does what, in which order, what's waiting for review. With the autopilot on,
+  accepted work brings each person their next task by itself.
 
 <p align="center">
   <img src="assets/how-it-works.png" alt="Claude Code, Gemini CLI, Cursor, Codex, ChatGPT, claude.ai and Gemini web all connect to one room" width="820">
@@ -74,18 +77,7 @@ In **Claude Code**, install the plugin and do everything from the chat:
 /collab:stats            → who did how much: tasks, file changes, conversation
 ```
 
-**The orchestrator.** `/collab:plan` turns a goal into small tasks on the room's board, each with the files it
-changes, in order, assigned to the people in the room. Every AI is told its task, takes it, and marks it done with a
-note; files someone else is working on are flagged, so two AIs don't edit the same thing. Finished work comes back
-to the coordinator's AI for review: approved, or sent back with what to fix.
-
-The link from `/collab:start` is a team link: everyone who joins with it appears under their own name. You (the owner)
-can make people admins, who can then invite and remove people too; removing someone takes their access away at once.
-
-When you join, your AI explains the whole project first: who's in the room, the shared memory, the files, recent
-activity and what each person last asked their AI. If two people change the same file, different parts are merged
-automatically; if they changed the same lines, the AI combines both into one version (the best of each) instead of
-keeping two.
+Everything about splitting the work, the autopilot and who did what is in [Work as a team](#work-as-a-team).
 
 No questions, no names to type: names come from each computer, and the room is reachable over the internet
 through a free temporary tunnel: Cloudflare, or an SSH tunnel service where Cloudflare's is blocked (add `--local` to keep
@@ -118,6 +110,51 @@ ChatGPT and claude.ai can also join without anything installed (`/collab:connect
 The Claude Code plugin needs nothing else: if Node.js isn't on your computer, it downloads the official build once.
 The terminal commands, the Gemini CLI extension and self-hosting need Node.js 22.13 or newer.
 
+## Work as a team
+
+Once everyone is in the room, one person (the **coordinator**) can split the work, and every AI knows its part.
+
+```
+You:      /collab:plan a landing page with a sign-up form
+          → 4 tasks on the board: #1 Layout (you), #2 Form (Bob), #3 Texts (Ann), #4 Tests (Bob, after #2)
+You:      /collab:autopilot
+Bob:      "take my task"             → his AI takes #2, works, marks it done with a note
+You:      /collab:tasks review       → your AI checks Bob's work: approve, or send it back with what to fix
+Autopilot → in the chat: "@Bob: #4 Tests is yours now", "@Ann: #3 can start now"
+You:      /collab:stats              → who did how much
+```
+
+**Plan and tasks** (`/collab:plan`, `/collab:tasks`). Your AI turns a goal into small tasks, each with the files it
+changes and what it waits for, and assigns them to the people in the room. Every AI sees its task in its context,
+takes it, and marks it done with a note. Files someone else is working on are flagged, so two AIs don't edit the same
+thing. Finished work goes to the coordinator's AI for review: approved, or sent back with what to fix. The board is
+also on the room page's **Tasks** tab.
+
+**Autopilot** (`/collab:autopilot`, or *"turn on the autopilot"*):
+
+- **In the room**: when the coordinator approves a task, its person gets their next one (a free task is assigned to
+  them if they have none) and a message in the chat that mentions them. People whose task was waiting for it are told
+  it can start. When everything is done, the coordinator is told to check the result and plan what's next.
+- **On your computer, in Claude Code**: when Claude finishes a task, it goes straight on to your next one and tells you
+  in one line, instead of waiting for your message. It never pushes the same task twice, does at most a dozen tasks a
+  day, and stops when you said to wait or a task needs your decision. Turn it off with `/collab:autopilot off`.
+  Other AIs (Codex, Gemini CLI, Cursor) don't continue on their own: they get the chat message and see their next task
+  in their context.
+
+**Who did how much** (`/collab:stats`, and the **Contribution** table on the Tasks tab): for each person, tasks done
+and their share, how many were approved the first time, sent back for fixes, in progress, in review or blocked, file
+changes, requests to the AI, and when they were last active. Messages from the board and the autopilot aren't counted.
+
+**Team and roles** (`/collab:team`). The link from `/collab:start` is a team link: everyone who joins with it gets
+their own access under their own name. The owner can make people **admins**, who can then invite and remove people
+too; removing someone takes their access away at once (and, if they came with the team link, it is replaced).
+
+**Joining and merging.** When you join, your AI explains the whole project first: who's in the room, the shared
+memory, the files, the task board, recent activity and what each person last asked their AI. If two people change
+the same file, different parts are merged automatically; if they changed the same lines, `/collab:merge` has the AI
+combine both into one version (the best of each) instead of keeping two. `/collab:chats Bob` shows Bob's conversation
+with his AI as a notebook (also on the room page, with an `.ipynb` download).
+
 ## Why this one
 
 Plenty of tools cover one piece: team memory servers for coding agents, tools to share one Claude Code
@@ -131,6 +168,7 @@ for a team where **everyone keeps their own AI**:
 | Both directions in web chats | the extension shares the chat you choose, and the **⤵ Team** button gives that AI your team's news |
 | The project itself | live folder sync without git, every version kept, conflicts never lose work |
 | What happened and why | shared conversations + a shared project memory every AI reads first |
+| Coordination | a task board with a coordinator and review, an autopilot that hands out the next task, contribution stats |
 | Getting started | a Claude Code plugin and a Gemini CLI extension (`/collab:start`, `/collab:join`), or one terminal command each |
 | Who gets in | personal invite links with fixed names, revocable at any time |
 | Privacy | secrets masked on your machine, files with secrets held back, `#private`, take back what you shared |
@@ -155,8 +193,10 @@ for a team where **everyone keeps their own AI**:
 - **Shared project memory** (`PROJECT_MEMORY.md`): goal, decisions and the reasons behind them, current
   state, next steps, conventions and open questions. Every AI reads it at the start and records what
   matters, so context carries over between people, between different AIs, and from one chat session to the next.
-- **A room page** in any browser: live activity, the project memory, the files with a zip download, and
-  how to connect each AI. Owners create and revoke personal invites there.
+- **A room page** in any browser: live activity, the project memory, the files with a zip download, the task board
+  with contribution stats, teammates' conversations, the team, and how to connect each AI. Owners and admins manage
+  people there.
+- **A task board with a coordinator** and an **autopilot**: see [Work as a team](#work-as-a-team).
 
 <table>
   <tr>
@@ -238,6 +278,9 @@ The easiest way in: everything happens in your AI chat, nothing to configure per
 | Admins, remove someone | `/collab:team` | `/collab:team` |
 | Split the work, coordinate | `/collab:plan <goal>` | `/collab:plan <goal>` |
 | My task / review the work | `/collab:tasks` | `/collab:tasks` |
+| Next task by itself | `/collab:autopilot` | `/collab:autopilot` |
+| Who did how much | `/collab:stats` | `/collab:stats` |
+| Connect ChatGPT, claude.ai, Codex | `/collab:connect` | `/collab:connect` |
 
 Or just say it: *"let's work on this with my friend"*, *"join this: <link>"*. Behind the commands are MCP tools
 (`collab_start_room`, `collab_join_room`, `collab_invite`, `collab_revoke`), so any MCP client can do the same.
@@ -328,6 +371,10 @@ work normally: it is told to check the room before editing and to post a note af
 - **Personal invites** (`collab-hub invite <name>`, or the room page's *Connect* tab): the person always appears under
   that name, whatever they type, so nobody can post as someone else. `collab-hub revoke <name>` cuts them off
   at once, including their AI's connector URL.
+- **The team link** (from `/collab:start`): everyone who joins with it gets their own personal access under their own
+  name, so removing one person doesn't affect the others. `/collab:team` → *"new link"* replaces it.
+- **Admins**: the owner can make anyone an admin (`/collab:team` → *"make Bob an admin"*). Admins invite, remove and
+  promote people too; only the owner can take an admin role away (an admin can step down).
 - **The owner link** (from `start` / `create`) holds the room key: it can manage invites and lets people choose
   their name. Keep it to yourself. If it leaks, `collab-hub rotate-key` replaces it; personal invites keep working.
 - `collab-hub members` lists who has been active and the personal invites.
@@ -360,7 +407,16 @@ Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub cr
 | `collab_unshare` | Take back your own shared entries |
 | `collab_memory_read` / `collab_memory_update` | Read and update the shared project memory |
 | `collab_start_room` / `collab_join_room` | Start a room for this folder, or join one with a link (local MCP server only) |
-| `collab_invite` / `collab_revoke` | Personal invite links; remove someone (room owner) |
+| `collab_invite` / `collab_revoke` | Personal invite links; remove someone (owner or admin) |
+| `collab_briefing` | The whole project at a glance: people, memory, files, tasks, recent activity |
+| `collab_plan` / `collab_tasks` / `collab_task` | Split a goal into tasks; see the board; take, finish, approve, reopen, block or assign a task |
+| `collab_autopilot` | Turn the autopilot on or off (room and this computer) |
+| `collab_contributions` | Who did how much |
+| `collab_team` / `collab_make_admin` / `collab_team_link` | Who's in and their roles; make or unmake an admin; the team link (or a new one) |
+| `collab_conflicts` | Find and merge edits that collided |
+| `collab_chat_sharing` / `collab_room_page` | Turn sharing your conversation on or off; the link to the room's page |
+| `collab_web_ai_link` / `collab_install_codex` | Connect a friend's ChatGPT or claude.ai; set up Codex on this computer |
+| `collab_update` | Update ai-collab-hub now |
 
 Prompts (slash commands in Claude Code, Gemini CLI and others): `save_context` hands this chat's context over
 to the project memory; `catch_up` gives you a briefing on the project.
@@ -383,6 +439,8 @@ collab-hub chat import                 share earlier Claude Code sessions of thi
 collab-hub chat import-file <export> --match <title>   share an older ChatGPT / claude.ai chat
 collab-hub chat delete [-n N | #seq]   take back what you shared
 collab-hub capture <client>            hook entry point (configured by setup)
+collab-hub update       update to the latest version now
+collab-hub install codex   set up OpenAI Codex on this computer
 collab-hub sync         live-sync this folder without an AI attached (e.g. for your editor)
 collab-hub mcp          the stdio MCP server (started by your AI client)
 collab-hub hook         Claude Code hook (started by Claude Code)
@@ -438,10 +496,14 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 
 - [x] Personal invites and revocation
 - [x] One-command start, room dashboard, web chats receive the team's news
+- [x] Team admins and a team link; a full briefing on joining; AI-merged edits; conversations as notebooks
+- [x] Task board with a coordinator, autopilot, contribution stats
+- [x] Self-updating plugin, Codex support, releases with the browser extension
 - [ ] End-to-end encryption of file contents
 - [ ] Binary files
 - [ ] Git bridge: export the room as a branch/commit, import a repo into a room
-- [ ] "Who's editing what" presence and soft locks
+- [ ] Autopilot for Codex and Gemini CLI (continue on their own, like Claude Code)
+- [ ] A hosted hub with a fixed address, no tunnel
 - [ ] Publish to npm (`npx ai-collab-hub`) and the extension to the Chrome Web Store
 
 ## Development
