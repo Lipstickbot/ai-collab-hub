@@ -16,3 +16,14 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+  # the server image, as Render and Docker build it: it must build and answer
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t ai-collab-hub .
+      - run: |
+          docker run -d --name hub -p 8787:8787 -e COLLAB_ADMIN_TOKEN=pw ai-collab-hub
+          for i in $(seq 1 30); do curl -sf localhost:8787/ && break; sleep 1; done
+          curl -sf localhost:8787/ | grep -q '"ai-collab-hub"'
+          curl -sf -X POST localhost:8787/api/rooms -H 'authorization: Bearer pw' -d '{"name":"ci"}' | grep -q '"key"'
