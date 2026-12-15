@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://lipstickbot.github.io/ai-collab-hub/sitemap.xml

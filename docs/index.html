@@ -1,16 +1,33 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>collab hub: несколько ИИ, один живой проект</title>
-<meta name="description" content="Бесплатный плагин с открытым кодом: друзья с разными ИИ (Claude, ChatGPT, Gemini, Codex, Cursor) работают над одним проектом вместе. Общие файлы, переписка и память проекта.">
-<meta property="og:title" content="collab hub: несколько ИИ, один живой проект">
-<meta property="og:description" content="Claude, ChatGPT, Gemini, Codex и Cursor работают над одним проектом вместе: общие файлы, переписка и память проекта. Бесплатно, открытый код.">
+<title>collab hub: several AIs, one live project</title>
+<meta name="description" content="Free, open-source plugin: friends with different AIs (Claude, ChatGPT, Gemini, Codex, Cursor) build one project together. Shared files, conversations and project memory, an AI coordinator and autopilot.">
+<meta name="keywords" content="AI collaboration, multiplayer AI coding, Claude Code plugin, MCP server, ChatGPT, Gemini CLI, Codex, Cursor, vibe coding, shared AI context, team AI memory">
+<link rel="canonical" href="https://lipstickbot.github.io/ai-collab-hub/">
+<link rel="alternate" hreflang="en" href="https://lipstickbot.github.io/ai-collab-hub/?lang=en">
+<link rel="alternate" hreflang="ru" href="https://lipstickbot.github.io/ai-collab-hub/?lang=ru">
+<link rel="alternate" hreflang="zh" href="https://lipstickbot.github.io/ai-collab-hub/?lang=zh">
+<link rel="alternate" hreflang="es" href="https://lipstickbot.github.io/ai-collab-hub/?lang=es">
+<link rel="alternate" hreflang="pt" href="https://lipstickbot.github.io/ai-collab-hub/?lang=pt">
+<link rel="alternate" hreflang="ja" href="https://lipstickbot.github.io/ai-collab-hub/?lang=ja">
+<link rel="alternate" hreflang="x-default" href="https://lipstickbot.github.io/ai-collab-hub/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="collab hub">
+<meta property="og:title" content="collab hub: several AIs, one live project">
+<meta property="og:description" content="Claude, ChatGPT, Gemini, Codex and Cursor build one project together: shared files, conversations and project memory. Free and open source.">
 <meta property="og:image" content="https://lipstickbot.github.io/ai-collab-hub/social-preview.jpg">
 <meta property="og:url" content="https://lipstickbot.github.io/ai-collab-hub/">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="collab hub: several AIs, one live project">
+<meta name="twitter:description" content="Friends with different AIs build one live project together. Free, open source (MIT).">
+<meta name="twitter:image" content="https://lipstickbot.github.io/ai-collab-hub/social-preview.jpg">
 <link rel="icon" href="icon.svg">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"collab hub (ai-collab-hub)","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT","url":"https://lipstickbot.github.io/ai-collab-hub/","downloadUrl":"https://github.com/Lipstickbot/ai-collab-hub","image":"https://lipstickbot.github.io/ai-collab-hub/social-preview.jpg","description":"Open-source plugin that connects several people's different AIs (Claude, ChatGPT, Gemini, Codex, Cursor) to one live, shared project: synced files, shared conversations, project memory, an AI coordinator and autopilot.","inLanguage":["en","ru","zh","es","pt","ja"]}
+</script>
 <style>
   :root { --ink: #111118; --soft: #f4f2f7; --line: #e4e0ea; --muted: #5b5866; --pink: #FF3D7F; --violet: #8B5CFF; --orange: #FF8A3D; }
   @media (prefers-color-scheme: dark) { :root { --ink: #f2f0f6; --soft: #1b1a22; --line: #2c2a36; --muted: #a9a5b4; } body { background: #111118; } }
@@ -49,180 +66,350 @@
   details { border-bottom: 1px solid var(--line); padding: 12px 0; } summary { cursor: pointer; font-weight: 600; }
   details p { color: var(--muted); margin: 8px 0 0; }
   footer { color: var(--muted); font-size: 14px; padding: 36px 0 50px; text-align: center; }
-  [data-l] { display: none; } html[lang="ru"] [data-l="ru"], html[lang="en"] [data-l="en"] { display: revert; }
+  .lang { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
 </style>
 </head>
 <body>
 <div class="wrap">
 <header>
   <a class="brand" href="#"><img src="icon.svg" alt="">collab hub</a>
-  <div class="lang"><button data-set="ru">RU</button> <button data-set="en">EN</button></div>
+  <div class="lang">
+    <button data-set="en">EN</button> <button data-set="ru">RU</button> <button data-set="zh">中文</button>
+    <button data-set="es">ES</button> <button data-set="pt">PT</button> <button data-set="ja">日本語</button>
+  </div>
 </header>
-
 <div class="hero">
-  <h1 data-l="ru">Несколько ИИ.<br><span class="grad">Один живой проект.</span></h1>
-  <h1 data-l="en">Several AIs.<br><span class="grad">One live project.</span></h1>
-  <p class="sub" data-l="ru">Вы начинаете проект с Claude, друг продолжает с ChatGPT, Codex или Gemini, и каждый ИИ знает, что сделали остальные. Файлы, переписка и память проекта общие и обновляются сами.</p>
-  <p class="sub" data-l="en">You start with Claude, a friend continues with ChatGPT, Codex or Gemini, and every AI knows what the others did. Files, conversations and project memory are shared and stay in sync by themselves.</p>
+  <h1><span data-i="h1a">Several AIs.</span><br><span class="grad" data-i="h1b">One live project.</span></h1>
+  <p class="sub" data-i="sub">You start with Claude, a friend continues with ChatGPT, Codex or Gemini, and every AI knows what the others did. Files, conversations and project memory are shared and stay in sync by themselves.</p>
   <div class="cta">
-    <a class="btn main" href="#install"><span data-l="ru">Установить бесплатно</span><span data-l="en">Install for free</span></a>
+    <a class="btn main" href="#install" data-i="cta">Install for free</a>
     <a class="btn" href="https://github.com/Lipstickbot/ai-collab-hub">GitHub ★</a>
   </div>
   <p class="tags">Claude Code · Claude app · Codex · Gemini CLI · Cursor · ChatGPT · claude.ai · Gemini · MIT</p>
 </div>
-
 <video src="demo.mp4" autoplay muted loop playsinline poster="social-preview.jpg"></video>
-
 <section>
-  <h2 data-l="ru">Что получает команда</h2>
-  <h2 data-l="en">What your team gets</h2>
+  <h2 data-i="gets">What your team gets</h2>
   <div class="grid">
-    <div class="card"><h3 data-l="ru">Общие файлы</h3><h3 data-l="en">Shared files</h3>
-      <p data-l="ru">Что бы ни изменил чей-то ИИ, через секунду это у всех в папке. Без git, коммитов и архивов.</p>
-      <p data-l="en">Whatever anyone's AI changes is in everyone's folder a second later. No git, commits or zip files.</p></div>
-    <div class="card"><h3 data-l="ru">Общая переписка</h3><h3 data-l="en">Shared conversations</h3>
-      <p data-l="ru">Видно, что каждый спрашивал у своего ИИ и что тот ответил, целиком, как в ноутбуке. ИИ друга продолжает с того же места.</p>
-      <p data-l="en">See what each person asked their AI and the full answers, as a notebook. A friend's AI continues right where you stopped.</p></div>
-    <div class="card"><h3 data-l="ru">Память проекта</h3><h3 data-l="en">Project memory</h3>
-      <p data-l="ru">Цель, решения, текущее состояние и следующие шаги. Каждый ИИ читает это первым и обновляет.</p>
-      <p data-l="en">Goal, decisions, current state and next steps. Every AI reads it first and keeps it current.</p></div>
-    <div class="card"><h3 data-l="ru">ИИ объединяет правки</h3><h3 data-l="en">AI merges edits</h3>
-      <p data-l="ru">Двое правят один файл: разные места сливаются сами, а одинаковые строки ИИ собирает в одну лучшую версию.</p>
-      <p data-l="en">Two people edit one file: different parts merge by themselves, and for the same lines the AI builds one best version.</p></div>
-    <div class="card"><h3 data-l="ru">Сразу в курсе</h3><h3 data-l="en">Up to speed at once</h3>
-      <p data-l="ru">Новый участник входит по ссылке, и его ИИ сразу полностью объясняет проект: кто что делает и на чём остановились.</p>
-      <p data-l="en">A newcomer joins with a link and their AI explains the whole project right away: who does what and where things stand.</p></div>
-    <div class="card"><h3 data-l="ru">ИИ-координатор</h3><h3 data-l="en">AI coordinator</h3>
-      <p data-l="ru">Один ИИ разбивает цель на задачи и раздаёт их. Каждый ИИ делает свою часть, а координатор проверяет и раздаёт следующее.</p>
-      <p data-l="en">One AI splits the goal into tasks and hands them out. Each AI does its part; the coordinator reviews it and hands out the next.</p></div>
-    <div class="card"><h3 data-l="ru">Команда и админы</h3><h3 data-l="en">Team and admins</h3>
-      <p data-l="ru">Одна ссылка для всех, у каждого свой доступ. Владелец назначает админов, которые приглашают и удаляют людей.</p>
-      <p data-l="en">One link for everyone, each with their own access. The owner makes admins, who invite and remove people.</p></div>
+    <div class="card"><h3 data-i="c1h">Shared files</h3><p data-i="c1p">Whatever anyone's AI changes is in everyone's folder a second later. No git, commits or zip files.</p></div>
+    <div class="card"><h3 data-i="c2h">Shared conversations</h3><p data-i="c2p">See what each person asked their AI and the full answers, as a notebook. A friend's AI continues right where you stopped.</p></div>
+    <div class="card"><h3 data-i="c3h">Project memory</h3><p data-i="c3p">Goal, decisions, current state and next steps. Every AI reads it first and keeps it current.</p></div>
+    <div class="card"><h3 data-i="c4h">AI merges edits</h3><p data-i="c4p">Two people edit one file: different parts merge by themselves, and for the same lines the AI builds one best version.</p></div>
+    <div class="card"><h3 data-i="c5h">AI coordinator and autopilot</h3><p data-i="c5p">One AI splits the goal into tasks and hands them out. When work is accepted, the next task goes to its person by itself, with a message in the chat.</p></div>
+    <div class="card"><h3 data-i="c6h">Who did how much</h3><p data-i="c6p">Tasks done and accepted the first time, file changes, requests to the AI: a fair picture of everyone's contribution.</p></div>
+    <div class="card"><h3 data-i="c7h">Up to speed at once</h3><p data-i="c7p">A newcomer joins with a link and their AI explains the whole project right away: who does what and where things stand.</p></div>
+    <div class="card"><h3 data-i="c8h">Team and admins</h3><p data-i="c8p">One link for everyone, each with their own access. The owner makes admins, who invite and remove people.</p></div>
+    <div class="card"><h3 data-i="c9h">Works across countries</h3><p data-i="c9p">The room reaches friends anywhere through free tunnels, and when its address changes, their computers find it again by themselves.</p></div>
+    <div class="card"><h3 data-i="c10h">Your own free server</h3><p data-i="c10p">One button puts the room on a free server: a link that never changes, and a room that works while your computer is off. Data is backed up, encrypted.</p></div>
   </div>
 </section>
-
 <section id="install">
-  <h2 data-l="ru">Как установить</h2>
-  <h2 data-l="en">How to install</h2>
+  <h2 data-i="inst">How to install</h2>
   <div class="tabs" role="tablist">
     <button role="tab" data-p="app" aria-selected="true">Claude (app / Claude Code)</button>
     <button role="tab" data-p="codex">Codex</button>
     <button role="tab" data-p="gemini">Gemini CLI</button>
     <button role="tab" data-p="web">ChatGPT / claude.ai</button>
-    <button role="tab" data-p="term" data-l2="term"><span data-l="ru">Любой ИИ (терминал)</span><span data-l="en">Any AI (terminal)</span></button>
+    <button role="tab" data-p="term" data-i="tterm">Any AI (terminal)</button>
+    <button role="tab" data-p="server" data-i="tserver">Own server</button>
   </div>
-
-  <div class="pane on" id="p-app">
-    <ol data-l="ru">
-      <li>Откройте Claude Code: в приложении Claude (вкладка Code) или в терминале.</li>
-      <li>Напишите в чат по очереди:
-        <pre><code>/plugin marketplace add Lipstickbot/ai-collab-hub</code></pre>
-        <pre><code>/plugin install collab@ai-collab-hub</code></pre>
-        Или через меню: Настройки → Плагины → Просмотреть плагины → добавьте <code>Lipstickbot/ai-collab-hub</code> → collab → Установить.</li>
-      <li>Перезапустите приложение. Node.js ставить не нужно: плагин всё скачает сам.</li>
-      <li>Создайте комнату: <code>/collab:start</code>. Ссылку из ответа отправьте друзьям, они пишут <code>/collab:join &lt;ссылка&gt;</code>.</li>
-    </ol>
-    <ol data-l="en">
-      <li>Open Claude Code: in the Claude app (Code tab) or in a terminal.</li>
-      <li>Type in the chat, one after the other:
-        <pre><code>/plugin marketplace add Lipstickbot/ai-collab-hub</code></pre>
-        <pre><code>/plugin install collab@ai-collab-hub</code></pre>
-        Or from the menu: Settings → Plugins → Browse plugins → add <code>Lipstickbot/ai-collab-hub</code> → collab → Install.</li>
-      <li>Restart the app. No Node.js to install: the plugin fetches what it needs.</li>
-      <li>Start a room: <code>/collab:start</code>. Send the link to friends; they type <code>/collab:join &lt;link&gt;</code>.</li>
-    </ol>
-  </div>
-
-  <div class="pane" id="p-codex">
-    <ol data-l="ru">
-      <li>Если у вас уже стоит плагин в Claude, напишите там <code>/collab:connect codex</code>. Иначе в терминале:
-        <pre><code>npx -y github:Lipstickbot/ai-collab-hub install codex</code></pre></li>
-      <li>Перезапустите Codex и попросите в папке проекта: «создай комнату collab» или «подключи меня к комнате: &lt;ссылка&gt;».</li>
-    </ol>
-    <ol data-l="en">
-      <li>With the Claude plugin installed, type <code>/collab:connect codex</code> there. Otherwise, in a terminal:
-        <pre><code>npx -y github:Lipstickbot/ai-collab-hub install codex</code></pre></li>
-      <li>Restart Codex and ask it in your project folder: "start a collab room" or "join this collab room: &lt;link&gt;".</li>
-    </ol>
-  </div>
-
-  <div class="pane" id="p-gemini">
-    <ol data-l="ru">
-      <li><pre><code>gemini extensions install https://github.com/Lipstickbot/ai-collab-hub</code></pre></li>
-      <li>Дальше те же команды: <code>/collab:start</code>, <code>/collab:join &lt;ссылка&gt;</code>.</li>
-    </ol>
-    <ol data-l="en">
-      <li><pre><code>gemini extensions install https://github.com/Lipstickbot/ai-collab-hub</code></pre></li>
-      <li>Then the same commands: <code>/collab:start</code>, <code>/collab:join &lt;link&gt;</code>.</li>
-    </ol>
-  </div>
-
-  <div class="pane" id="p-web">
-    <ol data-l="ru">
-      <li>Тот, у кого стоит плагин, пишет <code>/collab:connect chatgpt</code> и отправляет вам ссылку.</li>
-      <li>В ChatGPT или claude.ai добавьте её как свой коннектор (Настройки → Коннекторы). Ставить ничего не нужно.</li>
-      <li>Чтобы ваша переписка тоже попадала в комнату, поставьте <a href="https://github.com/Lipstickbot/ai-collab-hub/releases/latest">расширение для браузера</a>.</li>
-    </ol>
-    <ol data-l="en">
-      <li>Someone with the plugin types <code>/collab:connect chatgpt</code> and sends you the link.</li>
-      <li>In ChatGPT or claude.ai, add it as a custom connector (Settings → Connectors). Nothing to install.</li>
-      <li>To share your chat with the room too, add the <a href="https://github.com/Lipstickbot/ai-collab-hub/releases/latest">browser extension</a>.</li>
-    </ol>
-  </div>
-
+  <div class="pane on" id="p-app"><ol>
+    <li data-i="app1">Open Claude Code: in the Claude app (Code tab) or in a terminal.</li>
+    <li><span data-i="app2">Type in the chat, one after the other:</span>
+      <pre><code>/plugin marketplace add Lipstickbot/ai-collab-hub</code></pre>
+      <pre><code>/plugin install collab@ai-collab-hub</code></pre>
+      <span data-i="app2b">Or from the menu: Settings → Plugins → Browse plugins → add <code>Lipstickbot/ai-collab-hub</code> → collab → Install.</span></li>
+    <li data-i="app3">Restart the app. No Node.js to install: the plugin fetches what it needs.</li>
+    <li data-i="app4">Start a room: <code>/collab:start</code>. Send the link to friends; they type <code>/collab:join &lt;link&gt;</code>.</li>
+  </ol></div>
+  <div class="pane" id="p-codex"><ol>
+    <li><span data-i="codex1">With the Claude plugin installed, type <code>/collab:connect codex</code> there. Otherwise, in a terminal:</span>
+      <pre><code>npx -y github:Lipstickbot/ai-collab-hub install codex</code></pre></li>
+    <li data-i="codex2">Restart Codex and ask it in your project folder: "start a collab room" or "join this collab room: &lt;link&gt;".</li>
+  </ol></div>
+  <div class="pane" id="p-gemini"><ol>
+    <li><pre><code>gemini extensions install https://github.com/Lipstickbot/ai-collab-hub</code></pre></li>
+    <li data-i="gem2">Then the same commands: <code>/collab:start</code>, <code>/collab:join &lt;link&gt;</code>.</li>
+  </ol></div>
+  <div class="pane" id="p-web"><ol>
+    <li data-i="web1">Someone with the plugin types <code>/collab:connect chatgpt</code> and sends you the link.</li>
+    <li data-i="web2">In ChatGPT or claude.ai, add it as a custom connector (Settings → Connectors). Nothing to install.</li>
+    <li data-i="web3">To share your chat with the room too, add the <a href="https://github.com/Lipstickbot/ai-collab-hub/releases/latest">browser extension</a>.</li>
+  </ol></div>
   <div class="pane" id="p-term">
-    <p data-l="ru">Нужен Node.js 22.13+. Подходит для Cursor, VS Code и любого ИИ с поддержкой MCP:</p>
-    <p data-l="en">Needs Node.js 22.13+. Works with Cursor, VS Code and any AI that supports MCP:</p>
+    <p data-i="term">Needs Node.js 22.13+. Works with Cursor, VS Code and any AI that supports MCP:</p>
     <pre><code>npx -y github:Lipstickbot/ai-collab-hub start</code></pre>
     <pre><code>npx -y github:Lipstickbot/ai-collab-hub start '&lt;link&gt;'</code></pre>
   </div>
+  <div class="pane" id="p-server">
+    <p data-i="srv1">About 10 minutes, free, no bank card. Your AI walks you through it: type <code>/collab:server</code>. In short:</p>
+    <ol>
+      <li data-i="srv2">On GitHub, create a private repository <code>collab-backup</code> and a token that can write to it (Contents: Read and write).</li>
+      <li><span data-i="srv3">Click the button and fill in a password, the repository and the token:</span><br>
+        <a href="https://render.com/deploy?repo=https://github.com/Lipstickbot/ai-collab-hub"><img src="https://render.com/images/deploy-to-render-button.svg" alt="Deploy to Render"></a></li>
+      <li data-i="srv4">Tell your AI: "use the server &lt;address&gt; &lt;password&gt;". New rooms now live there.</li>
+    </ol>
+  </div>
 </section>
-
 <section>
   <img class="shot" src="how-it-works.png" alt="Claude Code, Gemini CLI, Cursor, Codex, ChatGPT, claude.ai, Gemini → one room">
 </section>
-
 <section>
-  <h2 data-l="ru">Вопросы</h2>
-  <h2 data-l="en">Questions</h2>
-  <details><summary data-l="ru">Это бесплатно?</summary><summary data-l="en">Is it free?</summary>
-    <p data-l="ru">Да. Открытый код (лицензия MIT), без регистрации и оплаты. Комната работает на вашем компьютере.</p>
-    <p data-l="en">Yes. Open source (MIT), no signup or payment. The room runs on your own computer.</p></details>
-  <details><summary data-l="ru">Куда уходят мои данные?</summary><summary data-l="en">Where does my data go?</summary>
-    <p data-l="ru">Только в вашу комнату, которая работает у вас. Ключи и пароли из .env маскируются перед отправкой, сообщения с #private не передаются никогда. Подробно: PRIVACY.md.</p>
-    <p data-l="en">Only to your room, which runs on your machine. Keys and passwords from .env are masked before anything leaves, and messages with #private are never shared. Details: PRIVACY.md.</p></details>
-  <details><summary data-l="ru">Друг в другой стране или сети. Сработает?</summary><summary data-l="en">My friend is in another country or network. Will it work?</summary>
-    <p data-l="ru">Да. Комната сама открывается в интернет через бесплатный туннель. Если Cloudflare в вашей сети заблокирован, она пробует другие сервисы.</p>
-    <p data-l="en">Yes. The room opens itself to the internet through a free tunnel, and tries other tunnel services where Cloudflare is blocked.</p></details>
-  <details><summary data-l="ru">Нужно что-то обновлять?</summary><summary data-l="en">Do I need to update anything?</summary>
-    <p data-l="ru">Нет, плагин обновляется сам. Чтобы обновить прямо сейчас, скажите своему ИИ «обнови collab».</p>
-    <p data-l="en">No, the plugin updates itself. To update right away, tell your AI "update collab".</p></details>
+  <h2 data-i="faq">Questions</h2>
+  <details><summary data-i="q1">Is it free?</summary><p data-i="a1">Yes. Open source (MIT), no signup or payment. The room runs on your own computer or on your own free server.</p></details>
+  <details><summary data-i="q2">Which AIs work with it?</summary><p data-i="a2">Claude Code and the Claude app, Codex, Gemini CLI, Cursor, VS Code and any MCP client; ChatGPT, claude.ai and Gemini in the browser through a connector link or the browser extension. Everyone keeps their own AI.</p></details>
+  <details><summary data-i="q3">Where does my data go?</summary><p data-i="a3">Only to your room, which runs on your machine or your server. Keys and passwords from .env are masked before anything leaves, and messages with #private are never shared. Details: PRIVACY.md.</p></details>
+  <details><summary data-i="q4">My friend is in another country. Will it work?</summary><p data-i="a4">Yes. The room opens itself to the internet through a free tunnel and tries several services if one is blocked. If none works from your network, let a teammate in another country start the room, use a VPN, or set up your own free server.</p></details>
+  <details><summary data-i="q5">What if my computer is off?</summary><p data-i="a5">A room on your computer is available while it is on. For a room that is always there, with a link that never changes, set up your own free server (the "Own server" tab).</p></details>
+  <details><summary data-i="q6">Do I need to update anything?</summary><p data-i="a6">No, the plugin updates itself. To update right away, tell your AI "update collab".</p></details>
 </section>
-
-<footer>
-  <span data-l="ru">Открытый код, MIT. Нашли ошибку или есть идея? <a href="https://github.com/Lipstickbot/ai-collab-hub/issues">Напишите нам</a>. Если проект пригодился, поставьте ★ на GitHub.</span>
-  <span data-l="en">Open source, MIT. Found a bug or have an idea? <a href="https://github.com/Lipstickbot/ai-collab-hub/issues">Tell us</a>. If it helps you, star it on GitHub.</span>
-</footer>
+<footer data-i="foot">Open source, MIT. Found a bug or have an idea? <a href="https://github.com/Lipstickbot/ai-collab-hub/issues">Tell us</a>. If it helps you, star it on GitHub.</footer>
 </div>
 <script>
-  const setLang = (l) => {
-    document.documentElement.lang = l;
-    for (const b of document.querySelectorAll(".lang button")) b.setAttribute("aria-pressed", String(b.dataset.set === l));
-    document.title = l === "ru" ? "collab hub: несколько ИИ, один живой проект" : "collab hub: several AIs, one live project";
-    try { localStorage.setItem("lang", l); } catch {}
+  const LINK = '<a href="https://github.com/Lipstickbot/ai-collab-hub/releases/latest">';
+  const ISSUES = '<a href="https://github.com/Lipstickbot/ai-collab-hub/issues">';
+  const T = {
+    ru: {
+      title: "collab hub: несколько ИИ, один живой проект",
+      h1a: "Несколько ИИ.", h1b: "Один живой проект.",
+      sub: "Вы начинаете проект с Claude, друг продолжает с ChatGPT, Codex или Gemini, и каждый ИИ знает, что сделали остальные. Файлы, переписка и память проекта общие и обновляются сами.",
+      cta: "Установить бесплатно", gets: "Что получает команда",
+      c1h: "Общие файлы", c1p: "Что бы ни изменил чей-то ИИ, через секунду это у всех в папке. Без git, коммитов и архивов.",
+      c2h: "Общая переписка", c2p: "Видно, что каждый спрашивал у своего ИИ и что тот ответил, целиком, как в ноутбуке. ИИ друга продолжает с того же места.",
+      c3h: "Память проекта", c3p: "Цель, решения, текущее состояние и следующие шаги. Каждый ИИ читает это первым и обновляет.",
+      c4h: "ИИ объединяет правки", c4p: "Двое правят один файл: разные места сливаются сами, а одинаковые строки ИИ собирает в одну лучшую версию.",
+      c5h: "ИИ-координатор и автопилот", c5p: "Один ИИ разбивает цель на задачи и раздаёт их. Когда работу приняли, следующая задача сама уходит человеку, с сообщением в чат.",
+      c6h: "Кто сколько сделал", c6p: "Сделанные задачи и принятые с первого раза, изменения файлов, запросы к ИИ: честная картина вклада каждого.",
+      c7h: "Сразу в курсе", c7p: "Новый участник входит по ссылке, и его ИИ сразу полностью объясняет проект: кто что делает и на чём остановились.",
+      c8h: "Команда и админы", c8p: "Одна ссылка для всех, у каждого свой доступ. Владелец назначает админов, которые приглашают и удаляют людей.",
+      c9h: "Работает между странами", c9p: "Комната доступна друзьям где угодно через бесплатные туннели, а когда её адрес меняется, их компьютеры сами находят её снова.",
+      c10h: "Свой бесплатный сервер", c10p: "Одна кнопка ставит комнату на бесплатный сервер: ссылка не меняется, а комната работает, даже когда ваш компьютер выключен. Данные сохраняются в зашифрованной копии.",
+      inst: "Как установить", tterm: "Любой ИИ (терминал)", tserver: "Свой сервер",
+      app1: "Откройте Claude Code: в приложении Claude (вкладка Code) или в терминале.",
+      app2: "Напишите в чат по очереди:",
+      app2b: "Или через меню: Настройки → Плагины → Просмотреть плагины → добавьте <code>Lipstickbot/ai-collab-hub</code> → collab → Установить.",
+      app3: "Перезапустите приложение. Node.js ставить не нужно: плагин всё скачает сам.",
+      app4: "Создайте комнату: <code>/collab:start</code>. Ссылку из ответа отправьте друзьям, они пишут <code>/collab:join &lt;ссылка&gt;</code>.",
+      codex1: "Если у вас уже стоит плагин в Claude, напишите там <code>/collab:connect codex</code>. Иначе в терминале:",
+      codex2: "Перезапустите Codex и попросите в папке проекта: «создай комнату collab» или «подключи меня к комнате: &lt;ссылка&gt;».",
+      gem2: "Дальше те же команды: <code>/collab:start</code>, <code>/collab:join &lt;ссылка&gt;</code>.",
+      web1: "Тот, у кого стоит плагин, пишет <code>/collab:connect chatgpt</code> и отправляет вам ссылку.",
+      web2: "В ChatGPT или claude.ai добавьте её как свой коннектор (Настройки → Коннекторы). Ставить ничего не нужно.",
+      web3: "Чтобы ваша переписка тоже попадала в комнату, поставьте " + LINK + "расширение для браузера</a>.",
+      term: "Нужен Node.js 22.13+. Подходит для Cursor, VS Code и любого ИИ с поддержкой MCP:",
+      srv1: "Минут 10, бесплатно, без банковской карты. ИИ проведёт по шагам: напишите <code>/collab:server</code>. Коротко:",
+      srv2: "На GitHub создайте закрытый репозиторий <code>collab-backup</code> и токен с правом записи в него (Contents: Read and write).",
+      srv3: "Нажмите кнопку и впишите пароль, репозиторий и токен:",
+      srv4: "Скажите ИИ: «используй сервер &lt;адрес&gt; &lt;пароль&gt;». Новые комнаты теперь живут там.",
+      faq: "Вопросы",
+      q1: "Это бесплатно?", a1: "Да. Открытый код (лицензия MIT), без регистрации и оплаты. Комната работает на вашем компьютере или на вашем бесплатном сервере.",
+      q2: "С какими ИИ это работает?", a2: "Claude Code и приложение Claude, Codex, Gemini CLI, Cursor, VS Code и любой клиент MCP; ChatGPT, claude.ai и Gemini в браузере — по ссылке-коннектору или через расширение. Каждый остаётся со своим ИИ.",
+      q3: "Куда уходят мои данные?", a3: "Только в вашу комнату, которая работает у вас или на вашем сервере. Ключи и пароли из .env маскируются перед отправкой, сообщения с #private не передаются никогда. Подробно: PRIVACY.md.",
+      q4: "Друг в другой стране. Сработает?", a4: "Да. Комната сама открывается в интернет через бесплатный туннель и пробует несколько сервисов, если один заблокирован. Если из вашей сети не работает ни один, пусть комнату создаст напарник из другой страны, или включите VPN, или поставьте свой бесплатный сервер.",
+      q5: "А если мой компьютер выключен?", a5: "Комната на вашем компьютере доступна, пока он включён. Чтобы комната была всегда и с постоянной ссылкой, поставьте свой бесплатный сервер (вкладка «Свой сервер»).",
+      q6: "Нужно что-то обновлять?", a6: "Нет, плагин обновляется сам. Чтобы обновить прямо сейчас, скажите своему ИИ «обнови collab».",
+      foot: "Открытый код, MIT. Нашли ошибку или есть идея? " + ISSUES + "Напишите нам</a>. Если проект пригодился, поставьте ★ на GitHub.",
+    },
+    zh: {
+      title: "collab hub：多个 AI，同一个实时项目",
+      h1a: "多个 AI。", h1b: "同一个实时项目。",
+      sub: "你用 Claude 开始，朋友用 ChatGPT、Codex 或 Gemini 接着做，每个 AI 都知道其他人做了什么。文件、对话和项目记忆自动共享、实时同步。",
+      cta: "免费安装", gets: "团队能得到什么",
+      c1h: "共享文件", c1p: "任何人的 AI 改了什么，一秒后就出现在所有人的文件夹里。不用 git、不用提交、不用传压缩包。",
+      c2h: "共享对话", c2p: "像笔记本一样完整查看每个人问了自己的 AI 什么、AI 怎么回答。朋友的 AI 从你停下的地方继续。",
+      c3h: "项目记忆", c3p: "目标、决策、当前状态和下一步。每个 AI 先读它，并随时更新。",
+      c4h: "AI 合并修改", c4p: "两个人改同一个文件：不同位置自动合并；改了同一行时，AI 会把两者合成一个最好的版本。",
+      c5h: "AI 协调者与自动驾驶", c5p: "一个 AI 把目标拆成任务并分配给大家。工作一被验收，下一项任务就自动交给对应的人，并在聊天里通知。",
+      c6h: "谁做了多少", c6p: "完成的任务、一次通过的任务、文件修改、向 AI 的提问：公平地呈现每个人的贡献。",
+      c7h: "立刻上手", c7p: "新成员用链接加入，他的 AI 马上讲清整个项目：谁在做什么，进展到哪一步。",
+      c8h: "团队与管理员", c8p: "一个链接给所有人，每人都有自己的权限。所有者可以指定管理员来邀请或移除成员。",
+      c9h: "跨国也能用", c9p: "房间通过免费隧道让各地的朋友都能访问；地址变化时，他们的电脑会自动重新找到房间。",
+      c10h: "自己的免费服务器", c10p: "一键把房间放到免费服务器上：链接永远不变，你的电脑关机时房间也照常运行。数据加密备份。",
+      inst: "如何安装", tterm: "任意 AI（终端）", tserver: "自己的服务器",
+      app1: "打开 Claude Code：Claude 应用（Code 标签）或终端。",
+      app2: "在对话框中依次输入：",
+      app2b: "或通过菜单：设置 → 插件 → 浏览插件 → 添加 <code>Lipstickbot/ai-collab-hub</code> → collab → 安装。",
+      app3: "重启应用。无需安装 Node.js：插件会自动下载所需内容。",
+      app4: "创建房间：<code>/collab:start</code>。把链接发给朋友，他们输入 <code>/collab:join &lt;链接&gt;</code>。",
+      codex1: "如果已在 Claude 中安装插件，在那里输入 <code>/collab:connect codex</code>。否则在终端中运行：",
+      codex2: "重启 Codex，在项目文件夹中对它说：“创建一个 collab 房间”或“加入这个 collab 房间：&lt;链接&gt;”。",
+      gem2: "之后使用相同的命令：<code>/collab:start</code>、<code>/collab:join &lt;链接&gt;</code>。",
+      web1: "装了插件的人输入 <code>/collab:connect chatgpt</code>，把链接发给你。",
+      web2: "在 ChatGPT 或 claude.ai 中把它添加为自定义连接器（设置 → 连接器）。无需安装任何东西。",
+      web3: "想把你的对话也同步到房间，请安装" + LINK + "浏览器扩展</a>。",
+      term: "需要 Node.js 22.13+。适用于 Cursor、VS Code 以及任何支持 MCP 的 AI：",
+      srv1: "大约 10 分钟，免费，无需银行卡。AI 会一步步带你完成：输入 <code>/collab:server</code>。简要步骤：",
+      srv2: "在 GitHub 上创建私有仓库 <code>collab-backup</code>，以及一个可以写入它的令牌（Contents: Read and write）。",
+      srv3: "点击按钮，填入密码、仓库和令牌：",
+      srv4: "告诉你的 AI：“使用服务器 &lt;地址&gt; &lt;密码&gt;”。之后新房间都会放在那里。",
+      faq: "常见问题",
+      q1: "免费吗？", a1: "免费。开源（MIT），无需注册或付费。房间运行在你自己的电脑或你自己的免费服务器上。",
+      q2: "支持哪些 AI？", a2: "Claude Code 和 Claude 应用、Codex、Gemini CLI、Cursor、VS Code 以及任何 MCP 客户端；浏览器中的 ChatGPT、claude.ai 和 Gemini 可通过连接器链接或浏览器扩展接入。每个人都用自己的 AI。",
+      q3: "我的数据去哪儿了？", a3: "只会到你的房间，它运行在你的电脑或你的服务器上。.env 中的密钥和密码在发送前会被遮蔽，带 #private 的消息永远不会共享。详见 PRIVACY.md。",
+      q4: "朋友在另一个国家，能用吗？", a4: "能。房间会通过免费隧道自动连到互联网，一个服务被封时会尝试其他服务。如果你的网络都不通，可以让另一个国家的队友来创建房间、使用 VPN，或搭建自己的免费服务器。",
+      q5: "我的电脑关机了怎么办？", a5: "放在你电脑上的房间只在开机时可用。想让房间一直在线、链接永不变化，请搭建自己的免费服务器（见“自己的服务器”标签）。",
+      q6: "需要手动更新吗？", a6: "不需要，插件会自动更新。想立刻更新，对你的 AI 说“update collab”。",
+      foot: "开源，MIT 许可。发现问题或有想法？" + ISSUES + "告诉我们</a>。如果对你有帮助，请在 GitHub 上点个 ★。",
+    },
+    es: {
+      title: "collab hub: varias IA, un proyecto en vivo",
+      h1a: "Varias IA.", h1b: "Un proyecto en vivo.",
+      sub: "Empiezas con Claude, un amigo sigue con ChatGPT, Codex o Gemini, y cada IA sabe lo que hicieron las demás. Archivos, conversaciones y memoria del proyecto se comparten y se sincronizan solos.",
+      cta: "Instalar gratis", gets: "Qué obtiene tu equipo",
+      c1h: "Archivos compartidos", c1p: "Lo que cambie la IA de cualquiera aparece un segundo después en la carpeta de todos. Sin git, commits ni archivos zip.",
+      c2h: "Conversaciones compartidas", c2p: "Mira qué le preguntó cada persona a su IA y las respuestas completas, como un cuaderno. La IA de tu amigo sigue justo donde lo dejaste.",
+      c3h: "Memoria del proyecto", c3p: "Objetivo, decisiones, estado actual y próximos pasos. Cada IA la lee primero y la mantiene al día.",
+      c4h: "La IA une los cambios", c4p: "Dos personas editan el mismo archivo: las partes distintas se combinan solas y, en las mismas líneas, la IA arma una única versión, la mejor.",
+      c5h: "IA coordinadora y piloto automático", c5p: "Una IA divide el objetivo en tareas y las reparte. Cuando se acepta un trabajo, la siguiente tarea llega sola a su persona, con un mensaje en el chat.",
+      c6h: "Quién hizo cuánto", c6p: "Tareas hechas y aceptadas a la primera, cambios en archivos, peticiones a la IA: una imagen justa de lo que aportó cada uno.",
+      c7h: "Al día desde el primer minuto", c7p: "Alguien nuevo entra con un enlace y su IA le explica todo el proyecto: quién hace qué y en qué punto está.",
+      c8h: "Equipo y administradores", c8p: "Un enlace para todos, cada uno con su propio acceso. El dueño nombra administradores que invitan y quitan personas.",
+      c9h: "Funciona entre países", c9p: "La sala llega a tus amigos estén donde estén mediante túneles gratuitos, y cuando cambia su dirección, sus ordenadores la vuelven a encontrar solos.",
+      c10h: "Tu propio servidor gratis", c10p: "Un botón pone la sala en un servidor gratuito: un enlace que nunca cambia y una sala que funciona aunque tu ordenador esté apagado. Copias de seguridad cifradas.",
+      inst: "Cómo instalar", tterm: "Cualquier IA (terminal)", tserver: "Servidor propio",
+      app1: "Abre Claude Code: en la app de Claude (pestaña Code) o en una terminal.",
+      app2: "Escribe en el chat, uno tras otro:",
+      app2b: "O desde el menú: Ajustes → Plugins → Explorar plugins → añade <code>Lipstickbot/ai-collab-hub</code> → collab → Instalar.",
+      app3: "Reinicia la app. No hace falta instalar Node.js: el plugin descarga lo que necesita.",
+      app4: "Crea una sala: <code>/collab:start</code>. Envía el enlace a tus amigos; ellos escriben <code>/collab:join &lt;enlace&gt;</code>.",
+      codex1: "Si ya tienes el plugin en Claude, escribe ahí <code>/collab:connect codex</code>. Si no, en una terminal:",
+      codex2: "Reinicia Codex y pídele en la carpeta del proyecto: \"crea una sala de collab\" o \"únete a esta sala de collab: &lt;enlace&gt;\".",
+      gem2: "Luego, los mismos comandos: <code>/collab:start</code>, <code>/collab:join &lt;enlace&gt;</code>.",
+      web1: "Alguien con el plugin escribe <code>/collab:connect chatgpt</code> y te envía el enlace.",
+      web2: "En ChatGPT o claude.ai, añádelo como conector personalizado (Ajustes → Conectores). No hay que instalar nada.",
+      web3: "Para compartir también tu chat con la sala, añade la " + LINK + "extensión del navegador</a>.",
+      term: "Necesita Node.js 22.13+. Funciona con Cursor, VS Code y cualquier IA compatible con MCP:",
+      srv1: "Unos 10 minutos, gratis, sin tarjeta bancaria. Tu IA te guía paso a paso: escribe <code>/collab:server</code>. En resumen:",
+      srv2: "En GitHub, crea un repositorio privado <code>collab-backup</code> y un token que pueda escribir en él (Contents: Read and write).",
+      srv3: "Pulsa el botón y rellena una contraseña, el repositorio y el token:",
+      srv4: "Dile a tu IA: \"usa el servidor &lt;dirección&gt; &lt;contraseña&gt;\". Las salas nuevas vivirán allí.",
+      faq: "Preguntas",
+      q1: "¿Es gratis?", a1: "Sí. Código abierto (MIT), sin registro ni pago. La sala funciona en tu propio ordenador o en tu propio servidor gratuito.",
+      q2: "¿Con qué IA funciona?", a2: "Claude Code y la app de Claude, Codex, Gemini CLI, Cursor, VS Code y cualquier cliente MCP; ChatGPT, claude.ai y Gemini en el navegador mediante un enlace de conector o la extensión. Cada uno se queda con su IA.",
+      q3: "¿A dónde van mis datos?", a3: "Solo a tu sala, que funciona en tu ordenador o en tu servidor. Las claves y contraseñas de .env se ocultan antes de salir, y los mensajes con #private nunca se comparten. Detalles: PRIVACY.md.",
+      q4: "Mi amigo está en otro país. ¿Funcionará?", a4: "Sí. La sala se abre sola a internet mediante un túnel gratuito y prueba varios servicios si uno está bloqueado. Si ninguno funciona desde tu red, que la cree un compañero en otro país, usa una VPN o monta tu propio servidor gratuito.",
+      q5: "¿Y si mi ordenador está apagado?", a5: "Una sala en tu ordenador está disponible mientras esté encendido. Para una sala siempre disponible y con un enlace que nunca cambia, monta tu propio servidor gratuito (pestaña \"Servidor propio\").",
+      q6: "¿Tengo que actualizar algo?", a6: "No, el plugin se actualiza solo. Para actualizar ya, dile a tu IA \"update collab\".",
+      foot: "Código abierto, MIT. ¿Encontraste un error o tienes una idea? " + ISSUES + "Cuéntanos</a>. Si te sirve, dale una ★ en GitHub.",
+    },
+    pt: {
+      title: "collab hub: várias IAs, um projeto ao vivo",
+      h1a: "Várias IAs.", h1b: "Um projeto ao vivo.",
+      sub: "Você começa com o Claude, um amigo continua com ChatGPT, Codex ou Gemini, e cada IA sabe o que as outras fizeram. Arquivos, conversas e memória do projeto são compartilhados e sincronizados sozinhos.",
+      cta: "Instalar grátis", gets: "O que sua equipe ganha",
+      c1h: "Arquivos compartilhados", c1p: "O que a IA de qualquer pessoa mudar aparece um segundo depois na pasta de todos. Sem git, commits ou arquivos zip.",
+      c2h: "Conversas compartilhadas", c2p: "Veja o que cada pessoa perguntou à sua IA e as respostas completas, como um caderno. A IA do seu amigo continua exatamente de onde você parou.",
+      c3h: "Memória do projeto", c3p: "Objetivo, decisões, estado atual e próximos passos. Cada IA lê isso primeiro e mantém atualizado.",
+      c4h: "A IA junta as edições", c4p: "Duas pessoas editam o mesmo arquivo: partes diferentes se juntam sozinhas e, nas mesmas linhas, a IA monta uma única versão, a melhor.",
+      c5h: "IA coordenadora e piloto automático", c5p: "Uma IA divide o objetivo em tarefas e distribui. Quando um trabalho é aceito, a próxima tarefa vai sozinha para a pessoa, com uma mensagem no chat.",
+      c6h: "Quem fez quanto", c6p: "Tarefas feitas e aceitas de primeira, mudanças em arquivos, pedidos à IA: um retrato justo da contribuição de cada um.",
+      c7h: "Por dentro na hora", c7p: "Quem chega entra por um link e a IA dele explica o projeto todo na hora: quem faz o quê e em que pé está.",
+      c8h: "Equipe e administradores", c8p: "Um link para todos, cada um com seu próprio acesso. O dono nomeia administradores, que convidam e removem pessoas.",
+      c9h: "Funciona entre países", c9p: "A sala chega aos amigos em qualquer lugar por túneis gratuitos e, quando o endereço muda, os computadores deles a encontram de novo sozinhos.",
+      c10h: "Seu próprio servidor grátis", c10p: "Um botão coloca a sala num servidor gratuito: um link que nunca muda e uma sala que funciona mesmo com seu computador desligado. Backup criptografado.",
+      inst: "Como instalar", tterm: "Qualquer IA (terminal)", tserver: "Servidor próprio",
+      app1: "Abra o Claude Code: no app do Claude (aba Code) ou num terminal.",
+      app2: "Digite no chat, um depois do outro:",
+      app2b: "Ou pelo menu: Configurações → Plugins → Explorar plugins → adicione <code>Lipstickbot/ai-collab-hub</code> → collab → Instalar.",
+      app3: "Reinicie o app. Não precisa instalar Node.js: o plugin baixa o que precisa.",
+      app4: "Crie uma sala: <code>/collab:start</code>. Mande o link para os amigos; eles digitam <code>/collab:join &lt;link&gt;</code>.",
+      codex1: "Se você já tem o plugin no Claude, digite lá <code>/collab:connect codex</code>. Senão, num terminal:",
+      codex2: "Reinicie o Codex e peça na pasta do projeto: \"crie uma sala do collab\" ou \"entre nesta sala do collab: &lt;link&gt;\".",
+      gem2: "Depois, os mesmos comandos: <code>/collab:start</code>, <code>/collab:join &lt;link&gt;</code>.",
+      web1: "Alguém com o plugin digita <code>/collab:connect chatgpt</code> e te manda o link.",
+      web2: "No ChatGPT ou no claude.ai, adicione-o como conector personalizado (Configurações → Conectores). Nada para instalar.",
+      web3: "Para compartilhar também o seu chat com a sala, adicione a " + LINK + "extensão do navegador</a>.",
+      term: "Precisa do Node.js 22.13+. Funciona com Cursor, VS Code e qualquer IA compatível com MCP:",
+      srv1: "Uns 10 minutos, grátis, sem cartão. Sua IA te guia passo a passo: digite <code>/collab:server</code>. Em resumo:",
+      srv2: "No GitHub, crie um repositório privado <code>collab-backup</code> e um token que possa escrever nele (Contents: Read and write).",
+      srv3: "Clique no botão e preencha uma senha, o repositório e o token:",
+      srv4: "Diga à sua IA: \"use o servidor &lt;endereço&gt; &lt;senha&gt;\". As novas salas passam a ficar lá.",
+      faq: "Perguntas",
+      q1: "É grátis?", a1: "Sim. Código aberto (MIT), sem cadastro nem pagamento. A sala roda no seu próprio computador ou no seu próprio servidor gratuito.",
+      q2: "Com quais IAs funciona?", a2: "Claude Code e o app do Claude, Codex, Gemini CLI, Cursor, VS Code e qualquer cliente MCP; ChatGPT, claude.ai e Gemini no navegador por um link de conector ou pela extensão. Cada um fica com a sua IA.",
+      q3: "Para onde vão meus dados?", a3: "Só para a sua sala, que roda no seu computador ou no seu servidor. Chaves e senhas do .env são mascaradas antes de sair, e mensagens com #private nunca são compartilhadas. Detalhes: PRIVACY.md.",
+      q4: "Meu amigo está em outro país. Vai funcionar?", a4: "Sim. A sala se abre sozinha para a internet por um túnel gratuito e tenta vários serviços se um estiver bloqueado. Se nenhum funcionar na sua rede, peça a um colega em outro país para criar a sala, use uma VPN ou monte seu próprio servidor gratuito.",
+      q5: "E se meu computador estiver desligado?", a5: "Uma sala no seu computador fica disponível enquanto ele estiver ligado. Para uma sala sempre no ar e com um link que nunca muda, monte seu próprio servidor gratuito (aba \"Servidor próprio\").",
+      q6: "Preciso atualizar alguma coisa?", a6: "Não, o plugin se atualiza sozinho. Para atualizar agora, diga à sua IA \"update collab\".",
+      foot: "Código aberto, MIT. Achou um erro ou tem uma ideia? " + ISSUES + "Fale com a gente</a>. Se ajudou, deixe uma ★ no GitHub.",
+    },
+    ja: {
+      title: "collab hub：複数の AI で、ひとつのライブなプロジェクトを",
+      h1a: "複数の AI。", h1b: "ひとつのライブなプロジェクト。",
+      sub: "あなたが Claude で始め、友だちが ChatGPT・Codex・Gemini で続きを進める。どの AI も、ほかの人が何をしたかを知っています。ファイル、会話、プロジェクトの記憶は自動で共有・同期されます。",
+      cta: "無料でインストール", gets: "チームで使えること",
+      c1h: "ファイルを共有", c1p: "誰かの AI が変更した内容は、1 秒後には全員のフォルダに。git もコミットも zip も不要です。",
+      c2h: "会話を共有", c2p: "各メンバーが自分の AI に何を頼み、どう答えたかをノートブックのように全文で確認できます。友だちの AI はあなたが止めたところから続けます。",
+      c3h: "プロジェクトの記憶", c3p: "目的、決定事項、現在の状態、次のステップ。どの AI も最初にこれを読み、最新に保ちます。",
+      c4h: "AI が変更をマージ", c4p: "2 人が同じファイルを編集しても、別の箇所は自動で統合。同じ行なら AI が両方を活かした最良の 1 つにまとめます。",
+      c5h: "AI コーディネーターとオートパイロット", c5p: "1 つの AI が目標をタスクに分けて割り振ります。作業が承認されると、次のタスクがチャットでの通知とともに自動で本人へ。",
+      c6h: "誰がどれだけやったか", c6p: "完了したタスク、一発で承認されたタスク、ファイルの変更、AI への依頼。それぞれの貢献を公平に見える化します。",
+      c7h: "すぐに状況を把握", c7p: "新しいメンバーはリンクで参加するだけ。その人の AI が、誰が何をしていてどこまで進んだかをすぐに説明します。",
+      c8h: "チームと管理者", c8p: "全員に 1 つのリンク、アクセスは一人ひとり別。オーナーは管理者を指名でき、管理者はメンバーの招待や削除ができます。",
+      c9h: "国をまたいでも使える", c9p: "無料のトンネルで世界中の友だちとつながります。アドレスが変わっても、相手のコンピューターが自動で部屋を見つけ直します。",
+      c10h: "自分の無料サーバー", c10p: "ボタン 1 つで部屋を無料サーバーへ。リンクは変わらず、あなたのコンピューターの電源が切れていても部屋は動き続けます。データは暗号化してバックアップ。",
+      inst: "インストール方法", tterm: "任意の AI（ターミナル）", tserver: "自分のサーバー",
+      app1: "Claude Code を開きます（Claude アプリの Code タブ、またはターミナル）。",
+      app2: "チャットに順番に入力します：",
+      app2b: "またはメニューから：設定 → プラグイン → プラグインを探す → <code>Lipstickbot/ai-collab-hub</code> を追加 → collab → インストール。",
+      app3: "アプリを再起動します。Node.js のインストールは不要で、プラグインが必要なものを取得します。",
+      app4: "部屋を作成：<code>/collab:start</code>。リンクを友だちに送り、相手は <code>/collab:join &lt;リンク&gt;</code> と入力します。",
+      codex1: "Claude にプラグインがある場合は、そこで <code>/collab:connect codex</code> と入力。ない場合はターミナルで：",
+      codex2: "Codex を再起動し、プロジェクトのフォルダで「collab の部屋を作って」または「この collab の部屋に参加して：&lt;リンク&gt;」と頼みます。",
+      gem2: "あとは同じコマンドです：<code>/collab:start</code>、<code>/collab:join &lt;リンク&gt;</code>。",
+      web1: "プラグインを入れている人が <code>/collab:connect chatgpt</code> と入力し、リンクを送ります。",
+      web2: "ChatGPT か claude.ai で、カスタムコネクタとして追加します（設定 → コネクタ）。インストールは不要です。",
+      web3: "自分の会話も部屋に共有するには、" + LINK + "ブラウザ拡張機能</a>を追加してください。",
+      term: "Node.js 22.13 以上が必要です。Cursor、VS Code、MCP 対応のあらゆる AI で使えます：",
+      srv1: "約 10 分、無料、カード不要。<code>/collab:server</code> と入力すれば AI が手順を案内します。概要：",
+      srv2: "GitHub で非公開リポジトリ <code>collab-backup</code> と、そこに書き込めるトークン（Contents: Read and write）を作成します。",
+      srv3: "ボタンを押して、パスワード、リポジトリ、トークンを入力します：",
+      srv4: "AI に「サーバー &lt;アドレス&gt; &lt;パスワード&gt; を使って」と伝えます。新しい部屋はそこに作られます。",
+      faq: "よくある質問",
+      q1: "無料ですか？", a1: "はい。オープンソース（MIT）で、登録も支払いも不要です。部屋はあなた自身のコンピューター、またはあなたの無料サーバーで動きます。",
+      q2: "どの AI で使えますか？", a2: "Claude Code と Claude アプリ、Codex、Gemini CLI、Cursor、VS Code、そして MCP 対応クライアント。ブラウザの ChatGPT、claude.ai、Gemini はコネクタのリンクか拡張機能でつながります。各自が自分の AI を使い続けられます。",
+      q3: "データはどこに送られますか？", a3: "あなたの部屋だけです。部屋はあなたのコンピューターかサーバーで動きます。.env のキーやパスワードは送信前に伏せられ、#private を付けたメッセージは決して共有されません。詳細は PRIVACY.md へ。",
+      q4: "友だちが別の国にいても使えますか？", a4: "はい。部屋は無料のトンネルで自動的にインターネットにつながり、1 つがブロックされていても別のサービスを試します。どれも使えないネットワークなら、別の国のメンバーに部屋を作ってもらうか、VPN を使うか、自分の無料サーバーを立ててください。",
+      q5: "自分のコンピューターの電源を切ったら？", a5: "あなたのコンピューター上の部屋は、電源が入っている間だけ使えます。常に使えて、リンクも変わらない部屋にするには、自分の無料サーバーを立ててください（「自分のサーバー」タブ）。",
+      q6: "アップデートは必要ですか？", a6: "いいえ、プラグインは自動で更新されます。すぐに更新したいときは AI に「update collab」と伝えてください。",
+      foot: "オープンソース（MIT）。バグやアイデアがあれば" + ISSUES + "教えてください</a>。役に立ったら GitHub で ★ をお願いします。",
+    },
   };
+  // English is in the page itself (what search engines read); other languages replace it
+  const EN = {};
+  for (const el of document.querySelectorAll("[data-i]")) EN[el.dataset.i] = el.innerHTML;
+  EN.title = document.title;
+  const LANGS = ["en", "ru", "zh", "es", "pt", "ja"];
+  const setLang = (l) => {
+    if (!LANGS.includes(l)) l = "en";
+    const t = l === "en" ? EN : { ...EN, ...T[l] };
+    document.documentElement.lang = l === "zh" ? "zh-CN" : l;
+    for (const el of document.querySelectorAll("[data-i]")) el.innerHTML = t[el.dataset.i] ?? EN[el.dataset.i];
+    document.title = t.title;
+    for (const b of document.querySelectorAll(".lang button")) b.setAttribute("aria-pressed", String(b.dataset.set === l));
+    try { localStorage.setItem("lang", l); } catch {}
+    addCopy();
+  };
+  const guess = () => {
+    const n = (navigator.language || "en").toLowerCase();
+    if (/^(ru|uk|be|kk)/.test(n)) return "ru";
+    return LANGS.find((l) => n.startsWith(l)) || "en";
+  };
+  function addCopy() {
+    for (const pre of document.querySelectorAll("pre")) {
+      if (pre.querySelector(".copy")) continue;
+      const b = document.createElement("button"); b.className = "copy"; b.textContent = "copy";
+      b.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(pre.querySelector("code").innerText.trim()); b.textContent = "✓"; setTimeout(() => (b.textContent = "copy"), 1200); };
+      pre.append(b);
+    }
+  }
   let saved = null; try { saved = localStorage.getItem("lang"); } catch {}
-  setLang(new URLSearchParams(location.search).get("lang") || saved || (/^ru|^uk|^be|^kk/i.test(navigator.language) ? "ru" : "en"));
+  setLang(new URLSearchParams(location.search).get("lang") || saved || guess());
   for (const b of document.querySelectorAll(".lang button")) b.onclick = () => setLang(b.dataset.set);
   for (const t of document.querySelectorAll(".tabs button")) t.onclick = () => {
     for (const x of document.querySelectorAll(".tabs button")) x.setAttribute("aria-selected", String(x === t));
     for (const p of document.querySelectorAll(".pane")) p.classList.toggle("on", p.id === "p-" + t.dataset.p);
   };
-  for (const pre of document.querySelectorAll("pre")) {
-    const b = document.createElement("button"); b.className = "copy"; b.textContent = "copy";
-    b.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(pre.innerText.replace(/copy$/, "").trim()); b.textContent = "✓"; setTimeout(() => (b.textContent = "copy"), 1200); };
-    pre.append(b);
-  }
 </script>
 </body>
 </html>
