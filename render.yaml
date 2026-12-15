@@ -1,19 +1,23 @@
-# Host the hub on Render: New > Blueprint, point it at this repository.
-# A persistent disk needs a paid instance type (Render's free instances lose their files on restart).
+# One-click server for ai-collab-hub on Render's free plan (no card needed):
+#   https://render.com/deploy?repo=https://github.com/Lipstickbot/ai-collab-hub
+# Render's free servers fall asleep after 15 minutes without visitors (the first request then takes about a minute)
+# and lose their disk when they do, so the hub keeps an encrypted copy of its data in a private GitHub repository of
+# yours and restores it when it wakes up. Step-by-step guide: README, "Your own free server".
 services:
   - type: web
     name: ai-collab-hub
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /
-    disk:
-      name: collab-data
-      mountPath: /data
-      sizeGB: 1
     envVars:
+      # the server's password: you need it once, to tell your AI about the server (/collab:server)
+      - key: COLLAB_ADMIN_TOKEN
+        sync: false
+      # owner/name of a private GitHub repository for the backups, e.g. yourname/collab-backup
+      - key: COLLAB_BACKUP_REPO
+        sync: false
+      # a GitHub token that can read and write that repository's contents
+      - key: COLLAB_BACKUP_TOKEN
+        sync: false
       - key: COLLAB_DB
         value: /data/collab-hub.db
-      - key: COLLAB_ADMIN_TOKEN
-        generateValue: true
-      - key: COLLAB_PUBLIC_URL
-        sync: false

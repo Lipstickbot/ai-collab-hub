@@ -12,6 +12,7 @@ import { VERSION } from "../version.js";
 import { buildContext } from "../context.js";
 import { zipFiles } from "../zip.js";
 import { signAddress } from "../rendezvous.js";
+import { openBackup, sealBackup, type BackupOptions } from "./backup.js";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -32,12 +33,72 @@ export interface HubOptions {
   /** Selectors for the browser extension (default: the bundled extension/sites.json). Raise its "version" to override. */
   sitesFile?: string;
   log?: (msg: string) => void;
+  /** Keep an encrypted copy of the database elsewhere, and restore it when starting with an empty disk. */
+  backup?: BackupOptions;
 }
 
-export async function startHub(opts: HubOptions): Promise<{ server: Server; url: string; close: () => Promise<void> }> {
+/** Restore the database from its backup when this hub starts with none (free hosting wipes the disk). */
+async function restore(opts: HubOptions, log: (m: string) => void) {
+  const b = opts.backup!;
+  const { stat, writeFile, mkdir } = await import("node:fs/promises");
+  const { dirname } = await import("node:path");
+  const size = await stat(opts.dbFile).then((s) => s.size, () => 0);
+  if (size > 0) return;
+  let data: Buffer | null = null;
+  for (let i = 0; ; i++) {
+    try {
+      data = await b.target.load();
+      break;
+    } catch (e: any) {
+      // starting empty and then saving over a good copy would lose everything: never do that
+      if (i >= 4) throw new Error(`can't read the backup at ${b.target.name}, so the hub won't start empty: ${e?.message ?? e}`);
+      await new Promise((r) => setTimeout(r, 2000 * (i + 1)));
+    }
+  }
+  if (!data) return log(`no backup at ${b.target.name} yet: starting fresh`);
+  const db = openBackup(data, b.secret);
+  await mkdir(dirname(opts.dbFile), { recursive: true });
+  await writeFile(opts.dbFile, db);
+  log(`restored the data from the backup at ${b.target.name} (${Math.round(db.length / 1024)} KB)`);
+}
+
+export async function startHub(opts: HubOptions): Promise<{ server: Server; url: string; close: () => Promise<void>; backupNow: () => Promise<boolean> }> {
+  const log = opts.log ?? (() => {});
+  if (opts.backup) await restore(opts, log);
   const store = new Store(opts.dbFile);
   const svc = new RoomService(store);
-  const log = opts.log ?? (() => {});
+
+  // save a copy when something changed, at most every few minutes, and when stopping
+  let backedUp = -1;
+  let saving: Promise<boolean> | null = null;
+  const backupNow = (): Promise<boolean> => {
+    const b = opts.backup;
+    if (!b) return Promise.resolve(false);
+    if (saving) return saving;
+    const n = store.changeCount();
+    if (n === backedUp) return Promise.resolve(false);
+    saving = (async () => {
+      const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+      const { tmpdir } = await import("node:os");
+      const { join } = await import("node:path");
+      const dir = await mkdtemp(join(tmpdir(), "collab-backup-"));
+      try {
+        store.snapshotTo(join(dir, "db"));
+        await b.target.save(sealBackup(await readFile(join(dir, "db")), b.secret));
+        backedUp = n;
+        return true;
+      } catch (e: any) {
+        log(`backup to ${b.target.name} failed: ${e?.message ?? e}`);
+        return false;
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+        saving = null;
+      }
+    })();
+    return saving;
+  };
+  const backupTimer = opts.backup ? setInterval(() => void backupNow(), opts.backup.everyMs ?? 5 * 60_000) : null;
+  backupTimer?.unref();
 
   const server = createServer((req, res) => {
     handle(req, res).catch((err) => {
@@ -77,6 +138,11 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
 
     // /mcp/:room/:key  -> remote MCP endpoint (Streamable HTTP, stateless)
     if (parts[0] === "mcp") return handleMcp(req, res, url, parts);
+
+    // GET /api/server  -> whether rooms can be created here with this password (for /collab:server)
+    if (parts[0] === "api" && parts[1] === "server" && parts.length === 2 && req.method === "GET") {
+      return sendJson(res, 200, { name: "ai-collab-hub", version: VERSION, needsPassword: !!opts.adminToken, canCreate: !opts.adminToken || bearer(req) === opts.adminToken });
+    }
 
     if (parts[0] !== "api" || parts[1] !== "rooms") throw new HubError(404, "not found");
 
@@ -354,10 +420,14 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
   return {
     server,
     url: baseUrl,
+    backupNow,
     close: () =>
       new Promise<void>((resolve) => {
+        if (backupTimer) clearInterval(backupTimer);
         server.closeAllConnections();
-        server.close(() => {
+        server.close(async () => {
+          await saving;
+          await backupNow();
           store.close();
           resolve();
         });

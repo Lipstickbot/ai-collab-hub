@@ -1,0 +1,24 @@
+description = "Your own free server: permanent room links, works while your computer is off"
+prompt = """
+1. If the user gave a server address (and password), call `collab_server` with them and tell them the result in
+   their language. From then on `/collab:start` creates new rooms there; existing rooms stay where they are.
+   "off" stops using the server.
+2. If they have no server yet and want one, walk them through it one step at a time, in their language, waiting for
+   each step to be done (it takes about 10 minutes, free, no bank card):
+   a. GitHub: create a **private** repository for the backups at https://github.com/new (name it `collab-backup`,
+      choose Private, Create).
+   b. GitHub: create a token at https://github.com/settings/personal-access-tokens/new: any name, expiration as long as
+      allowed, Repository access "Only select repositories" -> collab-backup, Permissions -> Repository permissions ->
+      Contents: "Read and write". Generate and copy it (it is shown once).
+   c. Open https://render.com/deploy?repo=https://github.com/Lipstickbot/ai-collab-hub and sign in with GitHub. Fill in:
+      COLLAB_ADMIN_TOKEN = a password they make up (long, no spaces; they need it in step e),
+      COLLAB_BACKUP_REPO = their-github-name/collab-backup, COLLAB_BACKUP_TOKEN = the token from step b.
+      Click Deploy (Apply) and wait until it says Live (about 5 minutes).
+   d. Copy the server address shown at the top of the Render page (https://ai-collab-hub-....onrender.com).
+   e. Tell you: "use the server <address> <password>": then call `collab_server`.
+   Never ask them to paste the GitHub token into this chat: it goes only into the Render form.
+3. Explain the trade-off plainly: the free server falls asleep after 15 minutes without anyone working and then
+   takes about a minute to wake up; the data is kept (an encrypted copy in their private repository). In some
+   countries (e.g. Russia) onrender.com may need a VPN.
+4. With no argument: call `collab_server` with no address and say which server is in use.
+"""

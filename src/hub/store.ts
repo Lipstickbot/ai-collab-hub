@@ -112,6 +112,16 @@ export class Store {
     } catch {}
   }
 
+  /** How many rows this connection has changed so far (to tell whether a backup is due). */
+  changeCount(): number {
+    return Number((this.db.prepare("SELECT total_changes() AS n").get() as any).n);
+  }
+
+  /** A consistent copy of the whole database, written to `file` (which must not exist). */
+  snapshotTo(file: string) {
+    this.db.prepare("VACUUM INTO ?").run(file);
+  }
+
   close() {
     this.db.close();
   }

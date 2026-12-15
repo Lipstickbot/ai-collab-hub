@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
 import { parseInvite, type Connection } from "./client.js";
 import { looksRandom } from "./redact.js";
 
@@ -117,6 +118,26 @@ export async function rememberRendezvous(root: string, api: { rendezvousKey(): P
   const pub = await api.rendezvousKey().catch(() => null);
   if (pub) await updateJson(file, (d) => void (d.rendezvous = pub)).catch(() => {});
   return pub;
+}
+
+/** Settings for this computer (not one folder): ~/.collab-hub/settings.json. */
+export interface UserSettings {
+  /** The team's own server: new rooms are created there instead of on this computer. */
+  server?: string;
+  /** Its password (the server's COLLAB_ADMIN_TOKEN). */
+  serverPassword?: string;
+}
+
+export function userSettingsFile(): string {
+  return join(process.env.COLLAB_HOME ?? join(homedir(), ".collab-hub"), "settings.json");
+}
+
+export function userSettings(): UserSettings {
+  try {
+    return JSON.parse(readFileSync(userSettingsFile(), "utf8"));
+  } catch {
+    return {};
+  }
 }
 
 /** Read-modify-write a JSON file, creating it if needed. */

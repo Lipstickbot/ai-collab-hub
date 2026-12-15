@@ -57,8 +57,9 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
           .enum(["tunnel", "local_network", "hub"])
           .optional()
           .describe(
-            "Default tunnel: host the room on this computer, reachable from anywhere through a free Cloudflare quick tunnel " +
-              "(set up automatically). local_network: only if the user asks for it. hub: on an existing hub (hub_url)",
+            "Leave it out: the room goes on the user's own server if they set one up (/collab:server), else on this " +
+              "computer, reachable from anywhere through a free tunnel (set up automatically). tunnel: on this computer even " +
+              "if there is a server. local_network: only if the user asks for it. hub: on an existing hub (hub_url)",
           ),
         hub_url: z.string().url().optional().describe("The hub's https address, when where = hub"),
         room_name: z.string().max(100).optional().describe("Default: the folder name"),
@@ -77,6 +78,7 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
             name: your_name,
             shareChat: share_chat ?? true,
             tunnel: where ? where === "tunnel" : undefined,
+            local: where === "tunnel" || where === "local_network",
             hub: already ? undefined : hub_url,
             roomName: already ? undefined : room_name,
           },
@@ -247,6 +249,34 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
       const root = findProjectRoot(ctx.dir) ?? ctx.dir;
       const { conflictReport } = await import("../conflicts.js");
       return text(await conflictReport(root));
+    },
+  );
+
+  server.registerTool(
+    "collab_server",
+    {
+      title: "Use the team's own server for new rooms",
+      description:
+        "Set up (or stop using) the user's own ai-collab-hub server, e.g. a free one on Render: new rooms are then created " +
+        "there, with a permanent address, and work while this computer is off. Use when the user gives you their server's " +
+        "address (and password), or asks to stop using it. To create such a server, point them to /collab:server's guide.",
+      inputSchema: {
+        address: z.string().optional().describe("The server's address, e.g. https://ai-collab-hub-xxxx.onrender.com; 'off' to stop using it; leave out to show the current one"),
+        password: z.string().optional().describe("The server's password (the COLLAB_ADMIN_TOKEN they chose)"),
+      },
+    },
+    async ({ address, password }) => {
+      const { useServer } = await import("../start.js");
+      const { userSettings } = await import("../config.js");
+      if (!address) {
+        const s = userSettings();
+        return text(s.server ? `New rooms are created on ${s.server}.` : `No server set up: new rooms are hosted on this computer through a temporary tunnel.`);
+      }
+      try {
+        return text(await useServer(/^(off|none|local)$/i.test(address.trim()) ? null : address, password));
+      } catch (e: any) {
+        return text(e?.message ?? String(e), true);
+      }
     },
   );
 

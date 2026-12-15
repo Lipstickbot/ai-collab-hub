@@ -23,9 +23,14 @@ Who can get in (room owner):
   collab-hub members                who is in the room, and the personal invites
   collab-hub rotate-key             replace the shared room link (after a leak)
 
+Your team's own server (permanent address; rooms work while your computer is off):
+  collab-hub server <address> <password>   create new rooms there from now on (free on Render: see the README)
+  collab-hub server off                    host new rooms on this computer again
+
 Host a hub (once, anywhere reachable by your team):
   collab-hub serve [--port 8787] [--db collab-hub.db] [--public-url https://hub.example.com] [--admin-token T]
                    [--sites-file sites.json]   (fix the browser extension's page selectors for everyone)
+                   backups for free hosting: COLLAB_BACKUP_REPO=owner/private-repo COLLAB_BACKUP_TOKEN=<GitHub token>
 
 Create a room and invite people:
   collab-hub create "<room name>" --hub https://hub.example.com [--admin-token T]
@@ -97,15 +102,31 @@ async function main() {
       process.emitWarning = ((w: any, ...rest: any[]) =>
         String(w).includes("SQLite") ? undefined : emit.call(process, w, ...rest)) as typeof process.emitWarning;
       const { startHub } = await import("./hub/server.js");
+      const { backupFromEnv } = await import("./hub/backup.js");
+      const backup = backupFromEnv();
       const hub = await startHub({
         port: Number(o.port ?? env.PORT ?? 8787),
         host: o.host ?? env.HOST,
         dbFile: o.db ?? env.COLLAB_DB ?? "collab-hub.db",
-        publicUrl: o["public-url"] ?? env.COLLAB_PUBLIC_URL,
+        // Render tells the service its own address
+        publicUrl: o["public-url"] ?? env.COLLAB_PUBLIC_URL ?? env.RENDER_EXTERNAL_URL,
         adminToken: o["admin-token"] ?? env.COLLAB_ADMIN_TOKEN,
         sitesFile: o["sites-file"] ?? env.COLLAB_SITES_FILE,
         log: (m) => console.log(`[${new Date().toISOString()}] ${m}`),
+        ...(backup ? { backup } : {}),
       });
+      if (backup) console.log(`backups: ${backup.target.name} (encrypted)`);
+      // the host stops or puts the server to sleep: save the latest data first
+      let stopping = false;
+      const stop = async () => {
+        if (stopping) return;
+        stopping = true;
+        console.log("stopping: saving the data");
+        await hub.close().catch(() => {});
+        process.exit(0);
+      };
+      process.once("SIGTERM", stop);
+      process.once("SIGINT", stop);
       console.log(`ai-collab-hub listening on ${hub.url}`);
       console.log(`create a room: collab-hub create "My project" --hub ${hub.url}`);
       return;
@@ -152,7 +173,21 @@ async function main() {
         setup: !o["no-setup"],
         command: o.command,
         adminToken: o["admin-token"],
+        local: !!o.local,
       });
+    }
+
+    case "server": {
+      // collab-hub server <url> [password] | server off | server
+      const { useServer } = await import("./start.js");
+      const { userSettings } = await import("./config.js");
+      if (!args[0]) {
+        const s = userSettings();
+        console.log(s.server ? `New rooms are created on ${s.server}.` : `No server set: new rooms are hosted on this computer. Set one: collab-hub server <address> <password>`);
+        return;
+      }
+      console.log(await useServer(/^(off|none|local)$/i.test(args[0]) ? null : args[0], args[1]));
+      return;
     }
 
     case "invite": {

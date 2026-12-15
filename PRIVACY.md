@@ -25,6 +25,10 @@ Only the address is posted, nothing that lets anyone in (`COLLAB_RENDEZVOUS=off`
 can't resolve a tunnel's name, it is looked up through public DNS servers (Cloudflare, Google, Yandex, Quad9;
 `COLLAB_NO_DNS_FALLBACK=1` turns that off). Use `--local` or your own hub if you don't want any of this.
 
+A hub on your own server can keep a backup of its data (`COLLAB_BACKUP_REPO`): a copy of its database, encrypted
+(AES-256-GCM) with a key derived from your password, saved in the private GitHub repository you name, with the token you
+give it. Only you have both the repository and the password.
+
 ## What is shared
 
 - **Project files** in the folder you connect to a room, except `.env*`, `*.pem`, `*.key`, `.git/`,

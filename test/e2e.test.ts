@@ -1034,7 +1034,7 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   assert.equal(execFileSync(process.execPath, [bundled, "--version"], { encoding: "utf8" }).trim(), pkg.version, "bundle is up to date (npm run build)");
   execFileSync("sh", ["-n", launcher]);
   assert.equal(execFileSync(launcher, ["--version"], { encoding: "utf8" }).trim(), pkg.version, "the launcher finds Node and runs the CLI");
-  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats", "team", "plan", "tasks", "autopilot", "stats"]) {
+  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats", "team", "plan", "tasks", "autopilot", "stats", "server"]) {
     assert.ok(existsSync(join(root, "plugin", "skills", c, "SKILL.md")), c);
     assert.match(await readFile(join(root, "commands", "collab", `${c}.toml`), "utf8"), /^description = .+\nprompt = """\n[\s\S]+"""\n$/);
   }
@@ -1218,6 +1218,97 @@ test("when the room's address changes, friends' computers find it again by thems
     process.env.COLLAB_RENDEZVOUS = saved.b ?? "off";
     process.env.COLLAB_RENDEZVOUS_GAP_MS = saved.g ?? "";
     srv.close();
+  }
+});
+
+test("a free server keeps its data in an encrypted copy on GitHub, and your AI creates rooms there", async () => {
+  const { createServer } = await import("node:http");
+  const { spawn } = await import("node:child_process");
+  // a stand-in for GitHub's contents API: one private repository, one token
+  const stored = new Map<string, { data: Buffer; sha: string }>();
+  const gh = createServer(async (q, r) => {
+    if (q.headers.authorization !== "Bearer ghtok") return void r.writeHead(401).end("{}");
+    const m = new URL(q.url!, "http://x").pathname.match(/^\/repos\/(me\/collab-backup)\/contents\/(.+)$/);
+    if (!m) return void r.writeHead(404).end("{}");
+    const f = stored.get(m[2]);
+    if (q.method === "GET") {
+      if (!f) return void r.writeHead(404).end('{"message":"Not Found"}');
+      return void r.end(q.headers.accept === "application/vnd.github.raw" ? f.data : JSON.stringify({ sha: f.sha, content: "" }));
+    }
+    if (q.method === "PUT") {
+      let b = "";
+      for await (const c of q) b += c;
+      const j = JSON.parse(b);
+      if (f?.sha !== j.sha) return void r.writeHead(409).end('{"message":"does not match"}');
+      const sha = Math.random().toString(36).slice(2);
+      stored.set(m[2], { data: Buffer.from(j.content, "base64"), sha });
+      return void r.writeHead(f ? 200 : 201).end(JSON.stringify({ content: { sha } }));
+    }
+    r.writeHead(405).end();
+  }).listen(0, "127.0.0.1");
+  await new Promise((r) => gh.once("listening", r));
+  const prevApi = process.env.COLLAB_GITHUB_API;
+  process.env.COLLAB_GITHUB_API = `http://127.0.0.1:${(gh.address() as any).port}`;
+  const { githubTarget, backupFromEnv } = await import("../src/hub/backup.js");
+  const base = await mkdtemp(join(tmpdir(), "server-"));
+  const backup = { target: githubTarget("me/collab-backup", "ghtok"), secret: "pw-123" };
+  let h2: Awaited<ReturnType<typeof startHub>> | undefined;
+  try {
+    assert.equal(backupFromEnv({ COLLAB_BACKUP_REPO: "https://github.com/me/collab-backup", COLLAB_BACKUP_TOKEN: "t", COLLAB_ADMIN_TOKEN: "x" } as any)?.target.name, "github.com/me/collab-backup");
+    assert.throws(() => backupFromEnv({ COLLAB_BACKUP_REPO: "me/b", COLLAB_BACKUP_TOKEN: "t" } as any), /COLLAB_ADMIN_TOKEN/);
+
+    const h1 = await startHub({ port: 0, host: "127.0.0.1", dbFile: join(base, "one.db"), adminToken: "pw-123", backup });
+    const check = (pw: string) => fetch(`${h1.url}/api/server`, { headers: { authorization: `Bearer ${pw}` } }).then((r) => r.json() as any);
+    assert.deepEqual([(await check("nope")).canCreate, (await check("pw-123")).canCreate], [false, true]);
+    const made = await fetch(`${h1.url}/api/rooms`, { method: "POST", headers: { authorization: "Bearer pw-123" }, body: JSON.stringify({ name: "on the server" }) }).then((r) => r.json() as any);
+    await new HubClient({ hub: h1.url, room: made.id, key: made.key, name: "Ann" }).writeFile("notes.md", "hello from the server\n");
+    assert.equal(await h1.backupNow(), true);
+    const copy = stored.get("collab-hub.db.enc")!.data;
+    assert.ok(copy.length > 100 && !copy.includes("hello from the server") && !copy.includes(made.key), "the copy is encrypted");
+    await new HubClient({ hub: h1.url, room: made.id, key: made.key, name: "Ann" }).send("one more thing");
+    await h1.close(); // the free server falls asleep: the latest change is saved first
+
+    // it wakes up with an empty disk: everything is back, the same link works
+    h2 = await startHub({ port: 0, host: "127.0.0.1", dbFile: join(base, "two.db"), adminToken: "pw-123", backup });
+    const again = new HubClient({ hub: h2.url, room: made.id, key: made.key, name: "Ann" });
+    assert.equal((await again.readFile("notes.md"))?.content, "hello from the server\n");
+    assert.ok((await again.updates({ includeOwn: true })).events.some((e: any) => e.text === "one more thing"));
+    // a copy it can't open (the password was changed): it won't start empty and overwrite it
+    await assert.rejects(startHub({ port: 0, host: "127.0.0.1", dbFile: join(base, "three.db"), backup: { ...backup, secret: "other" } }), /can't be opened/);
+
+    // your AI uses the server for new rooms: a permanent link, no tunnel
+    const env = { ...process.env, COLLAB_HOME: join(base, "home"), HOME: join(base, "userhome") };
+    const cli = (args: string[], cwd = base) =>
+      new Promise<string>((res) => {
+        const p = spawn(process.execPath, [CLI, ...args], { cwd, env });
+        let out = "";
+        p.stdout.on("data", (d) => (out += d));
+        p.stderr.on("data", (d) => (out += d));
+        p.on("close", () => res(out));
+      });
+    assert.match(await cli(["server", h2.url, "wrong"]), /password .* is wrong/);
+    assert.match(await cli(["server", `${h2.url}#pw-123`]), /new rooms on this computer are created on http:\/\/127\.0\.0\.1/);
+    const folder = join(base, "project");
+    await mkdir(folder, { recursive: true });
+    const p = spawn(process.execPath, [CLI, "start", "--no-setup", "--no-share-chat", "Served"], { cwd: folder, env });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    try {
+      await waitFor(() => out.includes("Send this link"), "room created on the server", 20000);
+      assert.ok(out.includes(`/collab:join ${h2.url}/join/`), out);
+      assert.doesNotMatch(out, /trycloudflare|tunnel/i);
+      assert.equal(loadConfig(folder).hub, h2.url);
+    } finally {
+      p.kill();
+    }
+    assert.match(await cli(["server", "off"]), /hosted on this computer again/);
+  } finally {
+    await h2?.close();
+    gh.close();
+    if (prevApi === undefined) delete process.env.COLLAB_GITHUB_API;
+    else process.env.COLLAB_GITHUB_API = prevApi;
+    await rm(base, { recursive: true, force: true });
   }
 });
 

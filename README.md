@@ -281,6 +281,7 @@ The easiest way in: everything happens in your AI chat, nothing to configure per
 | Admins, remove someone | `/collab:team` | `/collab:team` |
 | Split the work, coordinate | `/collab:plan <goal>` | `/collab:plan <goal>` |
 | My task / review the work | `/collab:tasks` | `/collab:tasks` |
+| Your own free server | `/collab:server` | `/collab:server` |
 | Next task by itself | `/collab:autopilot` | `/collab:autopilot` |
 | Who did how much | `/collab:stats` | `/collab:stats` |
 | Connect ChatGPT, claude.ai, Codex | `/collab:connect` | `/collab:connect` |
@@ -382,18 +383,44 @@ work normally: it is told to check the room before editing and to post a note af
   their name. Keep it to yourself. If it leaks, `collab-hub rotate-key` replaces it; personal invites keep working.
 - `collab-hub members` lists who has been active and the personal invites.
 
+## Your own free server
+
+By default a room lives on the computer of whoever started it: it works while that computer and AI session are on.
+For a link that never changes and a room that is always there, put the hub on a free server. About 10 minutes,
+no bank card:
+
+1. **A private repository for backups.** On GitHub: [new repository](https://github.com/new), name it `collab-backup`,
+   choose **Private**, Create.
+2. **A token for it.** [New fine-grained token](https://github.com/settings/personal-access-tokens/new): any name,
+   Repository access → *Only select repositories* → `collab-backup`, Permissions → Repository permissions →
+   **Contents: Read and write**. Generate and copy it.
+3. **The server.** [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Lipstickbot/ai-collab-hub)
+   Sign in with GitHub and fill in: `COLLAB_ADMIN_TOKEN` = a password you make up, `COLLAB_BACKUP_REPO` =
+   `your-name/collab-backup`, `COLLAB_BACKUP_TOKEN` = the token. Deploy, and wait until it says *Live*.
+4. **Tell your AI.** Copy the address at the top of the Render page and say *"use the server
+   https://ai-collab-hub-….onrender.com, password …"* (or `/collab:server <address> <password>`, or
+   `collab-hub server <address> <password>`).
+
+From then on `/collab:start` creates rooms on your server. Render's free servers fall asleep after 15 minutes
+without anyone working; the first request then takes about a minute, and nothing is lost: the hub keeps an encrypted
+copy of its data in your private repository (when something changed, at most every 5 minutes, and before it sleeps)
+and restores it when it wakes up. The copy is encrypted with your password; if you change the password, keep the old
+one as `COLLAB_BACKUP_SECRET`.
+
 ## Host a hub online
 
 For a team that works together regularly, run the hub on a small server so its address never changes:
 
+- **Render, free**: see [Your own free server](#your-own-free-server) above.
 - **Fly.io**: `fly launch --copy-config --no-deploy`, `fly volumes create collab_data --size 1`, `fly deploy`
   (see [`fly.toml`](fly.toml)).
-- **Render**: New → Blueprint with this repository ([`render.yaml`](render.yaml); a persistent disk needs a paid instance).
 - **Any server with Docker**: `docker build -t ai-collab-hub . && docker run -d -p 8787:8787 -v collab:/data
   -e COLLAB_PUBLIC_URL=https://hub.example.com ai-collab-hub`, behind HTTPS.
 
 Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub create … --admin-token`), and
-`COLLAB_PUBLIC_URL` so links use your address. Then everyone uses `collab-hub start --hub https://hub.example.com`.
+`COLLAB_PUBLIC_URL` so links use your address (Render sets it for you). Then tell your AI about it once:
+`collab-hub server https://hub.example.com <admin token>`. On hosting that wipes the disk on restart, add
+`COLLAB_BACKUP_REPO` and `COLLAB_BACKUP_TOKEN` (encrypted copies in a private GitHub repository, as above).
 
 ## Tools your AI gets
 
@@ -420,6 +447,7 @@ Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub cr
 | `collab_chat_sharing` / `collab_room_page` | Turn sharing your conversation on or off; the link to the room's page |
 | `collab_web_ai_link` / `collab_install_codex` | Connect a friend's ChatGPT or claude.ai; set up Codex on this computer |
 | `collab_update` | Update ai-collab-hub now |
+| `collab_server` | Create new rooms on your own server (permanent address), or stop |
 
 Prompts (slash commands in Claude Code, Gemini CLI and others): `save_context` hands this chat's context over
 to the project memory; `catch_up` gives you a briefing on the project.
@@ -443,6 +471,7 @@ collab-hub chat import-file <export> --match <title>   share an older ChatGPT / 
 collab-hub chat delete [-n N | #seq]   take back what you shared
 collab-hub capture <client>            hook entry point (configured by setup)
 collab-hub update       update to the latest version now
+collab-hub server <address> <password>   create new rooms on your own server (server off: on this computer again)
 collab-hub install codex   set up OpenAI Codex on this computer
 collab-hub sync         live-sync this folder without an AI attached (e.g. for your editor)
 collab-hub mcp          the stdio MCP server (started by your AI client)
@@ -508,7 +537,8 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 - [ ] Binary files
 - [ ] Git bridge: export the room as a branch/commit, import a repo into a room
 - [ ] Autopilot for Codex and Gemini CLI (continue on their own, like Claude Code)
-- [ ] A hosted hub with a fixed address, no tunnel
+- [x] Your own free server (Render) with encrypted backups on GitHub
+- [ ] A shared public server, so nobody needs to set one up
 - [ ] Publish to npm (`npx ai-collab-hub`) and the extension to the Chrome Web Store
 
 ## Development

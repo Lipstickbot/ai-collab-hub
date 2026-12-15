@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.0 — 2026-12-15
+
+**Your own free server**
+- A Deploy to Render button (free plan, no bank card): the room gets an address that never changes and works while
+  your computer is off. Step-by-step guide in the README and in `/collab:server`, which also walks you through it.
+- Free servers lose their disk when they fall asleep, so the hub keeps an encrypted copy of its data (AES-256-GCM,
+  key from your password) in a private GitHub repository of yours: saved when something changed (at most every
+  5 minutes) and before it sleeps, restored when it wakes up. It refuses to start empty when a copy exists but can't
+  be read, so a good copy is never overwritten. `COLLAB_BACKUP_REPO`, `COLLAB_BACKUP_TOKEN`, `COLLAB_BACKUP_SECRET`.
+- `/collab:server <address> <password>` (`collab_server`, `collab-hub server`): from then on `/collab:start` creates new
+  rooms on that server instead of this computer. `off` goes back.
+- On Render the hub uses the address Render gives it in its links. `GET /api/server` tells whether a password lets
+  you create rooms.
+
 ## 0.12.0 — 2026-12-15
 
 **Rooms that work across countries, and friends who reconnect by themselves**

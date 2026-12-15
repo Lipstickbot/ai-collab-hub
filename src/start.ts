@@ -10,7 +10,7 @@ import { basename, delimiter, join, resolve } from "node:path";
 import { HubClient, makeInvite, TEMP_TUNNEL_HOST as TUNNEL_HOSTS } from "./client.js";
 import { postAddress } from "./rendezvous.js";
 import { robustFetch } from "./net.js";
-import { findProjectRoot, loadConfig, updateJson } from "./config.js";
+import { findProjectRoot, loadConfig, updateJson, userSettings } from "./config.js";
 import { joinFolder, setup } from "./setup.js";
 import { ensureCloudflared } from "./cloudflared.js";
 import { RUN } from "./version.js";
@@ -27,6 +27,8 @@ export interface StartOptions {
   setup?: boolean;
   command?: string;
   adminToken?: string;
+  /** Host the room on this computer even if a server is set up (`collab-hub server`). */
+  local?: boolean;
 }
 
 /** What `start` remembers in .collab/config.json when this folder's room lives on a hub this machine hosts. */
@@ -80,8 +82,11 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
       say(`Resuming the room of ${root}.`);
       how = "resumed";
     } else {
-      // create a room
-      let hubUrl = o.hub;
+      // create a room: on the hub asked for, else on the team's server if this computer has one, else here
+      const mine = userSettings();
+      let hubUrl = o.hub ?? (o.local ? undefined : mine.server);
+      const adminToken = o.adminToken ?? (hubUrl && hubUrl === mine.server ? mine.serverPassword : undefined);
+      if (hubUrl && hubUrl === mine.server) say(`Creating the room on your server, ${hubUrl} (it may take a minute to wake up).`);
       let hosted: HostedHub | undefined;
       if (!hubUrl) {
         const home = process.env.COLLAB_HOME ?? join(homedir(), ".collab-hub");
@@ -92,7 +97,7 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
         hosted = { port: h.port, db, tunnel };
         publicBase = await publicAddress(h.port, tunnel, stops, say, notices, root);
       }
-      const room = await createRoom(hubUrl, o.roomName ?? basename(root), o.adminToken);
+      const room = await createRoom(hubUrl, o.roomName ?? basename(root), adminToken);
       await joinFolder(makeInvite(hubUrl, room.id, room.key), { name: o.name, dir: root, shareChat: o.shareChat, say, client });
       if (hosted) await updateJson(join(root, ".collab", "config.json"), (d) => void (d.hostedHub = hosted));
       how = "created";
@@ -228,8 +233,46 @@ function readSaved(root: string): any {
   }
 }
 
+/**
+ * Use the team's own server (a hub on Render or elsewhere) for new rooms on this computer: checks that it answers and
+ * that the password lets you create rooms there, then saves it in ~/.collab-hub/settings.json. `url` null: stop using it.
+ * The address may carry the password after "#", like a room link.
+ */
+export async function useServer(url: string | null, password?: string): Promise<string> {
+  const { userSettingsFile } = await import("./config.js");
+  const file = userSettingsFile();
+  if (url === null) {
+    await updateJson(file, (d) => void (delete d.server, delete d.serverPassword));
+    return "New rooms will be hosted on this computer again (through a temporary tunnel).";
+  }
+  let u: URL;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    throw new Error(`"${url}" isn't a web address; it looks like https://ai-collab-hub-xxxx.onrender.com`);
+  }
+  const pw = (password ?? decodeURIComponent(u.hash.replace(/^#/, ""))).trim();
+  const base = u.origin;
+  const r = await robustFetch(`${base}/api/server`, {
+    headers: pw ? { authorization: `Bearer ${pw}` } : {},
+    signal: AbortSignal.timeout(120_000), // a free server may take a minute to wake up
+  })
+    .then((x) => (x.ok ? x.json() : null))
+    .catch(() => null);
+  if (r?.name !== "ai-collab-hub") {
+    throw new Error(`${base} doesn't answer as a collab hub (version 0.13 or newer). Check the address; a free server may still be starting: try again in a minute.`);
+  }
+  if (!r.canCreate) throw new Error(pw ? `The password for ${base} is wrong.` : `${base} needs its password (COLLAB_ADMIN_TOKEN).`);
+  await updateJson(file, (d) => {
+    d.server = base;
+    if (pw) d.serverPassword = pw;
+    else delete d.serverPassword;
+  });
+  return `From now on, new rooms on this computer are created on ${base}: a permanent address, and the room works even when this computer is off. Rooms that already exist stay where they are.`;
+}
+
 async function createRoom(hub: string, name: string, adminToken?: string) {
-  const res = await fetch(new URL("/api/rooms", hub), {
+  const res = await robustFetch(new URL("/api/rooms", hub), {
     method: "POST",
     headers: { "content-type": "application/json", ...(adminToken ? { authorization: `Bearer ${adminToken}` } : {}) },
     body: JSON.stringify({ name }),
