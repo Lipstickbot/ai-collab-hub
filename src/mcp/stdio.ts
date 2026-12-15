@@ -88,6 +88,9 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
     retract: (s: number[]) => need().retract(s),
     memory: () => need().memory(),
     updateMemory: (u: MemoryUpdate) => need().updateMemory(u),
+    tasks: () => need().tasks(),
+    plan: (t, o?) => need().plan(t, o),
+    updateTask: (id, c) => need().updateTask(id, c),
   };
 
   const toolOpts = {

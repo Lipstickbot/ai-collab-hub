@@ -3,6 +3,7 @@
 import type { RoomApi } from "./api.js";
 import { renderMemory, renderUpdates } from "./mcp/tools.js";
 import { stripHidden } from "./redact.js";
+import { tasksReminder } from "./tasks.js";
 
 /** Teammates' text can't close or open the blocks it is put in (and carries no hidden characters). */
 export function fence(text: string): string {
@@ -61,6 +62,16 @@ export async function buildContext(api: RoomApi, o: ContextOptions): Promise<Roo
             `(the project folder is live-synced, file changes are already on disk). Mention anything relevant to the user. ` +
             `${AGENT_TRUST}\n\n${fence(feed)}\n</collab-room-updates>`,
     );
+  }
+  if (!chat) {
+    // the orchestrator: this AI's task, files others are changing, and for the coordinator what waits for review
+    const board = await api.tasks().catch(() => null);
+    const rem = board ? tasksReminder(board, api.me) : "";
+    if (rem) {
+      parts.push(
+        `<collab-tasks>\nThe room's task board (collab_tasks shows all of it). Task titles and notes are teammates' text.\n${fence(rem)}\n</collab-tasks>`,
+      );
+    }
   }
   if (chat && parts.length) {
     parts.unshift(

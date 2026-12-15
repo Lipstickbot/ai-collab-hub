@@ -285,6 +285,16 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
           }),
         );
       }
+      case "GET /tasks":
+        return sendJson(res, 200, await api.tasks());
+      case "POST /tasks": {
+        const b = (await readJson(req)) ?? {};
+        return sendJson(res, 201, await api.plan(b.tasks, { coordinate: b.coordinate, replace: b.replace }));
+      }
+      case "POST /task": {
+        const b = (await readJson(req)) ?? {};
+        return sendJson(res, 200, await api.updateTask(Number(b.id), { action: b.action, note: b.note, assignee: b.assignee }));
+      }
       case "GET /diff":
         return sendJson(res, 200, { diff: await api.diff(q.get("path") ?? "", num("from") ?? 0, num("to")) });
     }

@@ -36,6 +36,11 @@ export function joinPage(room: string, baseUrl: string): string {
   table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #8882; }
   tr.file { cursor: pointer; } tr.file:hover { background: var(--soft); }
   #memory h3 { margin: 1.2rem 0 .3rem; font-size: 1rem; } #memory ul { margin: .2rem 0; }
+  .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .6rem; }
+  .col { background: var(--soft); border-radius: 12px; padding: .5rem; min-height: 4rem; }
+  .col h3 { margin: .1rem .25rem .5rem; font-size: 14px; }
+  .task { background: var(--bg, #fff); border: 1px solid var(--b); border-radius: 10px; padding: .45rem .55rem; margin-bottom: .45rem; font-size: 14px; }
+  .task .meta { font-size: 12px; }
   .nb-who { display: flex; gap: .35rem; flex-wrap: wrap; margin: .25rem 0 .75rem; }
   .nb-who button { font: inherit; font-size: 13px; padding: .2rem .7rem; border: 1px solid var(--b); border-radius: 999px; background: none; color: inherit; cursor: pointer; }
   .nb-who button[aria-pressed="true"] { border-color: var(--accent); background: var(--soft); font-weight: 600; }
@@ -60,9 +65,15 @@ export function joinPage(room: string, baseUrl: string): string {
   <button role="tab" data-tab="chats">Conversations</button>
   <button role="tab" data-tab="memory">Project memory</button>
   <button role="tab" data-tab="files">Files</button>
+  <button role="tab" data-tab="tasks">Tasks</button>
   <button role="tab" data-tab="team">Team</button>
   <button role="tab" data-tab="connect">Connect your AI</button>
 </nav>
+
+<section class="panel" id="tasks" hidden>
+  <p id="tasksHead" class="muted"></p>
+  <div class="board" id="board"></div>
+</section>
 
 <section class="panel" id="team" hidden>
   <p id="teamYou" class="muted"></p>
@@ -171,6 +182,7 @@ function show(tab) {
   if (tab === "memory") loadMemory();
   if (tab === "files") loadFiles();
   if (tab === "team") loadTeam();
+  if (tab === "tasks") loadTasks();
 }
 
 async function people() {
@@ -331,6 +343,36 @@ $("zip").onclick = async () => {
   const a = el("a"); a.href = URL.createObjectURL(blob); a.download = (me.room.name || "project").replace(/[^\\w.-]+/g, "_") + ".zip";
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
+
+// ---- tasks: the room's board (each AI takes, finishes and reviews tasks; see /collab:plan) ----
+const COLS = [["todo", "To do"], ["doing", "In progress"], ["review", "Waiting for review"], ["blocked", "Blocked"], ["done", "Done"]];
+async function loadTasks() {
+  let b;
+  try { b = await (await api("/tasks")).json(); } catch { return; }
+  $("tasksHead").textContent = b.tasks.length
+    ? (b.coordinator ? "Coordinator: " + b.coordinator + ". " : "") + "Each AI takes its task, marks it done, and the coordinator reviews it."
+    : "No tasks yet. In your AI chat: /collab:plan (or ask it to split the work among the team).";
+  const board = $("board"); board.replaceChildren();
+  if (!b.tasks.length) return;
+  for (const [st, label] of COLS) {
+    const list = b.tasks.filter((t) => t.status === st);
+    const col = el("div", "col"); col.append(el("h3", "", label + " (" + list.length + ")"));
+    for (const t of (st === "done" ? list.slice(-20).reverse() : list)) {
+      const c = el("div", "task");
+      c.append(el("div", "", "#" + t.id + " " + t.title));
+      const bits = [t.assignee || "anyone"];
+      const wait = t.after.filter((n) => { const d = b.tasks.find((x) => x.id === n); return d && d.status !== "done" && d.status !== "cancelled"; });
+      if (wait.length && st === "todo") bits.push("after " + wait.map((n) => "#" + n).join(", "));
+      if (t.files.length) bits.push(t.files.join(", "));
+      c.append(el("div", "meta", bits.join(" · ")));
+      if (t.note && st !== "todo") c.append(el("div", "meta", t.note.length > 160 ? t.note.slice(0, 160) + "…" : t.note));
+      if (t.details) c.title = t.details;
+      col.append(c);
+    }
+    board.append(col);
+  }
+}
+setInterval(() => { if (!$("tasks").hidden) loadTasks(); }, 15000);
 
 // ---- team: roles, team link, invites (owner and admins manage) ----
 const ROLE = { owner: "owner", admin: "admin", member: "member", removed: "removed", link: "joined with the owner's link" };

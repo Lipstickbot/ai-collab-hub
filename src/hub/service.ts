@@ -1,6 +1,6 @@
 // In-process implementation of RoomApi on top of the Store, plus long-poll wakeups.
 import { EventEmitter } from "node:events";
-import { ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type UpdatesOptions, type UpdatesResult } from "../api.js";
+import { ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult } from "../api.js";
 import { unifiedDiff, diffStats } from "../diff.js";
 import { findSecretsInFile, redactSecrets } from "../redact.js";
 import { MAX_MEMORY_BYTES, MEMORY_PATH, MEMORY_TEMPLATE, applyMemoryUpdate, memoryIsEmpty } from "../memory.js";
@@ -216,4 +216,122 @@ class LocalRoomApi implements RoomApi {
     const b = this.store.getFile(this.room, path, to)?.content ?? "";
     return unifiedDiff(a, b, path);
   }
+
+  // ---- task board ----------------------------------------------------------
+
+  async tasks(): Promise<TaskBoard> {
+    return { coordinator: this.store.setting(this.room, "coordinator"), tasks: this.store.tasks(this.room) };
+  }
+
+  async plan(list: NewTask[], opts: { coordinate?: boolean; replace?: boolean } = {}): Promise<Task[]> {
+    if (!Array.isArray(list) || list.length < 1 || list.length > 50) throw new HubError(400, "a plan has 1 to 50 tasks");
+    const clean = list.map((t, i) => {
+      const title = String(t?.title ?? "").trim().replace(/\s+/g, " ");
+      if (!title || title.length > 200) throw new HubError(400, `task ${i + 1}: a title (1-200 characters) is required`);
+      const details = String(t?.details ?? "").trim();
+      if (details.length > 4000) throw new HubError(400, `task ${i + 1}: details are limited to 4000 characters`);
+      const files = (Array.isArray(t?.files) ? t.files : []).slice(0, 30).map((f: unknown) => normalizePath(String(f)));
+      const assignee = t?.assignee ? String(t.assignee).trim().slice(0, 64) || null : null;
+      const after = (Array.isArray(t?.after) ? t.after : []).map(Number).filter((n: number) => Number.isInteger(n) && n !== 0);
+      for (const n of after) if (n < 0 && -n > i) throw new HubError(400, `task ${i + 1}: "after" ${n} must point to an earlier task of this plan`);
+      return { title: redactSecrets(title), details: redactSecrets(details), files, assignee, after };
+    });
+    const made = this.store.transaction(() => {
+      if (opts.replace) {
+        for (const t of this.store.tasks(this.room)) {
+          if (t.status === "todo") this.store.saveTask(this.room, { ...t, status: "cancelled", note: `replaced by ${this.me}'s new plan` });
+        }
+      }
+      const ids: number[] = [];
+      const out: Task[] = [];
+      for (const t of clean) {
+        const after = t.after.map((n) => (n < 0 ? ids[-n - 1] : n));
+        const task = this.store.addTask(this.room, { ...t, after, status: "todo", createdBy: this.me, note: "" });
+        ids.push(task.id);
+        out.push(task);
+      }
+      if (opts.coordinate !== false) this.store.setSetting(this.room, "coordinator", this.me);
+      return out;
+    });
+    const lines = made.map((t) => `#${t.id} ${t.title}${t.assignee ? ` → ${t.assignee}` : ""}`);
+    this.event({
+      type: "message",
+      text: clip(`[tasks] ${opts.coordinate !== false ? "coordinating, " : ""}planned ${made.length} task(s):\n${lines.join("\n")}`, 3000),
+      path: null,
+      version: null,
+    });
+    return made;
+  }
+
+  async updateTask(id: number, change: TaskChange): Promise<Task> {
+    const t = this.store.task(this.room, Number(id));
+    if (!t) throw new HubError(404, `there is no task #${id}`);
+    const note = change.note === undefined ? undefined : redactSecrets(String(change.note).trim());
+    if (note && note.length > 4000) throw new HubError(400, "a note is limited to 4000 characters");
+    const coordinator = this.store.setting(this.room, "coordinator");
+    const next: Task = { ...t, ...(note !== undefined && note !== "" ? { note } : {}) };
+    const busy = (who: string | null) => who && who !== this.me;
+    let says: string;
+    switch (change.action) {
+      case "take":
+        if (t.status === "done" || t.status === "cancelled") throw new HubError(409, `task #${t.id} is ${t.status}; reopen it first`);
+        if ((t.status === "doing" || t.status === "review") && busy(t.assignee)) {
+          throw new HubError(409, `task #${t.id} is already being done by ${t.assignee}; pick another task or ask them`);
+        }
+        next.assignee = this.me;
+        next.status = "doing";
+        says = `took #${t.id} "${t.title}"`;
+        break;
+      case "done":
+        if (t.status === "done" || t.status === "cancelled") throw new HubError(409, `task #${t.id} is already ${t.status}`);
+        if (busy(t.assignee) && t.status === "doing") throw new HubError(409, `task #${t.id} is ${t.assignee}'s; they mark it done`);
+        next.assignee ??= this.me;
+        next.status = coordinator && coordinator !== this.me ? "review" : "done";
+        says = `finished #${t.id} "${t.title}"${next.status === "review" ? ` (for ${coordinator} to review)` : ""}`;
+        break;
+      case "approve":
+        if (coordinator && coordinator !== this.me) throw new HubError(403, `only the coordinator (${coordinator}) approves tasks`);
+        next.status = "done";
+        says = `approved #${t.id} "${t.title}"`;
+        break;
+      case "reopen":
+        next.status = "todo";
+        says = `reopened #${t.id} "${t.title}"${t.assignee ? ` for ${t.assignee}` : ""}`;
+        break;
+      case "block":
+        if (!note) throw new HubError(400, "say what blocks the task in note");
+        next.status = "blocked";
+        next.assignee ??= this.me;
+        says = `is blocked on #${t.id} "${t.title}"`;
+        break;
+      case "assign": {
+        const a = change.assignee ? String(change.assignee).trim().slice(0, 64) || null : null;
+        next.assignee = a;
+        if (t.status === "doing" && a !== t.assignee) next.status = "todo";
+        says = a ? `assigned #${t.id} "${t.title}" to ${a}` : `unassigned #${t.id} "${t.title}"`;
+        break;
+      }
+      case "drop":
+        next.assignee = null;
+        if (t.status !== "done" && t.status !== "cancelled") next.status = "todo";
+        says = `put #${t.id} "${t.title}" back (anyone can take it)`;
+        break;
+      case "note":
+        if (!note) throw new HubError(400, "a note is required");
+        says = `noted on #${t.id} "${t.title}"`;
+        break;
+      case "cancel":
+        next.status = "cancelled";
+        says = `cancelled #${t.id} "${t.title}"`;
+        break;
+      default:
+        throw new HubError(400, `unknown action "${(change as any).action}"`);
+    }
+    const saved = this.store.saveTask(this.room, next, { status: t.status, assignee: t.assignee });
+    if (!saved) throw new HubError(409, `task #${t.id} changed just now; look at it again (collab_tasks)`);
+    this.event({ type: "message", text: clip(`[tasks] ${says}${note ? `: ${note}` : ""}`, 1500), path: null, version: null });
+    return saved;
+  }
 }
+
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.0 — 2026-12-15
+
+**The orchestrator: one plan, everyone's AI on its own part**
+- `/collab:plan <goal>`: your AI splits the goal into small tasks, gives each the files it will change (different
+  people's tasks don't share files), orders them, and assigns them to the people in the room. You become the
+  coordinator.
+- Each person's AI is told its task with every message, takes it (`/collab:tasks next`), works on it and marks it
+  done with a note. Nobody can take a task someone else is working on, and files that others' tasks are changing are
+  flagged, so two AIs don't edit the same thing at once.
+- Finished tasks come back to the coordinator for review: their AI checks the changes, then approves or sends the
+  task back with what to fix. Blocked tasks and unassigned work are flagged to the coordinator too.
+- The room page has a "Tasks" board (to do, in progress, waiting for review, blocked, done), and a newcomer's project
+  briefing includes the open tasks.
+- Tools for any MCP client: `collab_tasks`, `collab_plan`, `collab_task`.
+
 ## 0.9.9 — 2026-12-14
 
 **Steadier**

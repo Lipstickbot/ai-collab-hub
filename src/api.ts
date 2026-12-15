@@ -19,6 +19,54 @@ export interface ChatEntry {
   text: string;
 }
 
+// ---- the room's task board (the orchestrator model) ----
+// A coordinator's AI splits the goal into tasks and assigns them; each person's AI takes its task, works on it and
+// marks it finished; finished tasks wait for the coordinator's review. Files listed on a task that someone is working
+// on are flagged to everyone else's AI, so two people don't change the same thing at once.
+
+export type TaskStatus = "todo" | "doing" | "review" | "blocked" | "done" | "cancelled";
+
+export interface Task {
+  id: number;
+  title: string;
+  details: string;
+  status: TaskStatus;
+  assignee: string | null;
+  createdBy: string;
+  /** Files (or folders) the task changes: others are told to leave them alone while it is in progress. */
+  files: string[];
+  /** Tasks that must be done first. */
+  after: number[];
+  /** Latest note: what was done, why it's blocked, review feedback. */
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NewTask {
+  title: string;
+  details?: string;
+  assignee?: string | null;
+  files?: string[];
+  /** Earlier tasks this one waits for: ids, or 1-based positions in the same plan as negative numbers (-1 = first). */
+  after?: number[];
+}
+
+/** take: assign to me and start; done: finished (goes to review if someone else coordinates); approve: coordinator accepts. */
+export type TaskAction = "take" | "done" | "approve" | "reopen" | "block" | "assign" | "drop" | "note" | "cancel";
+
+export interface TaskChange {
+  action: TaskAction;
+  note?: string;
+  /** For assign. */
+  assignee?: string | null;
+}
+
+export interface TaskBoard {
+  coordinator: string | null;
+  tasks: Task[];
+}
+
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export class ConflictError extends Error {
@@ -106,6 +154,12 @@ export interface RoomApi {
   memory(): Promise<Memory>;
   /** Append to or replace one section of the memory; applied atomically on the hub. */
   updateMemory(u: MemoryUpdate): Promise<Memory>;
+  /** The task board: every task (cancelled ones too) and who coordinates. */
+  tasks(): Promise<TaskBoard>;
+  /** Add tasks (a plan). `coordinate`: I become the room's coordinator (default true). `replace`: cancel open unstarted tasks first. */
+  plan(tasks: NewTask[], opts?: { coordinate?: boolean; replace?: boolean }): Promise<Task[]>;
+  /** Move a task along (take it, finish it, approve it...). Throws ConflictError if someone else is working on it. */
+  updateTask(id: number, change: TaskChange): Promise<Task>;
 }
 
 export class HubError extends Error {

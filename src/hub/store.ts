@@ -1,12 +1,26 @@
 // Persistent storage for the hub, built on Node's built-in SQLite (node >= 22.13).
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
-import { ConflictError, sha256 } from "../api.js";
+import { ConflictError, sha256, type Task } from "../api.js";
 
 export { ConflictError, sha256 };
 
 /** Who a key belongs to (see Store.auth). */
 export type Who = { role: "owner" } | { role: "guest" } | { role: "admin" | "member"; name: string };
+
+const taskRow = (r: any): Task => ({
+  id: Number(r.id),
+  title: r.title,
+  details: r.details,
+  status: r.status,
+  assignee: r.assignee ?? null,
+  createdBy: r.created_by,
+  files: JSON.parse(r.files),
+  after: JSON.parse(r.after),
+  note: r.note,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
 
 export type EventType = "message" | "file_put" | "file_delete" | "join" | "chat_user" | "chat_ai";
 
@@ -72,6 +86,14 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS team_links (
         room TEXT PRIMARY KEY, token TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS tasks (
+        room TEXT NOT NULL, id INTEGER NOT NULL, title TEXT NOT NULL, details TEXT NOT NULL, status TEXT NOT NULL,
+        assignee TEXT, created_by TEXT NOT NULL, files TEXT NOT NULL, after TEXT NOT NULL, note TEXT NOT NULL,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (room, id)
+      );
+      CREATE TABLE IF NOT EXISTS room_settings (
+        room TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (room, key)
       );
     `);
     // members who came in through the team link (rather than a personal invite) are marked, so removing one also
@@ -253,6 +275,64 @@ export class Store {
     const key = randomBytes(24).toString("base64url");
     this.db.prepare("UPDATE rooms SET key_hash = ? WHERE id = ?").run(sha256(key), room);
     return key;
+  }
+
+  // ---- tasks and room settings -------------------------------------------------
+
+  setting(room: string, key: string): string | null {
+    return (this.db.prepare("SELECT value FROM room_settings WHERE room = ? AND key = ?").get(room, key) as any)?.value ?? null;
+  }
+
+  setSetting(room: string, key: string, value: string | null): void {
+    if (value === null) this.db.prepare("DELETE FROM room_settings WHERE room = ? AND key = ?").run(room, key);
+    else this.db.prepare("INSERT INTO room_settings (room, key, value) VALUES (?, ?, ?) ON CONFLICT(room, key) DO UPDATE SET value = excluded.value").run(room, key, value);
+  }
+
+  tasks(room: string): Task[] {
+    return (this.db.prepare("SELECT * FROM tasks WHERE room = ? ORDER BY id").all(room) as any[]).map(taskRow);
+  }
+
+  task(room: string, id: number): Task | null {
+    const r = this.db.prepare("SELECT * FROM tasks WHERE room = ? AND id = ?").get(room, id) as any;
+    return r ? taskRow(r) : null;
+  }
+
+  addTask(room: string, t: Omit<Task, "id" | "createdAt" | "updatedAt">): Task {
+    const now = new Date().toISOString();
+    const id = Number((this.db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS n FROM tasks WHERE room = ?").get(room) as any).n);
+    this.db
+      .prepare(
+        "INSERT INTO tasks (room, id, title, details, status, assignee, created_by, files, after, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(room, id, t.title, t.details, t.status, t.assignee, t.createdBy, JSON.stringify(t.files), JSON.stringify(t.after), t.note, now, now);
+    return this.task(room, id)!;
+  }
+
+  /** Save a task's changed fields; `expect`: only if its status and assignee are still these (else null). */
+  saveTask(room: string, t: Task, expect?: { status: string; assignee: string | null }): Task | null {
+    const res = this.db
+      .prepare(
+        `UPDATE tasks SET title = ?, details = ?, status = ?, assignee = ?, files = ?, after = ?, note = ?, updated_at = ?
+         WHERE room = ? AND id = ?` + (expect ? " AND status = ? AND assignee IS ?" : ""),
+      )
+      .run(
+        t.title, t.details, t.status, t.assignee, JSON.stringify(t.files), JSON.stringify(t.after), t.note, new Date().toISOString(),
+        room, t.id, ...(expect ? [expect.status, expect.assignee] : []),
+      );
+    return Number(res.changes) ? this.task(room, t.id) : null;
+  }
+
+  /** Run `fn` in one transaction (several tasks at once, all or nothing). */
+  transaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const r = fn();
+      this.db.exec("COMMIT");
+      return r;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   // ---- events ---------------------------------------------------------------

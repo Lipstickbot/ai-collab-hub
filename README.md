@@ -68,7 +68,14 @@ In **Claude Code**, install the plugin and do everything from the chat:
 /collab:chats Bob        → read Bob's conversation with his AI, as a notebook
 /collab:merge            → combine two people's edits of the same lines into one version
 /collab:team             → who's in, roles; "make Bob an admin", "remove Bob", "new link"
+/collab:plan <goal>      → split the work into tasks for everyone in the room; you coordinate and review
+/collab:tasks            → the task board; "next" takes your task, "review" checks the team's work
 ```
+
+**The orchestrator.** `/collab:plan` turns a goal into small tasks on the room's board, each with the files it
+changes, in order, assigned to the people in the room. Every AI is told its task, takes it, and marks it done with a
+note; files someone else is working on are flagged, so two AIs don't edit the same thing. Finished work comes back
+to the coordinator's AI for review: approved, or sent back with what to fix.
 
 The link from `/collab:start` is a team link: everyone who joins with it appears under their own name. You (the owner)
 can make people admins, who can then invite and remove people too; removing someone takes their access away at once.
@@ -227,6 +234,8 @@ The easiest way in: everything happens in your AI chat, nothing to configure per
 | See a teammate's conversation | `/collab:chats Bob` | `/collab:chats Bob` |
 | Merge clashing edits | `/collab:merge` | `/collab:merge` |
 | Admins, remove someone | `/collab:team` | `/collab:team` |
+| Split the work, coordinate | `/collab:plan <goal>` | `/collab:plan <goal>` |
+| My task / review the work | `/collab:tasks` | `/collab:tasks` |
 
 Or just say it: *"let's work on this with my friend"*, *"join this: <link>"*. Behind the commands are MCP tools
 (`collab_start_room`, `collab_join_room`, `collab_invite`, `collab_revoke`), so any MCP client can do the same.

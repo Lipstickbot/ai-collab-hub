@@ -141,8 +141,8 @@ test("a teammate on ChatGPT/claude.ai (remote MCP) sees updates and edits the pr
   const tools = (await mcp.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(tools, [
     "collab_briefing", "collab_chat_history", "collab_delete_file", "collab_diff", "collab_list_files", "collab_log_chat",
-    "collab_memory_read", "collab_memory_update", "collab_read_file", "collab_send", "collab_status",
-    "collab_unshare", "collab_updates", "collab_write_file",
+    "collab_memory_read", "collab_memory_update", "collab_plan", "collab_read_file", "collab_send", "collab_status",
+    "collab_task", "collab_tasks", "collab_unshare", "collab_updates", "collab_write_file",
   ]);
 
   const upd = text(await mcp.callTool({ name: "collab_updates", arguments: {} }));
@@ -539,6 +539,64 @@ test("personal invites: fixed name, owner-only management, revocation; rotating 
   assert.equal((await frank.whoami()).name, "Frank", "personal invites survive a key rotation");
 });
 
+test("orchestrator: the coordinator plans and assigns, each AI takes its task and finishes it, the coordinator reviews", async () => {
+  const r = await createRoom(hub.url, "orchestra");
+  const lead = new HubClient({ hub: hub.url, room: r.id, key: r.key, name: "Lena" });
+  const ivan = new HubClient({ hub: hub.url, room: r.id, key: r.key, name: "Ivan" });
+  const { buildContext } = await import("../src/context.js");
+  const { renderBoard, tasksReminder } = await import("../src/tasks.js");
+
+  // a plan: shared groundwork first, then two people on separate files
+  await assert.rejects(lead.plan([{ title: "x", after: [-1] }]), /must point to an earlier task/);
+  const made = await lead.plan([
+    { title: "Data format for scores", details: "scores.json: [{name, points}]", assignee: "Lena", files: ["scores.json"] },
+    { title: "Scoreboard page", details: "index.html shows scores.json", assignee: "Ivan", files: ["index.html", "css/"], after: [-1] },
+    { title: "README", files: ["README.md"] },
+  ]);
+  assert.deepEqual(made.map((t) => [t.id, t.status, t.assignee, t.after]), [[1, "todo", "Lena", []], [2, "todo", "Ivan", [1]], [3, "todo", null, []]]);
+  let board = await ivan.tasks();
+  assert.equal(board.coordinator, "Lena");
+  assert.match((await ivan.chatHistory()).pop()!.text!, /\[tasks\] coordinating, planned 3 task\(s\):\n#1 Data format for scores → Lena/);
+  // Ivan's own task waits for #1, so his AI is offered the free one meanwhile
+  assert.match(tasksReminder(board, "Ivan"), /Next task for you: #3 README/);
+  assert.match(renderBoard(board, "Ivan"), /#2 Scoreboard page \[you\] files: index.html, css \(after #1\)/);
+
+  // Lena takes #1; nobody else can take it while she works on it; her files are flagged to others
+  await lead.updateTask(1, { action: "take" });
+  await assert.rejects(ivan.updateTask(1, { action: "take" }), /already being done by Lena/);
+  await assert.rejects(ivan.updateTask(1, { action: "done" }), /Lena's; they mark it done/);
+  const ctx = await buildContext(ivan, { reader: "Ivan:agent", memory: "never", audience: "agent" });
+  assert.match(ctx.text, /<collab-tasks>[\s\S]*leave these alone[\s\S]*scores\.json \(Lena, #1\)/);
+  // Lena is the coordinator, so her own finished task is done right away
+  assert.equal((await lead.updateTask(1, { action: "done", note: "format agreed" })).status, "done");
+
+  // Ivan takes #2 and finishes it: it goes to Lena for review, and her AI is told
+  assert.equal((await ivan.updateTask(2, { action: "take" })).status, "doing");
+  assert.match(tasksReminder(await ivan.tasks(), "Ivan"), /You are on task #2: Scoreboard page/);
+  const fin = await ivan.updateTask(2, { action: "done", note: "page reads scores.json" });
+  assert.deepEqual([fin.status, fin.assignee, fin.note], ["review", "Ivan", "page reads scores.json"]);
+  assert.match(tasksReminder(await lead.tasks(), "Lena"), /As coordinator, review: #2 Scoreboard page \(by Ivan\)/);
+  await assert.rejects(ivan.updateTask(2, { action: "approve" }), /only the coordinator \(Lena\) approves/);
+  // not good enough yet: back to Ivan with feedback; then approved
+  const back = await lead.updateTask(2, { action: "reopen", note: "sort by points" });
+  assert.deepEqual([back.status, back.assignee, back.note], ["todo", "Ivan", "sort by points"]);
+  await ivan.updateTask(2, { action: "take" });
+  await ivan.updateTask(2, { action: "done", note: "sorted" });
+  assert.equal((await lead.updateTask(2, { action: "approve" })).status, "done");
+
+  // blocked needs a reason; the coordinator sees it
+  await assert.rejects(ivan.updateTask(3, { action: "block" }), /say what blocks/);
+  await ivan.updateTask(3, { action: "block", note: "need the project name" });
+  assert.match(tasksReminder(await lead.tasks(), "Lena"), /Blocked, needs you: #3 README \(Ivan: need the project name\)/);
+  // a new plan replaces only what nobody started
+  await lead.updateTask(3, { action: "assign", assignee: "Lena" });
+  await lead.updateTask(3, { action: "reopen" });
+  const next = await lead.plan([{ title: "Deploy" }], { replace: true });
+  board = await lead.tasks();
+  assert.deepEqual(board.tasks.map((t) => [t.id, t.status]), [[1, "done"], [2, "done"], [3, "cancelled"], [next[0].id, "todo"]]);
+  await assert.rejects(lead.updateTask(99, { action: "take" }), /no task #99/);
+});
+
 test("team: one team link gives each person their own access; the owner makes admins, who manage people", async () => {
   const r = await createRoom(hub.url, "team room");
   const owner = new HubClient({ hub: hub.url, room: r.id, key: r.key, name: "Olga" });
@@ -894,7 +952,7 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   assert.equal(execFileSync(process.execPath, [bundled, "--version"], { encoding: "utf8" }).trim(), pkg.version, "bundle is up to date (npm run build)");
   execFileSync("sh", ["-n", launcher]);
   assert.equal(execFileSync(launcher, ["--version"], { encoding: "utf8" }).trim(), pkg.version, "the launcher finds Node and runs the CLI");
-  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats", "team"]) {
+  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats", "team", "plan", "tasks"]) {
     assert.ok(existsSync(join(root, "plugin", "skills", c, "SKILL.md")), c);
     assert.match(await readFile(join(root, "commands", "collab", `${c}.toml`), "utf8"), /^description = .+\nprompt = """\n[\s\S]+"""\n$/);
   }
