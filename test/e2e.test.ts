@@ -1078,7 +1078,7 @@ test("`install codex`: one command sets up Codex in every folder (MCP server, no
   const launcher = join(import.meta.dirname, "..", "plugin", "bin", "collab-hub");
   const out = execFileSync(launcher, ["install", "codex"], { env, encoding: "utf8" });
   assert.match(out, /Codex is set up/);
-  const installed = join(env.COLLAB_HOME, "app", "bin", "collab-hub");
+  const installed = join(env.COLLAB_HOME, "app", "bin", process.platform === "win32" ? "collab-hub.exe" : "collab-hub");
   const toml = await readFile(join(env.CODEX_HOME, "config.toml"), "utf8");
   const tomlPath = installed.replace(/\\/g, "\\\\"); // TOML writes a Windows path's backslashes doubled
   assert.ok(toml.startsWith(`notify = ["${tomlPath}", "capture", "codex"]`), toml);

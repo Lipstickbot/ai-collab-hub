@@ -1,4 +1,6 @@
-# The plugin's launcher is a shell script: keep Unix line endings, also when Git for Windows checks it out.
+# Keep Unix line endings everywhere, also when Git for Windows checks the repo out: the plugin's launcher is a
+# shell script, and the plugin, skill and command files are read by Claude Code / Gemini CLI as they are.
+* text=auto eol=lf
 plugin/bin/collab-hub text eol=lf
 *.exe binary
 *.png binary
