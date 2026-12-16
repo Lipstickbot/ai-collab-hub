@@ -84,7 +84,7 @@ async function loadState(root: string): Promise<ChatState> {
  * Return the entries added to a transcript since the last call, and remember the position.
  * Only complete lines are consumed, so a line still being written is picked up next time.
  */
-export async function takeNewEntries(root: string, transcriptPath: string): Promise<ChatEntry[]> {
+export async function takeNewEntries(root: string, transcriptPath: string, send?: (entries: ChatEntry[]) => Promise<unknown>): Promise<ChatEntry[]> {
   if (!existsSync(transcriptPath)) return [];
   const state = await loadState(root);
   const raw = await readFile(transcriptPath, "utf8");
@@ -93,6 +93,8 @@ export async function takeNewEntries(root: string, transcriptPath: string): Prom
   const from = state[transcriptPath] ?? 0;
   if (complete.length <= from) return [];
   const entries = transcriptToEntries(complete.slice(from), root);
+  // marked as shared only once they are: if the room doesn't answer, they go next time
+  if (send && entries.length) await send(entries);
   state[transcriptPath] = complete.length;
   await mkdir(join(root, ".collab"), { recursive: true });
   await writeFile(statePath(root), JSON.stringify(state, null, 1));

@@ -6,7 +6,7 @@
 // Skills, commands and hooks still come with the plugin itself. COLLAB_NO_SELF_UPDATE=1 turns this off.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -123,11 +123,15 @@ export async function installUpdate(m: Manifest, base?: string): Promise<string>
   }
   writeFileSync(join(updates(), "current.json.tmp"), JSON.stringify({ version: m.version, cli: join(lib, "cli.mjs") }));
   renameSync(join(updates(), "current.json.tmp"), join(updates(), "current.json"));
-  // keep the new build and the one running now; drop older ones
+  // keep the new build and the one running now; drop older ones, but not the ones installed lately: another AI
+  // window may still be running one of them, and it loads parts of it later on
   for (const d of readdirSync(updates())) {
     if (d === m.version || d === "current.json" || d.startsWith(".")) continue;
     if (fileURLToPath(import.meta.url).includes(`${sep}updates${sep}${d}${sep}`)) continue; // the build running now
-    rmSync(join(updates(), d), { recursive: true, force: true });
+    try {
+      if (Date.now() - statSync(join(updates(), d)).mtimeMs < 3 * 24 * 3600_000) continue;
+      rmSync(join(updates(), d), { recursive: true, force: true });
+    } catch { /* in use (Windows): next time */ }
   }
   return m.version;
 }

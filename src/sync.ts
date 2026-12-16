@@ -7,13 +7,28 @@
 // like git). When both changed the same lines, the room's version wins on disk and your copy is kept next to it
 // as "<file>.conflict-<you>-<time>", so nothing is ever silently overwritten; your AI then merges the two.
 import { watch, type FSWatcher } from "node:fs";
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type { HubEvent, RoomApi } from "./api.js";
 import { ConflictError, HubError, MAX_FILE_BYTES, sha256 } from "./api.js";
 import { findSecretsInFile } from "./redact.js";
 import { Ignore } from "./ignore.js";
 import { merge3 } from "./merge.js";
+import { writeAtomic } from "./config.js";
+
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+/** Rename, waiting a moment when Windows refuses because another program (an editor, an antivirus) has the file open. */
+async function renameRetry(from: string, to: string) {
+  for (let i = 0; ; i++) {
+    try {
+      return await rename(from, to);
+    } catch (e: any) {
+      if (i >= 8 || !["EPERM", "EACCES", "EBUSY"].includes(e?.code)) throw e;
+      await new Promise((r) => setTimeout(r, 50 * (i + 1)));
+    }
+  }
+}
 
 interface Entry { version: number; sha: string }
 interface StateFile { room: string; cursor: number; files: Record<string, Entry> }
@@ -45,6 +60,8 @@ export class FolderSync {
   private abort = new AbortController();
   private rescanTimer?: NodeJS.Timeout;
   private skipped = new Set<string>();
+  /** Files a teammate changed that couldn't be written here yet (locked, offline): fetched again on the next rescan. */
+  private retry = new Set<string>();
   private blocked = new Map<string, string>(); // path -> sha of the version held back because of a secret
   /** Human-readable notes about conflicts etc., drained by the MCP server into collab_updates. */
   readonly notices: string[] = [];
@@ -72,7 +89,8 @@ export class FolderSync {
     this.state.cursor = Math.max(this.state.cursor, lastSeq);
     await this.save();
 
-    this.watcher = watch(this.root, { recursive: true }, (_ev, filename) => {
+    try {
+      this.watcher = watch(this.root, { recursive: true }, (_ev, filename) => {
       if (!filename) return;
       const rel = filename.toString().split(sep).join("/");
       if (this.ignore.ignores(rel)) return;
@@ -81,7 +99,12 @@ export class FolderSync {
         this.timers.delete(rel);
         this.serial(() => this.onLocalChange(rel));
       }, this.opts.debounceMs ?? 250));
-    });
+      });
+      // e.g. the folder was moved, or too many files to watch: the rescan below still catches every change
+      this.watcher.on("error", (e) => this.log(`not watching for changes any more (${e?.message ?? e}); checking every few seconds instead`));
+    } catch (e: any) {
+      this.log(`can't watch the folder for changes (${e?.message ?? e}); checking every few seconds instead`);
+    }
     this.rescanTimer = setInterval(() => this.serial(() => this.rescan()), this.opts.rescanMs ?? 15_000);
     this.pollLoop();
     this.log(`syncing ${this.root} <-> room ${this.roomId}`);
@@ -109,7 +132,8 @@ export class FolderSync {
   }
 
   private async save() {
-    await writeFile(this.stateFile, JSON.stringify(this.state, null, 1));
+    // in one step: a half-written state would make every file look changed on the next start
+    await writeAtomic(this.stateFile, JSON.stringify(this.state, null, 1));
   }
 
   private abs(rel: string) {
@@ -124,7 +148,13 @@ export class FolderSync {
       if (st.size > MAX_FILE_BYTES) return this.skip(rel, "larger than 1 MiB");
       const buf = await readFile(this.abs(rel));
       if (buf.subarray(0, 8000).includes(0)) return this.skip(rel, "binary file");
-      const content = buf.toString("utf8");
+      let content: string;
+      try {
+        content = utf8.decode(buf);
+      } catch {
+        // e.g. Windows-1251: sending it as UTF-8 would turn its letters into "?" for everyone
+        return this.skip(rel, "not UTF-8 text (save it as UTF-8 to share it)");
+      }
       return { content, sha: sha256(content) };
     } catch {
       return null;
@@ -164,17 +194,29 @@ export class FolderSync {
 
   private async writeLocal(rel: string, content: string, entry: Entry) {
     // update state first so the watcher recognises this write as ours
+    const before = this.state.files[rel];
     this.state.files[rel] = entry;
-    await mkdir(dirname(this.abs(rel)), { recursive: true });
     const tmp = this.abs(rel) + ".collab-tmp";
-    await writeFile(tmp, content);
-    await rename(tmp, this.abs(rel));
+    try {
+      await mkdir(dirname(this.abs(rel)), { recursive: true });
+      await writeFile(tmp, content);
+      await renameRetry(tmp, this.abs(rel));
+    } catch (e) {
+      // not written (the file is locked, the disk is full): the state must keep saying what's really on disk, or the
+      // old content would later look like a local edit and be uploaded over the teammate's version
+      if (before) this.state.files[rel] = before;
+      else delete this.state.files[rel];
+      await rm(tmp, { force: true }).catch(() => {});
+      this.retry.add(rel);
+      throw e;
+    }
   }
 
   private async keepLocalCopy(rel: string, why: string) {
     const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
     const copy = conflictName(rel, this.api.me, stamp);
-    await rename(this.abs(rel), this.abs(copy)).catch(() => {});
+    // the local version must be safe before the room's is written over it: if it can't be set aside, stop here
+    await renameRetry(this.abs(rel), this.abs(copy)).catch(() => copyFile(this.abs(rel), this.abs(copy)));
     const note = `Conflict on ${rel} (${why}): the room's version is now in ${rel}; your local version was saved as ${copy}. Call collab_conflicts and merge the two into one version (the best of both), then delete the copy.`;
     this.notices.push(note);
     this.log(note);
@@ -298,12 +340,35 @@ export class FolderSync {
 
   /** Periodic safety net: catch local changes the watcher missed. */
   private async rescan() {
+    // teammates' changes that couldn't be written here before
+    for (const rel of [...this.retry]) {
+      this.retry.delete(rel);
+      try {
+        await this.refetch(rel);
+      } catch (e: any) {
+        this.retry.add(rel);
+        this.log(`can't update ${rel} yet: ${e?.message ?? e}`);
+      }
+    }
     const localPaths = new Set(await this.walk());
     for (const rel of localPaths) await this.onLocalChange(rel, false);
     for (const rel of Object.keys(this.state.files)) {
       if (!localPaths.has(rel) && !this.ignore.ignores(rel) && !(await this.exists(rel))) await this.removeRemote(rel);
     }
     await this.save();
+  }
+
+  /** Bring one file up to the room's version (used after it couldn't be written). */
+  private async refetch(rel: string) {
+    const f = await this.api.readFile(rel);
+    const known = this.state.files[rel];
+    const local = (await this.exists(rel)) ? await this.readLocal(rel) : null;
+    if (f) {
+      if (!known || known.version < f.version || (local && local.sha !== f.sha && local.sha === known.sha)) await this.download(rel, local);
+    } else if (known && local && local.sha === known.sha) {
+      await rm(this.abs(rel), { force: true });
+      delete this.state.files[rel];
+    }
   }
 
   private async onLocalChange(rel: string, persist = true) {
@@ -323,7 +388,11 @@ export class FolderSync {
     while (!this.stopped) {
       try {
         const r = await this.api.updates({ since: this.state.cursor, includeOwn: true, wait: 25 }, this.abort.signal);
-        for (const e of r.events) await this.serial(() => this.onRemoteEvent(e));
+        for (const e of r.events) {
+          const ok = await this.serial(() => this.onRemoteEvent(e).then(() => true));
+          // couldn't apply it (the file is locked, the room didn't answer): try that file again on the next rescan
+          if (ok !== true && e.path) this.retry.add(e.path);
+        }
         this.state.cursor = r.cursor;
         if (r.events.length) await this.serial(() => this.save());
       } catch (e: any) {

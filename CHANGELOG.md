@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.15.1 — 2026-12-16
+
+**Fixes for things that could go wrong on real computers**
+- A teammate's change that couldn't be written to your disk (on Windows: the file open in another program or held by
+  an antivirus) could later look like your own edit, and the old content was then uploaded over theirs, or the file
+  deleted for everyone. Now nothing is recorded until the file is really written, and the change is written as soon
+  as it can be. A conflict copy is always made before the room's version replaces yours, or nothing is replaced.
+- Text files that aren't UTF-8 (e.g. Windows-1251) were shared with their letters turned into "?" for everyone, and
+  that broken version could come back to you. They are now left out, with a note to save them as UTF-8.
+- A room that stopped answering (a blocked address, a laptop waking from sleep) could hold each request for minutes.
+  Every request now gives up after 30 seconds (plus the wait of a live update), and the folder sync carries on.
+- While the room is down, your AI is no longer held up on each message: the hooks give up after 3 seconds and don't
+  try again for a minute. The conversation from that time is shared once the room is back, instead of being lost.
+- A room settings file that was busy or half-written at the wrong moment could be replaced by one that forgot the
+  room. Now it is read again, and never overwritten when it can't be read.
+- The AI's collab tools no longer stop when a background job fails, the folder watcher's errors no longer stop the
+  sync (it falls back to checking every few seconds), and the sync state is saved in one step.
+- A self-update no longer deletes the build another open AI window may still be running.
+
 ## 0.15.0 — 2026-12-16
 
 **Your own free server on Cloudflare**

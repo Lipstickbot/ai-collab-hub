@@ -23,6 +23,9 @@ export const NOT_CONNECTED =
 
 export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
   const dir = resolve(opts.dir ?? process.cwd());
+  // a background job that fails (a network hiccup while reposting the room's address...) must not take the AI's
+  // collab tools down with it: note it and go on
+  process.on("unhandledRejection", (e: any) => process.stderr.write(`collab: ${e?.message ?? e}\n`));
   void import("../update-check.js").then((u) => u.checkForUpdate()); // in the background: tools mention a newer release
   let cfg: ProjectConfig | null = null;
   let client: string | undefined; // the AI client's name, reported at MCP initialization

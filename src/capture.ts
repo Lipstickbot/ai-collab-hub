@@ -3,8 +3,9 @@
 //   Gemini CLI   (hooks: SessionStart / BeforeAgent / AfterAgent)
 //   Cursor       (hooks: beforeSubmitPrompt / afterAgentResponse)
 //   Codex CLI    (notify program, called after every turn)
-import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { HubError } from "./api.js";
 import { join } from "node:path";
 import type { ChatEntry } from "./api.js";
 import { HubClient } from "./client.js";
@@ -16,7 +17,8 @@ export type CaptureSource = "claude-code" | "gemini" | "cursor" | "codex";
 
 /** Text to put in the model's context: the project memory (optional) and teammates' new activity. */
 export async function roomContext(cfg: ProjectConfig, opts: { memory: boolean }): Promise<string> {
-  const api = new HubClient(cfg);
+  // hooks only read the room: finding a moved room is the MCP server's job (it saves the new address for us)
+  const api = new HubClient({ ...cfg, rendezvous: undefined });
   if (!cfg.rendezvous) cfg.rendezvous = (await rememberRendezvous(cfg.root, api)) ?? undefined;
   const r = await buildContext(api, { reader: `${cfg.name}:agent`, memory: opts.memory ? "always" : "fresh", audience: "agent" });
   const { conflictReminder } = await import("./conflicts.js");
@@ -25,7 +27,37 @@ export async function roomContext(cfg: ProjectConfig, opts: { memory: boolean })
 
 export async function shareEntries(cfg: ProjectConfig, client: string, entries: ChatEntry[]) {
   if (!cfg.shareChat || !entries.length) return;
-  await new HubClient({ ...cfg, client }).logChat(entries);
+  await new HubClient({ ...cfg, client, rendezvous: undefined }).logChat(entries);
+}
+
+// ---- a room that didn't answer a moment ago isn't asked again on every message (each try would make the user wait) ----
+
+const downPath = (root: string) => join(root, ".collab", "room-unreachable");
+const DOWN_MS = 60_000;
+
+function recentlyDown(root: string): boolean {
+  try {
+    return Date.now() - statSync(downPath(root)).mtimeMs < DOWN_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** Run a hook's work with the room; when the room doesn't answer, remember it for a minute and go on without it. */
+async function withRoom<T>(cfg: ProjectConfig, fallback: T, fn: () => Promise<T>): Promise<T> {
+  if (recentlyDown(cfg.root)) return fallback;
+  try {
+    const r = await fn();
+    if (existsSync(downPath(cfg.root))) await rm(downPath(cfg.root), { force: true });
+    return r;
+  } catch (e) {
+    if (e instanceof HubError && e.status === 0) {
+      await mkdir(join(cfg.root, ".collab"), { recursive: true });
+      await writeFile(downPath(cfg.root), new Date().toISOString());
+      return fallback;
+    }
+    throw e;
+  }
 }
 
 // ---- remembering that the current exchange is #private (prompt and answer arrive in separate hook calls) ----
@@ -74,6 +106,9 @@ function configFor(dir: string | undefined): ProjectConfig | null {
   }
 }
 
+const hookShare = (cfg: ProjectConfig, client: string, entries: ChatEntry[]) => withRoom(cfg, undefined, () => shareEntries(cfg, client, entries));
+const hookContext = (cfg: ProjectConfig, opts: { memory: boolean }) => withRoom(cfg, "", () => roomContext(cfg, opts));
+
 /**
  * Handle one hook call. `input` is the JSON the tool passed. Returns what to print on stdout
  * (each tool expects a specific shape; an empty string prints nothing).
@@ -92,7 +127,7 @@ export async function handleCapture(source: CaptureSource, input: any, opts: { p
         const prompt = String(input?.prompt ?? "");
         const answer = String(input?.prompt_response ?? input?.final_response ?? "");
         if (!isPrivate(prompt)) {
-          await shareEntries(cfg, "gemini-cli", [
+          await hookShare(cfg, "gemini-cli", [
             ...(prompt.trim() ? [{ role: "user" as const, text: prompt }] : []),
             ...(answer.trim() ? [{ role: "ai" as const, text: answer }] : []),
           ]);
@@ -100,7 +135,7 @@ export async function handleCapture(source: CaptureSource, input: any, opts: { p
         return "{}";
       }
       if (event === "SessionStart" || event === "BeforeAgent") {
-        const ctx = await roomContext(cfg, { memory: event === "SessionStart" });
+        const ctx = await hookContext(cfg, { memory: event === "SessionStart" });
         return JSON.stringify(ctx ? { hookSpecificOutput: { hookEventName: event, additionalContext: ctx } } : {});
       }
       return "{}";
@@ -117,10 +152,10 @@ export async function handleCapture(source: CaptureSource, input: any, opts: { p
         const prompt = String(input?.prompt ?? "");
         const priv = isPrivate(prompt);
         await markPrivate(cfg.root, conv, priv);
-        if (!priv) await shareEntries(cfg, "cursor", [{ role: "user", text: prompt }]);
+        if (!priv) await hookShare(cfg, "cursor", [{ role: "user", text: prompt }]);
       } else if (event === "afterAgentResponse" || event === "stop") {
         const answer = String(input?.text ?? input?.response ?? input?.agent_response ?? "");
-        if (answer.trim() && !(await isMarkedPrivate(cfg.root, conv))) await shareEntries(cfg, "cursor", [{ role: "ai", text: answer }]);
+        if (answer.trim() && !(await isMarkedPrivate(cfg.root, conv))) await hookShare(cfg, "cursor", [{ role: "ai", text: answer }]);
       }
       return ok;
     }
@@ -133,7 +168,7 @@ export async function handleCapture(source: CaptureSource, input: any, opts: { p
       const prompts: string[] = (input["input-messages"] ?? []).map(String);
       if (prompts.some(isPrivate)) return "";
       const answer = String(input["last-assistant-message"] ?? "");
-      await shareEntries(cfg, "codex", [
+      await hookShare(cfg, "codex", [
         ...prompts.filter((p) => p.trim()).map((p) => ({ role: "user" as const, text: p })),
         ...(answer.trim() ? [{ role: "ai" as const, text: answer }] : []),
       ]);
@@ -148,16 +183,16 @@ export async function handleCapture(source: CaptureSource, input: any, opts: { p
       const transcript = String(input?.transcript_path ?? "");
       if (cfg.shareChat && transcript && existsSync(transcript)) {
         const { takeNewEntries } = await import("./transcript.js");
-        await shareEntries(cfg, "claude-code", await takeNewEntries(cfg.root, transcript));
+        await withRoom(cfg, [], () => takeNewEntries(cfg.root, transcript, (e) => shareEntries(cfg, "claude-code", e)));
       }
       if (event === "Stop") {
         // personal autopilot: go on with the next task from the room's board instead of waiting for the user
         const { autopilotContinue } = await import("./autopilot.js");
-        const reason = await autopilotContinue(cfg).catch(() => null);
+        const reason = await withRoom(cfg, null, () => autopilotContinue(cfg)).catch(() => null);
         return reason ? JSON.stringify({ decision: "block", reason }) : "";
       }
       if (event === "SessionEnd") return "";
-      return roomContext(cfg, { memory: event === "SessionStart" });
+      return hookContext(cfg, { memory: event === "SessionStart" });
     }
   }
 }

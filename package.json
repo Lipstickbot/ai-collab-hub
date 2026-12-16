@@ -1,13 +1,13 @@
 {
   "name": "ai-collab-hub",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "mcpName": "io.github.Lipstickbot/ai-collab-hub",
   "description": "Connect several people's AI chats (Claude Code, ChatGPT, Gemini, Cursor, Codex) to one live, shared project room: files, conversations and memory, via MCP.",
   "main": "dist/cli.js",
   "scripts": {
     "build": "tsc && node scripts/copy-extension-lib.mjs && node scripts/bundle-plugin.mjs && node scripts/bundle-cloudflare.mjs",
     "dev": "tsx src/cli.ts",
-    "test": "npm run build && tsx --test test/unit.test.ts test/e2e.test.ts test/extension.test.ts test/cloudflare.test.ts",
+    "test": "npm run build && tsx --test test/unit.test.ts test/e2e.test.ts test/extension.test.ts test/robust.test.ts test/cloudflare.test.ts",
     "prepare": "npm run build",
     "test:real": "npm run build && tsx --test test/real-claude-code.test.ts test/real-claude-plugin.test.ts",
     "build:launcher": "cd launcher && GOOS=windows GOARCH=amd64 go build -trimpath -ldflags=\"-s -w\" -o ../plugin/bin/collab-hub.exe ."

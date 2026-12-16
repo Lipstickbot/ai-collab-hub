@@ -327,10 +327,12 @@ async function main() {
         const api = new HubClient({ ...cfg, client: "claude-code" });
         let total = 0;
         for (const s of sessions) {
-          const entries = await takeNewEntries(cfg.root, s.path); // skips what was already shared
+          // skips what was already shared
+          const entries = await takeNewEntries(cfg.root, s.path, async (entries) => {
+            await api.send(`(imported an earlier Claude Code session of ${cfg.name}, last active ${s.mtime.toISOString().slice(0, 16).replace("T", " ")})`);
+            await api.logChat(entries);
+          });
           if (!entries.length) continue;
-          await api.send(`(imported an earlier Claude Code session of ${cfg.name}, last active ${s.mtime.toISOString().slice(0, 16).replace("T", " ")})`);
-          await api.logChat(entries);
           total += entries.length;
         }
         console.log(`Shared ${total} chat entries from ${sessions.length} Claude Code session(s).`);
@@ -453,6 +455,8 @@ async function capture(source: string, rest: string[]) {
   } catch { /* malformed input: fall through with {} */ }
   let out = safe;
   try {
+    // the user is waiting for their AI: a room that doesn't answer must not hold up their message
+    HubClient.timeoutMs = 3000;
     const { handleCapture } = await import("./capture.js");
     out = await handleCapture(source as any, input, { plugin: rest.includes("--plugin") });
   } catch (e: any) {

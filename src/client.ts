@@ -33,7 +33,7 @@ export async function createRoom(hub: string, name: string): Promise<{ id: strin
 }
 
 /** fetch, with a plain explanation when the room's server can't be reached at all. */
-async function fetchOrExplain(url: URL, init: RequestInit): Promise<Response> {
+async function fetchOrExplain(url: URL, init: RequestInit, own?: AbortSignal): Promise<Response> {
   const tunnel = TEMP_TUNNEL_HOST.test(url.hostname);
   const explain = () =>
     new HubError(
@@ -51,7 +51,8 @@ async function fetchOrExplain(url: URL, init: RequestInit): Promise<Response> {
   try {
     res = await robustFetch(url, init);
   } catch (e: any) {
-    if (e?.name === "AbortError" || init.signal?.aborted) throw e;
+    // stopped by the caller (not by the time limit): not a problem with the room
+    if (own?.aborted) throw e;
     throw explain();
   }
   // a proxy or tunnel in front of the hub answering for it (Cloudflare 502-504, 520-530): the hub itself is unreachable
@@ -76,6 +77,11 @@ export function parseInvite(invite: string): { hub: string; room: string; key: s
 
 export class HubClient implements RoomApi {
   readonly me: string;
+  /**
+   * How long one request may take before the room counts as unreachable (plus the wait of a long poll). Without
+   * a limit, a connection that silently died (a laptop waking up, a blocked address) would hang for minutes.
+   */
+  static timeoutMs = Number(process.env.COLLAB_REQUEST_TIMEOUT_MS) || 30_000;
 
   constructor(private c: Connection) {
     this.me = c.name;
@@ -97,9 +103,10 @@ export class HubClient implements RoomApi {
   private async req1(method: string, path: string, query: Record<string, any> = {}, body?: any, signal?: AbortSignal) {
     const url = new URL(`/api/rooms/${encodeURIComponent(this.c.room)}${path}`, this.c.hub);
     for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+    const limit = AbortSignal.timeout(HubClient.timeoutMs + (Number(query.wait) || 0) * 1000);
     const res = await fetchOrExplain(url, {
       method,
-      signal,
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
       headers: {
         authorization: `Bearer ${this.c.key}`,
         "x-collab-name": encodeURIComponent(this.c.name),
@@ -107,8 +114,14 @@ export class HubClient implements RoomApi {
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    const text = await res.text();
+    }, signal);
+    let text: string;
+    try {
+      text = await res.text();
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      throw new HubError(0, `the room's server at ${url.origin} stopped answering in the middle of a reply`);
+    }
     const data = text ? JSON.parse(text) : null;
     if (res.status === 409 && data?.error === "conflict") throw new ConflictError(data.current ?? null);
     if (!res.ok) throw new HubError(res.status, data?.error ?? `HTTP ${res.status}`, data);

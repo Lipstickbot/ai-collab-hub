@@ -143,9 +143,18 @@ export function userSettings(): UserSettings {
 /** Read-modify-write a JSON file, creating it if needed. */
 export async function updateJson(file: string, fn: (data: any) => void) {
   let data: any = {};
-  try {
-    data = JSON.parse(await readFile(file, "utf8"));
-  } catch { /* new file */ }
+  for (let i = 0; ; i++) {
+    try {
+      data = JSON.parse(await readFile(file, "utf8"));
+      break;
+    } catch (e: any) {
+      if (e?.code === "ENOENT") break; // a new file
+      // busy (Windows, another process replacing it) or caught half-written: never write a nearly empty file over
+      // it, that would forget the room it belongs to
+      if (i >= 10) throw new Error(`can't read ${file}: ${e?.message ?? e}`);
+      await new Promise((r) => setTimeout(r, 30 * (i + 1)));
+    }
+  }
   fn(data);
   await mkdir(dirname(file), { recursive: true });
   await writeAtomic(file, JSON.stringify(data, null, 2) + "\n");
