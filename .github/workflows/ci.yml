@@ -37,7 +37,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: git diff --exit-code cloudflare/worker.mjs || (echo "cloudflare/worker.mjs is out of date: run npm run build and commit it" && exit 1)
+      - name: the committed bundle is up to date
+        run: |
+          git diff --exit-code cloudflare/worker.mjs || (echo "cloudflare/worker.mjs is out of date, run npm run build and commit it" && exit 1)
       - run: npm install --no-audit --no-fund
         working-directory: cloudflare
       - run: npx tsx --test test/cloudflare.test.ts
