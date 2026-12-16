@@ -152,6 +152,8 @@ export interface RoomStatus {
   room: { id: string; name: string; createdAt: string };
   me: string;
   members: { name: string; client: string | null; lastSeen: string }[];
+  /** People whose computer is connected right now (seen in the last two minutes), with the AI tools they use. */
+  online?: { name: string; clients: string[]; lastSeen: string }[];
   fileCount: number;
   lastSeq: number;
 }

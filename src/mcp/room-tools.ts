@@ -253,6 +253,27 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
   );
 
   server.registerTool(
+    "collab_doctor",
+    {
+      title: "Check what doesn't work",
+      description:
+        "Check everything the room needs on this computer: version, the room's server and address, whether friends can " +
+        "reach it, your own server, the sync, edits waiting to be merged. Changes nothing. Use when the user says something " +
+        "doesn't work, can't connect, a friend can't join, or asks to check the setup; then explain the problems and fixes.",
+      inputSchema: {},
+    },
+    async () => {
+      const { doctor } = await import("../doctor.js");
+      const r = await doctor(ctx.dir);
+      return text(
+        r +
+          `\n\nTell the user in plain words, in their language: what works, each problem (lines marked !!) and its fix. ` +
+          `Do the fixes you can yourself (e.g. collab_update, collab_start_room to restart a room hosted here, collab_conflicts).`,
+      );
+    },
+  );
+
+  server.registerTool(
     "collab_server",
     {
       title: "Use the team's own server for new rooms",

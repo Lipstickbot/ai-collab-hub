@@ -71,6 +71,15 @@ export function serverInstructions(api: RoomApi, opts: ToolOptions): string {
  * Everything someone new to the room needs to understand the project: the memory, the people, every file, what
  * happened recently and each person's latest conversation with their AI. Given to the AI when its user joins.
  */
+/** "Online now: Ann (codex), Bob" — who is connected right now, besides me. "" when unknown (older hubs). */
+export function onlineLine(online: { name: string; clients: string[] }[] | undefined, me: string): string {
+  if (!online) return "";
+  const others = online.filter((p) => p.name !== me && p.name !== "hub");
+  return others.length
+    ? `Online now: ${others.map((p) => p.name + (p.clients.length ? ` (${p.clients.join(", ")})` : "")).join("; ")}.`
+    : `Online now: nobody else (teammates' computers aren't connected at the moment).`;
+}
+
 export async function projectBriefing(api: RoomApi): Promise<string> {
   const [st, mem, files, recent, chats, board] = await Promise.all([
     api.status(),
@@ -87,6 +96,7 @@ export async function projectBriefing(api: RoomApi): Promise<string> {
     `what exists so far (the files and what each is for); who is in the room and who did what most recently; decisions`,
     `made; where things stand and what is open or next; and how your user could pick up. Then offer what to do next.`,
     ``,
+    onlineLine(st.online, st.me),
     `People (${people.length}): ${people.map((m) => `${m.name}${m.client ? ` (${m.client})` : ""}, last active ${m.lastSeen.replace("T", " ").slice(0, 16)}`).join("; ") || "nobody yet"}`,
     ``,
     mem.empty ? `PROJECT MEMORY: still empty (nobody wrote down the goal yet).` : `PROJECT MEMORY (PROJECT_MEMORY.md):\n${fence(mem.content)}`,
@@ -249,11 +259,13 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
     async () => {
       const s = await api.status();
       const members = s.members.map((m) => `- ${m.name}${m.client ? ` (${m.client})` : ""}, last active ${m.lastSeen}`);
+      const on = onlineLine(s.online, s.me);
       return text(
         [
           `Room "${s.room.name}" (${s.room.id}); you are "${s.me}".`,
           opts.syncedFolder ? `Live-synced local folder: ${opts.syncedFolder}` : "",
           `${s.fileCount} shared files, ${s.lastSeq} events.`,
+          on,
           `Members:`,
           ...(members.length ? members : ["- (nobody has posted yet)"]),
         ]

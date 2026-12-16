@@ -35,7 +35,35 @@ export class RoomService {
   }
 
   api(room: string, me: string, client: string | null = null): RoomApi {
+    if (me && me !== "hub" && client !== "web") this.seen(room, me, client);
     return new LocalRoomApi(this, room, me, client);
+  }
+
+  // who is connected right now: every request from someone's computer (their sync polls every half minute or so)
+  private presence = new Map<string, Map<string, { at: number; clients: Map<string, number> }>>();
+
+  seen(room: string, name: string, client: string | null) {
+    let r = this.presence.get(room);
+    if (!r) this.presence.set(room, (r = new Map()));
+    const now = Date.now();
+    let p = r.get(name);
+    if (!p) r.set(name, (p = { at: now, clients: new Map() }));
+    p.at = now;
+    if (client) p.clients.set(client, now);
+  }
+
+  /** People seen in the last `ms` (default two minutes), most recent first, with the AI tools they used then. */
+  online(room: string, ms = Number(process.env.COLLAB_ONLINE_MS ?? 120_000)): { name: string; clients: string[]; lastSeen: string }[] {
+    const since = Date.now() - ms;
+    const plumbing = new Set(["sync", "cli", "hook", "mcp"]);
+    return [...(this.presence.get(room) ?? new Map()).entries()]
+      .filter(([, p]) => p.at >= since)
+      .sort((a, b) => b[1].at - a[1].at)
+      .map(([name, p]) => ({
+        name,
+        clients: [...p.clients.entries()].filter(([c, t]) => t >= since && !plumbing.has(c)).map(([c]) => c),
+        lastSeen: new Date(p.at).toISOString(),
+      }));
   }
 }
 
@@ -61,6 +89,7 @@ class LocalRoomApi implements RoomApi {
       room,
       me: this.me,
       members: this.store.members(this.room),
+      online: this.svc.online(this.room),
       fileCount: this.store.listFiles(this.room).length,
       lastSeq: this.store.lastSeq(this.room),
     };

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.14.0 — 2026-12-16
+
+**Who is online, and a check-up when something doesn't work**
+- The room knows who is connected right now (anyone whose AI, sync or page talked to the room in the last
+  2 minutes, with the AI they use). It is shown in `collab_status`, in the briefing your AI gets, and on the room's
+  page (online people first, green). `COLLAB_ONLINE_MS` changes the window.
+- `/collab:doctor` (`collab_doctor`, `collab-hub doctor`): one check-up that says, in plain words, what works and
+  what doesn't, and the fix for each problem: version, connected AI tools, your server, whether the room answers
+  (and why not: removed access, a reset server, an owner who is offline, a local-network address, a blocked
+  address), whether friends can reach a room you host, the free address finder, the folder sync and its errors,
+  clashing edits. It changes nothing.
+
 ## 0.13.0 — 2026-12-15
 
 **Your own free server**

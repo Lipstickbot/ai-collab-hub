@@ -1034,7 +1034,7 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   assert.equal(execFileSync(process.execPath, [bundled, "--version"], { encoding: "utf8" }).trim(), pkg.version, "bundle is up to date (npm run build)");
   execFileSync("sh", ["-n", launcher]);
   assert.equal(execFileSync(launcher, ["--version"], { encoding: "utf8" }).trim(), pkg.version, "the launcher finds Node and runs the CLI");
-  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats", "team", "plan", "tasks", "autopilot", "stats", "server"]) {
+  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats", "team", "plan", "tasks", "autopilot", "stats", "server", "doctor"]) {
     assert.ok(existsSync(join(root, "plugin", "skills", c, "SKILL.md")), c);
     assert.match(await readFile(join(root, "commands", "collab", `${c}.toml`), "utf8"), /^description = .+\nprompt = """\n[\s\S]+"""\n$/);
   }
@@ -1310,6 +1310,37 @@ test("a free server keeps its data in an encrypted copy on GitHub, and your AI c
     else process.env.COLLAB_GITHUB_API = prevApi;
     await rm(base, { recursive: true, force: true });
   }
+});
+
+test("who is online right now, and the doctor says what works and what doesn't", async () => {
+  // alice's and bob's folders are syncing: they are connected
+  const st = await alice.status();
+  const names = (st.online ?? []).map((p) => p.name);
+  assert.ok(names.includes("bob") && names.includes("alice"), JSON.stringify(st.online));
+  assert.ok(st.online!.find((p) => p.name === "alice")!.clients.includes("claude-code"));
+  const { onlineLine } = await import("../src/mcp/tools.js");
+  assert.match(onlineLine(st.online, "alice"), /^Online now: .*bob \(gemini-cli\)/);
+  assert.doesNotMatch(onlineLine(st.online, "alice"), /alice/);
+
+  const { doctor } = await import("../src/doctor.js");
+  // a folder that isn't in a room
+  const empty = join(tmp, "doctor-empty");
+  await mkdir(empty, { recursive: true });
+  assert.match(await doctor(empty), /isn't in a room[\s\S]*Fix: \/collab:start/);
+  // a folder in the room: works, and says who is online
+  const owner = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "alice" });
+  const dirD = join(tmp, "doctor-ok");
+  await joinFolderFn((await owner.invite("Dana")).invite, { dir: dirD, say: () => {} });
+  const good = await doctor(dirD);
+  assert.match(good, /^collab doctor: everything works/);
+  assert.match(good, /OK The room answers: "test room"/);
+  assert.match(good, /Online now: .*bob/);
+  // the room's address stops answering: the problem and what to do
+  const { updateJson } = await import("../src/config.js");
+  await updateJson(join(dirD, ".collab", "config.json"), (d) => void ((d.hub = "http://127.0.0.1:7"), delete d.rendezvous));
+  const bad = await doctor(dirD);
+  assert.match(bad, /^collab doctor: 1 problem\(s\) found/);
+  assert.match(bad, /!! The room at http:\/\/127\.0\.0\.1:7 doesn't answer[\s\S]*Fix: this is a local-network address/);
 });
 
 test("the plugin updates itself: a newer build is downloaded, checked file by file, and runs from the next start", async () => {

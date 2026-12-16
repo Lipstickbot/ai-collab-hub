@@ -23,6 +23,9 @@ Who can get in (room owner):
   collab-hub members                who is in the room, and the personal invites
   collab-hub rotate-key             replace the shared room link (after a leak)
 
+Something doesn't work?
+  collab-hub doctor                 check the room, the connection, the version and the sync, with fixes
+
 Your team's own server (permanent address; rooms work while your computer is off):
   collab-hub server <address> <password>   create new rooms there from now on (free on Render: see the README)
   collab-hub server off                    host new rooms on this computer again
@@ -175,6 +178,12 @@ async function main() {
         adminToken: o["admin-token"],
         local: !!o.local,
       });
+    }
+
+    case "doctor": {
+      const { doctor } = await import("./doctor.js");
+      console.log(await doctor(o.dir ?? process.cwd()));
+      return;
     }
 
     case "server": {

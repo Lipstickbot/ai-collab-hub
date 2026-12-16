@@ -51,6 +51,7 @@ export function joinPage(room: string, baseUrl: string): string {
   .cell.note .c { border-style: dashed; font-size: 13px; }
   .cell .c .meta { display: block; margin-bottom: .2rem; } .cell .c pre { margin: .4rem 0; }
   .people i { width: .5rem; height: .5rem; border-radius: 50%; display: inline-block; }
+  .people span.on { border-color: #22c55e; box-shadow: 0 0 0 1px #22c55e inset; }
   .people span { display: inline-flex; align-items: center; gap: .4rem; margin: 0 .5rem .3rem 0; padding: .15rem .65rem; border: 1px solid var(--b); border-radius: 999px; font-size: 13px; }
 </style></head>
 <body>
@@ -192,11 +193,16 @@ async function people() {
   try {
     const s = await (await api("/status")).json();
     const box = $("people"); box.replaceChildren();
-    for (const m of s.members.filter((m) => m.name !== "hub" && m.name !== "viewer")) {
+    // who is connected right now comes first, then everyone who has been active
+    const on = new Map((s.online || []).map((p) => [p.name, p]));
+    const list = [...on.values()].map((p) => ({ name: p.name, client: p.clients[0] || null }));
+    for (const m of s.members) if (!on.has(m.name)) list.push(m);
+    for (const m of list.filter((m) => m.name !== "hub" && m.name !== "viewer")) {
       const dot = el("i", "");
       let h = 0; for (const c of m.name) h = (h * 31 + c.charCodeAt(0)) % 360; // a steady color per person
       dot.style.background = "hsl(" + h + " 75% 58%)";
-      const pill = el("span", "", m.name + (m.client ? " · " + m.client : ""));
+      const pill = el("span", on.has(m.name) ? "on" : "", m.name + (m.client ? " · " + m.client : "") + (on.has(m.name) ? " · online" : ""));
+      if (on.has(m.name)) pill.title = "connected right now";
       pill.prepend(dot); box.append(pill);
     }
   } catch {}

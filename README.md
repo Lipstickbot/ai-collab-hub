@@ -282,6 +282,7 @@ The easiest way in: everything happens in your AI chat, nothing to configure per
 | Split the work, coordinate | `/collab:plan <goal>` | `/collab:plan <goal>` |
 | My task / review the work | `/collab:tasks` | `/collab:tasks` |
 | Your own free server | `/collab:server` | `/collab:server` |
+| Something doesn't work? Check-up | `/collab:doctor` | `/collab:doctor` |
 | Next task by itself | `/collab:autopilot` | `/collab:autopilot` |
 | Who did how much | `/collab:stats` | `/collab:stats` |
 | Connect ChatGPT, claude.ai, Codex | `/collab:connect` | `/collab:connect` |
@@ -428,7 +429,7 @@ Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub cr
 |---|---|
 | `collab_updates` | Teammates' messages and file changes since you last looked, with diffs |
 | `collab_send` | Post a message: what changed, a question, a hand-off |
-| `collab_status` | Room, members (and which AI each uses), file count |
+| `collab_status` | Room, members (and which AI each uses), who is online right now, file count |
 | `collab_list_files` / `collab_read_file` | Browse and read the shared project, including old versions |
 | `collab_write_file` / `collab_delete_file` | Change shared files, with optimistic locking via `base_version` |
 | `collab_diff` | Diff any two versions of a file |
@@ -448,6 +449,7 @@ Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub cr
 | `collab_web_ai_link` / `collab_install_codex` | Connect a friend's ChatGPT or claude.ai; set up Codex on this computer |
 | `collab_update` | Update ai-collab-hub now |
 | `collab_server` | Create new rooms on your own server (permanent address), or stop |
+| `collab_doctor` | Check-up: what works, what doesn't and how to fix it (changes nothing) |
 
 Prompts (slash commands in Claude Code, Gemini CLI and others): `save_context` hands this chat's context over
 to the project memory; `catch_up` gives you a briefing on the project.
@@ -472,6 +474,7 @@ collab-hub chat delete [-n N | #seq]   take back what you shared
 collab-hub capture <client>            hook entry point (configured by setup)
 collab-hub update       update to the latest version now
 collab-hub server <address> <password>   create new rooms on your own server (server off: on this computer again)
+collab-hub doctor       check-up: what works, what doesn't and how to fix it
 collab-hub install codex   set up OpenAI Codex on this computer
 collab-hub sync         live-sync this folder without an AI attached (e.g. for your editor)
 collab-hub mcp          the stdio MCP server (started by your AI client)
