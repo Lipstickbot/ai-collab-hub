@@ -387,8 +387,23 @@ work normally: it is told to check the room before editing and to post a note af
 ## Your own free server
 
 By default a room lives on the computer of whoever started it: it works while that computer and AI session are on.
-For a link that never changes and a room that is always there, put the hub on a free server. About 10 minutes,
-no bank card:
+For a link that never changes and a room that is always there, put the hub on a free server. No bank card.
+
+### Cloudflare (recommended: about 3 minutes, never sleeps)
+
+1. [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Lipstickbot/ai-collab-hub/tree/main/cloudflare)
+   Sign in (or sign up, free) with Cloudflare and connect GitHub when asked. In the form, set
+   `COLLAB_ADMIN_TOKEN` to a password you make up (long, letters and digits). Create and deploy.
+2. When it's done, copy your server's address (`https://ai-collab-hub.<your-name>.workers.dev`) and tell your AI
+   *"use the server https://ai-collab-hub.….workers.dev, password …"* (or `/collab:server <address> <password>`, or
+   `collab-hub server <address> <password>`).
+
+The rooms live in a Cloudflare Durable Object with its own database: the server answers at once, and nothing needs
+backing up. The free plan covers a team of about ten people working all day (100,000 requests a day; a folder that's
+open makes about 3,500). In some countries (for example Russia) Cloudflare's addresses can be slow or blocked: then
+use Render below, or a VPN.
+
+### Render (about 10 minutes)
 
 1. **A private repository for backups.** On GitHub: [new repository](https://github.com/new), name it `collab-backup`,
    choose **Private**, Create.
@@ -399,20 +414,20 @@ no bank card:
    Sign in with GitHub and fill in: `COLLAB_ADMIN_TOKEN` = a password you make up, `COLLAB_BACKUP_REPO` =
    `your-name/collab-backup`, `COLLAB_BACKUP_TOKEN` = the token. Deploy, and wait until it says *Live*.
 4. **Tell your AI.** Copy the address at the top of the Render page and say *"use the server
-   https://ai-collab-hub-….onrender.com, password …"* (or `/collab:server <address> <password>`, or
-   `collab-hub server <address> <password>`).
+   https://ai-collab-hub-….onrender.com, password …"* (or `/collab:server <address> <password>`).
 
-From then on `/collab:start` creates rooms on your server. Render's free servers fall asleep after 15 minutes
-without anyone working; the first request then takes about a minute, and nothing is lost: the hub keeps an encrypted
-copy of its data in your private repository (when something changed, at most every 5 minutes, and before it sleeps)
-and restores it when it wakes up. The copy is encrypted with your password; if you change the password, keep the old
-one as `COLLAB_BACKUP_SECRET`.
+Render's free servers fall asleep after 15 minutes without anyone working; the first request then takes about a
+minute, and nothing is lost: the hub keeps an encrypted copy of its data in your private repository (when something
+changed, at most every 5 minutes, and before it sleeps) and restores it when it wakes up. The copy is encrypted with
+your password; if you change the password, keep the old one as `COLLAB_BACKUP_SECRET`.
+
+Either way, from then on `/collab:start` creates rooms on your server.
 
 ## Host a hub online
 
 For a team that works together regularly, run the hub on a small server so its address never changes:
 
-- **Render, free**: see [Your own free server](#your-own-free-server) above.
+- **Cloudflare or Render, free**: see [Your own free server](#your-own-free-server) above.
 - **Fly.io**: `fly launch --copy-config --no-deploy`, `fly volumes create collab_data --size 1`, `fly deploy`
   (see [`fly.toml`](fly.toml)).
 - **Any server with Docker**: `docker build -t ai-collab-hub . && docker run -d -p 8787:8787 -v collab:/data

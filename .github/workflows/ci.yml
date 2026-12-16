@@ -27,3 +27,17 @@ jobs:
           for i in $(seq 1 30); do curl -sf localhost:8787/ && break; sleep 1; done
           curl -sf localhost:8787/ | grep -q '"ai-collab-hub"'
           curl -sf -X POST localhost:8787/api/rooms -H 'authorization: Bearer pw' -d '{"name":"ci"}' | grep -q '"key"'
+  # the server as the "Deploy to Cloudflare" button deploys it, in Cloudflare's own runtime (wrangler dev)
+  cloudflare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: git diff --exit-code cloudflare/worker.mjs || (echo "cloudflare/worker.mjs is out of date: run npm run build and commit it" && exit 1)
+      - run: npm install --no-audit --no-fund
+        working-directory: cloudflare
+      - run: npx tsx --test test/cloudflare.test.ts

@@ -1,5 +1,4 @@
 // Persistent storage for the hub, built on Node's built-in SQLite (node >= 22.13).
-import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
 import { ConflictError, sha256, type Task } from "../api.js";
 import { newRoomKeys } from "../rendezvous.js";
@@ -52,13 +51,25 @@ export interface FileRecord extends FileMeta {
 }
 
 
-export class Store {
-  private db: DatabaseSync;
+/**
+ * The SQL database the store keeps everything in: node:sqlite on a computer or a server (see sqlite-node.ts),
+ * a Durable Object's built-in SQLite on Cloudflare (see cloudflare/worker.ts).
+ */
+export interface SqlDb {
+  exec(sql: string): void;
+  prepare(sql: string): {
+    get(...args: any[]): unknown;
+    all(...args: any[]): unknown[];
+    run(...args: any[]): { changes: number | bigint; lastInsertRowid: number | bigint };
+  };
+  /** Run `fn` all or nothing (when the database has its own way; otherwise BEGIN/COMMIT is used). */
+  transaction?<T>(fn: () => T): T;
+  close?(): void;
+}
 
-  constructor(file: string) {
-    this.db = new DatabaseSync(file);
+export class Store {
+  constructor(private db: SqlDb) {
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS rooms (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL, created_at TEXT NOT NULL
       );
@@ -123,7 +134,7 @@ export class Store {
   }
 
   close() {
-    this.db.close();
+    this.db.close?.();
   }
 
   // ---- rooms ----------------------------------------------------------------
@@ -368,6 +379,7 @@ export class Store {
 
   /** Run `fn` in one transaction (several tasks at once, all or nothing). */
   transaction<T>(fn: () => T): T {
+    if (this.db.transaction) return this.db.transaction(fn);
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const r = fn();

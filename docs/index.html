@@ -142,10 +142,11 @@
     <pre><code>npx -y github:Lipstickbot/ai-collab-hub start '&lt;link&gt;'</code></pre>
   </div>
   <div class="pane" id="p-server">
-    <p data-i="srv1">About 10 minutes, free, no bank card. Your AI walks you through it: type <code>/collab:server</code>. In short:</p>
+    <p data-i="srv1">Free, no bank card. Your AI walks you through it: type <code>/collab:server</code>. In short:</p>
     <ol>
-      <li data-i="srv2">On GitHub, create a private repository <code>collab-backup</code> and a token that can write to it (Contents: Read and write).</li>
-      <li><span data-i="srv3">Click the button and fill in a password, the repository and the token:</span><br>
+      <li><span data-i="srvcf">Cloudflare, about 3 minutes, always on: click the button, make up a password, deploy.</span><br>
+        <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/Lipstickbot/ai-collab-hub/tree/main/cloudflare"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare"></a></li>
+      <li><span data-i="srvrn">Or Render, about 10 minutes, if Cloudflare is slow in your country: create a private GitHub repository <code>collab-backup</code> and a token that can write to it, then click the button and fill in a password, the repository and the token.</span><br>
         <a href="https://render.com/deploy?repo=https://github.com/Lipstickbot/ai-collab-hub"><img src="https://render.com/images/deploy-to-render-button.svg" alt="Deploy to Render"></a></li>
       <li data-i="srv4">Tell your AI: "use the server &lt;address&gt; &lt;password&gt;". New rooms now live there.</li>
     </ol>
@@ -197,9 +198,9 @@
       web2: "В ChatGPT или claude.ai добавьте её как свой коннектор (Настройки → Коннекторы). Ставить ничего не нужно.",
       web3: "Чтобы ваша переписка тоже попадала в комнату, поставьте " + LINK + "расширение для браузера</a>.",
       term: "Нужен Node.js 22.13+. Подходит для Cursor, VS Code и любого ИИ с поддержкой MCP:",
-      srv1: "Минут 10, бесплатно, без банковской карты. ИИ проведёт по шагам: напишите <code>/collab:server</code>. Коротко:",
-      srv2: "На GitHub создайте закрытый репозиторий <code>collab-backup</code> и токен с правом записи в него (Contents: Read and write).",
-      srv3: "Нажмите кнопку и впишите пароль, репозиторий и токен:",
+      srv1: "Бесплатно, без банковской карты. ИИ проведёт по шагам: напишите <code>/collab:server</code>. Коротко:",
+      srvcf: "Cloudflare — минуты три, работает всегда: нажмите кнопку, придумайте пароль, Deploy.",
+      srvrn: "Или Render — минут 10, если Cloudflare у вас медленный: закрытый репозиторий GitHub <code>collab-backup</code> и токен с правом записи в него, затем кнопка — впишите пароль, репозиторий и токен.",
       srv4: "Скажите ИИ: «используй сервер &lt;адрес&gt; &lt;пароль&gt;». Новые комнаты теперь живут там.",
       faq: "Вопросы",
       q1: "Это бесплатно?", a1: "Да. Открытый код (лицензия MIT), без регистрации и оплаты. Комната работает на вашем компьютере или на вашем бесплатном сервере.",
@@ -238,9 +239,9 @@
       web2: "在 ChatGPT 或 claude.ai 中把它添加为自定义连接器（设置 → 连接器）。无需安装任何东西。",
       web3: "想把你的对话也同步到房间，请安装" + LINK + "浏览器扩展</a>。",
       term: "需要 Node.js 22.13+。适用于 Cursor、VS Code 以及任何支持 MCP 的 AI：",
-      srv1: "大约 10 分钟，免费，无需银行卡。AI 会一步步带你完成：输入 <code>/collab:server</code>。简要步骤：",
-      srv2: "在 GitHub 上创建私有仓库 <code>collab-backup</code>，以及一个可以写入它的令牌（Contents: Read and write）。",
-      srv3: "点击按钮，填入密码、仓库和令牌：",
+      srv1: "免费，无需银行卡。AI 会一步步带你完成：输入 <code>/collab:server</code>。简要步骤：",
+      srvcf: "Cloudflare，大约 3 分钟，始终在线：点击按钮，设置一个密码，部署。",
+      srvrn: "或者 Render，大约 10 分钟（如果 Cloudflare 在你所在的地区很慢）：在 GitHub 上创建私有仓库 <code>collab-backup</code> 和可以写入它的令牌，然后点击按钮，填入密码、仓库和令牌。",
       srv4: "告诉你的 AI：“使用服务器 &lt;地址&gt; &lt;密码&gt;”。之后新房间都会放在那里。",
       faq: "常见问题",
       q1: "免费吗？", a1: "免费。开源（MIT），无需注册或付费。房间运行在你自己的电脑或你自己的免费服务器上。",
@@ -279,9 +280,9 @@
       web2: "En ChatGPT o claude.ai, añádelo como conector personalizado (Ajustes → Conectores). No hay que instalar nada.",
       web3: "Para compartir también tu chat con la sala, añade la " + LINK + "extensión del navegador</a>.",
       term: "Necesita Node.js 22.13+. Funciona con Cursor, VS Code y cualquier IA compatible con MCP:",
-      srv1: "Unos 10 minutos, gratis, sin tarjeta bancaria. Tu IA te guía paso a paso: escribe <code>/collab:server</code>. En resumen:",
-      srv2: "En GitHub, crea un repositorio privado <code>collab-backup</code> y un token que pueda escribir en él (Contents: Read and write).",
-      srv3: "Pulsa el botón y rellena una contraseña, el repositorio y el token:",
+      srv1: "Gratis, sin tarjeta bancaria. Tu IA te guía paso a paso: escribe <code>/collab:server</code>. En resumen:",
+      srvcf: "Cloudflare, unos 3 minutos, siempre encendido: pulsa el botón, inventa una contraseña y despliega.",
+      srvrn: "O Render, unos 10 minutos, si Cloudflare va lento en tu país: crea un repositorio privado de GitHub <code>collab-backup</code> y un token que pueda escribir en él; luego pulsa el botón y rellena la contraseña, el repositorio y el token.",
       srv4: "Dile a tu IA: \"usa el servidor &lt;dirección&gt; &lt;contraseña&gt;\". Las salas nuevas vivirán allí.",
       faq: "Preguntas",
       q1: "¿Es gratis?", a1: "Sí. Código abierto (MIT), sin registro ni pago. La sala funciona en tu propio ordenador o en tu propio servidor gratuito.",
@@ -320,9 +321,9 @@
       web2: "No ChatGPT ou no claude.ai, adicione-o como conector personalizado (Configurações → Conectores). Nada para instalar.",
       web3: "Para compartilhar também o seu chat com a sala, adicione a " + LINK + "extensão do navegador</a>.",
       term: "Precisa do Node.js 22.13+. Funciona com Cursor, VS Code e qualquer IA compatível com MCP:",
-      srv1: "Uns 10 minutos, grátis, sem cartão. Sua IA te guia passo a passo: digite <code>/collab:server</code>. Em resumo:",
-      srv2: "No GitHub, crie um repositório privado <code>collab-backup</code> e um token que possa escrever nele (Contents: Read and write).",
-      srv3: "Clique no botão e preencha uma senha, o repositório e o token:",
+      srv1: "Grátis, sem cartão. Sua IA te guia passo a passo: digite <code>/collab:server</code>. Em resumo:",
+      srvcf: "Cloudflare, uns 3 minutos, sempre ligado: clique no botão, invente uma senha e faça o deploy.",
+      srvrn: "Ou Render, uns 10 minutos, se o Cloudflare for lento no seu país: crie um repositório privado no GitHub <code>collab-backup</code> e um token que possa escrever nele; depois clique no botão e preencha a senha, o repositório e o token.",
       srv4: "Diga à sua IA: \"use o servidor &lt;endereço&gt; &lt;senha&gt;\". As novas salas passam a ficar lá.",
       faq: "Perguntas",
       q1: "É grátis?", a1: "Sim. Código aberto (MIT), sem cadastro nem pagamento. A sala roda no seu próprio computador ou no seu próprio servidor gratuito.",
@@ -361,9 +362,9 @@
       web2: "ChatGPT か claude.ai で、カスタムコネクタとして追加します（設定 → コネクタ）。インストールは不要です。",
       web3: "自分の会話も部屋に共有するには、" + LINK + "ブラウザ拡張機能</a>を追加してください。",
       term: "Node.js 22.13 以上が必要です。Cursor、VS Code、MCP 対応のあらゆる AI で使えます：",
-      srv1: "約 10 分、無料、カード不要。<code>/collab:server</code> と入力すれば AI が手順を案内します。概要：",
-      srv2: "GitHub で非公開リポジトリ <code>collab-backup</code> と、そこに書き込めるトークン（Contents: Read and write）を作成します。",
-      srv3: "ボタンを押して、パスワード、リポジトリ、トークンを入力します：",
+      srv1: "無料、カード不要。<code>/collab:server</code> と入力すれば AI が手順を案内します。概要：",
+      srvcf: "Cloudflare：約 3 分、常時稼働。ボタンを押し、パスワードを決めてデプロイします。",
+      srvrn: "または Render：約 10 分（お住まいの地域で Cloudflare が遅い場合）。GitHub に非公開リポジトリ <code>collab-backup</code> と書き込み可能なトークンを作り、ボタンを押してパスワード、リポジトリ、トークンを入力します。",
       srv4: "AI に「サーバー &lt;アドレス&gt; &lt;パスワード&gt; を使って」と伝えます。新しい部屋はそこに作られます。",
       faq: "よくある質問",
       q1: "無料ですか？", a1: "はい。オープンソース（MIT）で、登録も支払いも不要です。部屋はあなた自身のコンピューター、またはあなたの無料サーバーで動きます。",

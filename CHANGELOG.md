@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.15.0 — 2026-12-16
+
+**Your own free server on Cloudflare**
+- A Deploy to Cloudflare button: about 3 minutes, free plan, no bank card. The server never falls asleep, and the
+  rooms live in a Durable Object with its own SQLite database, so there's nothing to back up. The free plan covers a
+  team of about ten people working all day. `/collab:server` walks you through it, and recommends Render instead
+  when someone on the team is where Cloudflare is slow or blocked.
+- The hub's routes are now one function from a standard Request to a Response (`src/hub/app.ts`), and the store
+  works on any SQLite (`SqlDb`): the same code serves rooms from a computer, a server, and Cloudflare.
+  `cloudflare/` holds the self-contained worker bundle (built by `npm run build`), and a CI job runs the full
+  scenario in Cloudflare's own runtime (`wrangler dev`): rooms, files and conflicts, live updates, invites and
+  removal, memory, tasks, the room page and download, the remote MCP endpoint, and the data after a restart.
+
 ## 0.14.0 — 2026-12-16
 
 **Who is online, and a check-up when something doesn't work**

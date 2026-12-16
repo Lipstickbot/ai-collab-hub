@@ -1,0 +1,15 @@
+// ai-collab-hub on Cloudflare (free plan). Everything the hub needs is in worker.mjs, built from the main project.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ai-collab-hub",
+  "main": "worker.mjs",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [{ "name": "HUB", "class_name": "Hub" }]
+  },
+  // SQLite-backed Durable Objects are on the free plan
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  "observability": { "enabled": true }
+}

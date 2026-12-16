@@ -1,2 +1,0 @@
-import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);
-import{UPDATE_BASE,UPDATE_MIRROR,fetchManifest,installUpdate,installedUpdate,isNewer,pluginVersion,refreshMarketplace,runNewest,runningBundle,selfUpdateOn}from"./chunk-PFWNUHEH.mjs";import"./chunk-DYEOEVPZ.mjs";import"./chunk-JGOO5AJ2.mjs";export{UPDATE_BASE,UPDATE_MIRROR,fetchManifest,installUpdate,installedUpdate,isNewer,pluginVersion,refreshMarketplace,runNewest,runningBundle,selfUpdateOn};

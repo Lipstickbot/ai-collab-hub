@@ -8,7 +8,16 @@ argument-hint: "[address password | off]"
    their language. From then on `/collab:start` creates new rooms there; existing rooms stay where they are.
    "off" stops using the server.
 2. If they have no server yet and want one, walk them through it one step at a time, in their language, waiting for
-   each step to be done (it takes about 10 minutes, free, no bank card):
+   each step to be done. Free, no bank card. Recommend Cloudflare (about 3 minutes, never sleeps); if someone on the
+   team is in Russia or another country where Cloudflare is slow or blocked, recommend Render instead (or a VPN).
+   **Cloudflare:**
+   a. Open https://deploy.workers.cloudflare.com/?url=https://github.com/Lipstickbot/ai-collab-hub/tree/main/cloudflare
+      and sign in or sign up (free), connecting GitHub when asked.
+   b. In the form: COLLAB_ADMIN_TOKEN = a password they make up (long, letters and digits; they need it in step d).
+      Leave everything else as it is. Create and deploy, and wait until it's done (1-2 minutes).
+   c. Copy the address it shows (https://ai-collab-hub.<their-name>.workers.dev).
+   d. Tell you: "use the server <address> <password>": then call `collab_server`.
+   **Render** (about 10 minutes):
    a. GitHub: create a **private** repository for the backups at https://github.com/new (name it `collab-backup`,
       choose Private, Create).
    b. GitHub: create a token at https://github.com/settings/personal-access-tokens/new: any name, expiration as long as
@@ -21,7 +30,8 @@ argument-hint: "[address password | off]"
    d. Copy the server address shown at the top of the Render page (https://ai-collab-hub-....onrender.com).
    e. Tell you: "use the server <address> <password>": then call `collab_server`.
    Never ask them to paste the GitHub token into this chat: it goes only into the Render form.
-3. Explain the trade-off plainly: the free server falls asleep after 15 minutes without anyone working and then
-   takes about a minute to wake up; the data is kept (an encrypted copy in their private repository). In some
-   countries (e.g. Russia) onrender.com may need a VPN.
+3. Explain the trade-off plainly. Cloudflare: always on, the data stays in Cloudflare, free for a team of about ten
+   people working all day. Render: the free server falls asleep after 15 minutes without anyone working and then
+   takes about a minute to wake up; the data is kept (an encrypted copy in their private repository); in some
+   countries onrender.com may need a VPN too.
 4. With no argument: call `collab_server` with no address and say which server is in use.

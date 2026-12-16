@@ -1,0 +1,23 @@
+{
+  "name": "ai-collab-hub-cloudflare",
+  "private": true,
+  "description": "ai-collab-hub's server on Cloudflare: a permanent address for your rooms, free plan, no bank card.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  },
+  "cloudflare": {
+    "label": "ai-collab-hub",
+    "products": ["Workers", "Durable Objects"],
+    "categories": ["ai"],
+    "bindings": {
+      "COLLAB_ADMIN_TOKEN": {
+        "description": "A password for creating rooms on your server: make up a long one (letters and digits) and keep it. You give it to your AI once with /collab:server."
+      }
+    }
+  }
+}
