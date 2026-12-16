@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.16.0 — 2026-12-16
+
+**Updating: nothing to do but restart. And faster.**
+- The plugin now also updates the app's own copy of itself (its commands and skills), through the app's claude
+  program (`claude plugin update`) or `gemini extensions update`: closing the app and opening it again is all that's
+  left. "Update collab" (`collab_update`, `collab-hub update`) does everything at once and says that in one line;
+  only if the app's own update doesn't work does it say where to click.
+- A server on Cloudflare updates itself once a day (a small job in your copy of the repository, forward only; run it
+  now from its Actions tab). `/collab:doctor` says when your server is behind, and how to update it on Render.
+- Every message to your AI was held up about 1.5 seconds by a timer in the hook: now about 0.07 s.
+- The news, project memory and task board your AI gets are fetched side by side, and so are the diffs of a
+  teammate's changes (30 saved files no longer mean 30 round trips in a row).
+- The sync's check every 15 seconds re-reads only files whose size or time changed (2,000 files: 0.5 s -> 0.08 s).
+- Tests now run on Windows too (GitHub CI), and building works there (file paths in the build scripts).
+
 ## 0.15.1 — 2026-12-16
 
 **Fixes for things that could go wrong on real computers**

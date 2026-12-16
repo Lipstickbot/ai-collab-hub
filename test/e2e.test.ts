@@ -814,7 +814,7 @@ function unzip(b: Buffer): Map<string, string> {
   return out;
 }
 
-test("one command each: `start` hosts, creates, syncs and prints a tunnel link; `start <invite>` joins and sets up the friend's AI", async () => {
+test("one command each: `start` hosts, creates, syncs and prints a tunnel link; `start <invite>` joins and sets up the friend's AI", { skip: process.platform === "win32" && "uses POSIX shell stand-ins (for cloudflared, ssh, claude, git)" }, async () => {
   const { spawn } = await import("node:child_process");
   const { chmod } = await import("node:fs/promises");
   const base = join(tmp, "start");
@@ -1024,7 +1024,7 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   assert.equal(mcp.mcpServers.collab.command, "${CLAUDE_PLUGIN_ROOT}/bin/collab-hub");
   const launcher = join(root, "plugin", "bin", "collab-hub");
   const { statSync } = await import("node:fs");
-  assert.ok(statSync(launcher).mode & 0o111, "the launcher is executable");
+  if (process.platform !== "win32") assert.ok(statSync(launcher).mode & 0o111, "the launcher is executable"); // (no such bit on Windows)
   assert.equal((await readFile(join(root, "plugin", "bin", "collab-hub.exe"))).subarray(0, 2).toString(), "MZ", "Windows launcher is built");
   assert.match(await readFile(join(root, ".gitattributes"), "utf8"), /plugin\/bin\/collab-hub text eol=lf/);
   for (const ev of ["SessionStart", "BeforeAgent", "AfterAgent"]) assert.match(gh.hooks[ev][0].hooks[0].command, /cli\.mjs" capture gemini --plugin$/);
@@ -1080,9 +1080,10 @@ test("`install codex`: one command sets up Codex in every folder (MCP server, no
   assert.match(out, /Codex is set up/);
   const installed = join(env.COLLAB_HOME, "app", "bin", "collab-hub");
   const toml = await readFile(join(env.CODEX_HOME, "config.toml"), "utf8");
-  assert.ok(toml.startsWith(`notify = ["${installed}", "capture", "codex"]`), toml);
+  const tomlPath = installed.replace(/\\/g, "\\\\"); // TOML writes a Windows path's backslashes doubled
+  assert.ok(toml.startsWith(`notify = ["${tomlPath}", "capture", "codex"]`), toml);
   assert.match(toml, /model = "gpt-5"/);
-  assert.match(toml, new RegExp(`\\[mcp_servers\\.collab\\]\\ncommand = "${installed.replace(/[/.]/g, "\\$&")}"\\nargs = \\["mcp"\\]`));
+  assert.match(toml, new RegExp(`\\[mcp_servers\\.collab\\]\\ncommand = "${tomlPath.replace(/[/.\\]/g, "\\$&")}"\\nargs = \\["mcp"\\]`));
   assert.equal(await readFile(join(env.CODEX_HOME, "config.toml.before-collab"), "utf8"), 'model = "gpt-5"\n');
   for (const s of ["start", "join", "invite", "connect"]) {
     assert.match(await readFile(join(env.CODEX_HOME, "skills", `collab-${s}`, "SKILL.md"), "utf8"), new RegExp(`^---\\nname: collab-${s}\\n`));
@@ -1107,11 +1108,11 @@ test("`install codex`: one command sets up Codex in every folder (MCP server, no
   const done = text(await claude.callTool({ name: "collab_install_codex", arguments: {} }));
   await claude.close();
   assert.match(done, /Codex is set up[\s\S]*restart Codex/);
-  assert.match(await readFile(join(env2.CODEX_HOME, "config.toml"), "utf8"), /\[mcp_servers\.collab\]\ncommand = ".*collab2\/app\/bin\/collab-hub"/);
+  assert.match(await readFile(join(env2.CODEX_HOME, "config.toml"), "utf8"), /\[mcp_servers\.collab\]\ncommand = ".*collab2[\\/]+app[\\/]+bin[\\/]+collab-hub(\.exe)?"/);
   await rm(t, { recursive: true, force: true });
 });
 
-test("a room hosted in an AI session gets a new working tunnel link when the session comes back", async () => {
+test("a room hosted in an AI session gets a new working tunnel link when the session comes back", { skip: process.platform === "win32" && "uses POSIX shell stand-ins (for cloudflared, ssh, claude, git)" }, async () => {
   const { chmod } = await import("node:fs/promises");
   const base = join(tmp, "retunnel");
   const bin = join(base, "bin"), folder = join(base, "room");
@@ -1147,7 +1148,7 @@ test("a room hosted in an AI session gets a new working tunnel link when the ses
   await second.close();
 });
 
-test("a tunnel that dies is replaced by itself, and the room's link follows it", async () => {
+test("a tunnel that dies is replaced by itself, and the room's link follows it", { skip: process.platform === "win32" && "uses POSIX shell stand-ins (for cloudflared, ssh, claude, git)" }, async () => {
   const { chmod } = await import("node:fs/promises");
   const base = join(tmp, "watchdog");
   const bin = join(base, "bin"), folder = join(base, "room");
@@ -1343,7 +1344,7 @@ test("who is online right now, and the doctor says what works and what doesn't",
   assert.match(bad, /!! The room at http:\/\/127\.0\.0\.1:7 doesn't answer[\s\S]*Fix: this is a local-network address/);
 });
 
-test("the plugin updates itself: a newer build is downloaded, checked file by file, and runs from the next start", async () => {
+test("the plugin updates itself: a newer build is downloaded, checked file by file, and runs from the next start", { skip: process.platform === "win32" && "uses POSIX shell stand-ins (for cloudflared, ssh, claude, git)" }, async () => {
   const { cp, readdir: rd } = await import("node:fs/promises");
   const { createHash } = await import("node:crypto");
   const { createServer } = await import("node:http");
@@ -1424,7 +1425,7 @@ test("the plugin updates itself: a newer build is downloaded, checked file by fi
   }
 });
 
-test("when Cloudflare's tunnel doesn't work from this network, the room tries SSH tunnel services, then the local network", async () => {
+test("when Cloudflare's tunnel doesn't work from this network, the room tries SSH tunnel services, then the local network", { skip: process.platform === "win32" && "uses POSIX shell stand-ins (for cloudflared, ssh, claude, git)" }, async () => {
   const { spawn } = await import("node:child_process");
   const { chmod } = await import("node:fs/promises");
   const base = join(tmp, "fallback");

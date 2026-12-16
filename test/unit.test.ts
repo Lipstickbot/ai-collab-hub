@@ -9,6 +9,7 @@ import { transcriptToEntries, takeNewEntries } from "../src/transcript.js";
 import { mkdtemp, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolve } from "node:path";
 import { MEMORY_TEMPLATE, applyMemoryUpdate, memoryIsEmpty } from "../src/memory.js";
 
 test("unifiedDiff shows changed lines with context", () => {
@@ -132,7 +133,7 @@ test("takeNewEntries reads a growing transcript incrementally and waits for comp
   await appendFile(f, sampleTranscript[4].slice(20) + "\n" + sampleTranscript.slice(5).join("\n") + "\n");
   const next = await takeNewEntries(dir, f);
   assert.deepEqual(next, [
-    { role: "ai", text: "Done: the app has add/remove.\n\n[edited: /proj/src/app.ts]" },
+    { role: "ai", text: `Done: the app has add/remove.\n\n[edited: ${process.platform === "win32" ? resolve("/proj/src/app.ts").replace(/\\/g, "/") : "/proj/src/app.ts"}]` },
     { role: "user", text: "Add dark mode" },
   ]);
   assert.deepEqual(await takeNewEntries(dir, f), []);
