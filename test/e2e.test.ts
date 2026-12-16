@@ -1351,7 +1351,11 @@ test("the plugin updates itself: a newer build is downloaded, checked file by fi
   const t = await mkdtemp(join(tmpdir(), "selfupd-"));
   // the installed plugin (as the Claude app keeps it) and a newer build "published on GitHub"
   const plugin = join(t, "plugin");
-  for (const d of ["bin", "lib"]) await cp(join(import.meta.dirname, "..", "plugin", d), join(plugin, d), { recursive: true });
+  for (const d of ["bin", "lib", ".claude-plugin"]) await cp(join(import.meta.dirname, "..", "plugin", d), join(plugin, d), { recursive: true });
+  // a stand-in for the Claude app's claude program: notes what it was asked to do
+  const claudeLog = join(t, "claude-calls.log");
+  const fakeClaude = join(t, "fake-claude");
+  await writeFile(fakeClaude, `#!/bin/sh\necho "$@" >> "${claudeLog}"\nexit \${FAKE_CLAUDE_EXIT:-0}\n`, { mode: 0o755 });
   const pub = join(t, "pub");
   await cp(join(plugin, "lib"), pub, { recursive: true });
   const files: Record<string, string> = {};
@@ -1381,11 +1385,17 @@ test("the plugin updates itself: a newer build is downloaded, checked file by fi
   const { promisify } = await import("node:util");
   const { execFile } = await import("node:child_process");
   const run = async (args: string[], extra: Record<string, string> = {}) =>
-    (await promisify(execFile)(launcher, args, { encoding: "utf8", env: { ...process.env, COLLAB_UPDATE_BASE: base, COLLAB_NO_UPDATE_CHECK: "", COLLAB_NO_SELF_UPDATE: "", ...extra } })).stdout.trim();
+    (await promisify(execFile)(launcher, args, { encoding: "utf8", env: { ...process.env, COLLAB_UPDATE_BASE: base, COLLAB_NO_UPDATE_CHECK: "", COLLAB_NO_SELF_UPDATE: "", CLAUDE_CODE_EXECPATH: fakeClaude, ...extra } })).stdout.trim();
   try {
     const home = join(t, "home");
     assert.equal(await run(["--version"], { COLLAB_HOME: home }), pkg.version);
-    assert.match(await run(["update"], { COLLAB_HOME: home }), /Updated to 99\.0\.0/);
+    const said = await run(["update"], { COLLAB_HOME: home });
+    assert.match(said, /Updated to 99\.0\.0[\s\S]*Close the app[\s\S]*open it again/);
+    // the app's own copy of the plugin (commands, skills) is updated too, through the app's claude program
+    const calls = await readFile(claudeLog, "utf8");
+    assert.match(calls, /^plugin marketplace update ai-collab-hub$/m);
+    assert.match(calls, /^plugin update collab@ai-collab-hub$/m);
+    assert.doesNotMatch(said, /Settings > Plugins/, "nothing to click when that worked");
     assert.equal(await run(["--version"], { COLLAB_HOME: home }), "99.0.0", "the next start runs the new build");
     assert.equal(await run(["--version"], { COLLAB_HOME: home, COLLAB_NO_SELF_UPDATE: "1" }), pkg.version, "can be turned off");
     // the main source is unreachable: the mirror serves the same verified build
@@ -1398,8 +1408,10 @@ test("the plugin updates itself: a newer build is downloaded, checked file by fi
     await mkdir(join(market, ".."), { recursive: true });
     await sh(`git clone -q ${join(t, "origin", "ai-collab-hub.git")} ${market}`);
     await sh(`cd work && echo new > skill.md && git add . && git -c user.name=t -c user.email=t@t commit -q -m two && git push -q origin HEAD`);
-    await run(["update"], { COLLAB_HOME: join(t, "home4"), HOME: fakeHome, USERPROFILE: fakeHome, CLAUDE_CONFIG_DIR: "" });
+    // (the claude program isn't there, or fails: the marketplace clone is still refreshed, and the user gets the click path)
+    const said4 = await run(["update"], { COLLAB_HOME: join(t, "home4"), HOME: fakeHome, USERPROFILE: fakeHome, CLAUDE_CONFIG_DIR: "", FAKE_CLAUDE_EXIT: "1" });
     assert.ok(existsSync(join(market, "skill.md")), "the marketplace clone was pulled");
+    assert.match(said4, /Settings > Plugins.*collab > Update/);
     // a file that doesn't match the published checksum: nothing is installed
     tamper = true;
     const home2 = join(t, "home2");

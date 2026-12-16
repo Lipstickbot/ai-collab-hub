@@ -1,14 +1,15 @@
 // Bundles the CLI with its dependencies into plugin/lib/, so the Claude Code plugin and the Gemini CLI extension
 // work straight from a git checkout, without `npm install`. Run by `npm run build`; the output is committed.
 import { build } from "esbuild";
+import { fileURLToPath } from "node:url";
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const out = new URL("../plugin/lib/", import.meta.url);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 await build({
-  entryPoints: { cli: new URL("../src/cli.ts", import.meta.url).pathname },
-  outdir: out.pathname,
+  entryPoints: { cli: fileURLToPath(new URL("../src/cli.ts", import.meta.url)) },
+  outdir: fileURLToPath(out),
   bundle: true,
   splitting: true, // the hub (and node:sqlite) loads only when a hub is started
   format: "esm",
@@ -28,7 +29,6 @@ copyFileSync(new URL("../extension/sites.json", import.meta.url), new URL("sites
 const { createHash } = await import("node:crypto");
 const { readdirSync } = await import("node:fs");
 const files = {};
-const { fileURLToPath } = await import("node:url");
 const { join, relative, sep } = await import("node:path");
 const outDir = fileURLToPath(out);
 for (const e of readdirSync(outDir, { recursive: true, withFileTypes: true })) {

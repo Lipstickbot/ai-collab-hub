@@ -152,12 +152,28 @@ export async function renderUpdates(
   maxFeed = MAX_FEED_CHARS,
 ): Promise<string> {
   const lines: string[] = [];
+  // fetch the diffs side by side (a teammate who saved 30 files would otherwise mean 30 round trips in a row),
+  // newest first, and only as many as can fit
+  const changes = withDiffs ? events.filter((e) => e.type === "file_put" && e.path && e.version) : [];
+  const wanted = changes.slice(-40);
+  const diffs = new Map<HubEvent, Promise<string | null>>();
+  let next = wanted.length;
+  const worker = async () => {
+    while (next > 0) {
+      const e = wanted[--next];
+      const p = api.diff(e.path!, e.version! - 1, e.version!).catch(() => null);
+      diffs.set(e, p);
+      await p;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, wanted.length) }, worker));
   for (const e of events) {
     lines.push(formatEvent(e));
     if (withDiffs && e.type === "file_put" && e.path && e.version) {
       if (budget <= 0) continue;
       try {
-        let d = await api.diff(e.path, e.version - 1, e.version);
+        let d = diffs.has(e) ? await diffs.get(e)! : null;
+        if (d === null) continue; // deleted since, or older than what fits
         if (d.length > budget) d = d.slice(0, budget) + "\n... (diff truncated, use collab_read_file)\n";
         budget -= d.length;
         if (d) lines.push("```diff\n" + d.trimEnd() + "\n```");

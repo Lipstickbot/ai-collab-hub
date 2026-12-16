@@ -7,14 +7,15 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { VERSION } from "./version.js";
-import { fetchManifest, installUpdate, installedUpdate, isNewer, refreshMarketplace, selfUpdateOn } from "./self-update.js";
+import { fetchManifest, installUpdate, installedUpdate, isNewer, pluginVersion, selfUpdateOn, updateHostPlugins } from "./self-update.js";
 
 export { isNewer };
 
 const HOUR = 3600 * 1000;
 let latest: string | null = null;
 let installed: string | null = null;
-let refreshed = false;
+/** The AI apps whose own copy of the plugin (commands, skills) was updated too: then only a restart is left. */
+let hosts: string[] | null = null;
 
 /** The newer published version, if the last check found one. */
 export function updateAvailable(): string | null {
@@ -47,9 +48,20 @@ export async function checkForUpdate(force = false): Promise<string | null> {
     } catch {}
   }
   if (installedUpdate()) installed = installedUpdate()!.version;
-  // skills and commands come with the plugin itself: make the Claude app see the new version, so it can update it
-  if (v && selfUpdateOn() && !refreshed) refreshed = await refreshMarketplace().catch(() => false);
+  // the commands and skills come with the app's copy of the plugin: update that too, so nothing is left to do by hand
+  if (v && selfUpdateOn() && hosts === null) hosts = await updateHostPlugins(v).catch(() => []);
   return v;
+}
+
+/** The Claude plugin's own files (commands, skills) are older than the code and couldn't be updated by themselves. */
+function stalePlugin(): boolean {
+  const pv = pluginVersion();
+  return !!pv && !!installed && isNewer(installed, pv) && !hostsUpdated().includes("claude");
+}
+
+/** Which AI apps had their plugin updated by the last check (claude, gemini). */
+export function hostsUpdated(): string[] {
+  return hosts ?? [];
 }
 
 /** A line for the AI to pass on, when a newer version is out. */
@@ -58,14 +70,45 @@ export function updateNote(): string {
   if (!v) return "";
   if (installed && !isNewer(v, installed)) {
     return (
-      `\n\nTell the user (once, briefly): ai-collab-hub updated itself to ${installed}; it takes over when the app restarts. ` +
-      `New commands (skills) come with the plugin itself: in the Claude app, Settings > Plugins (or Customize > plugins) > collab > Update, ` +
-      `then restart the app${refreshed ? " (the plugin list was refreshed, so Update is available)" : ""}.`
+      `\n\nTell the user (once, briefly, in their language): ai-collab-hub updated itself to ${installed}; ` +
+      `to use it, just close the app and open it again.` +
+      (stalePlugin()
+        ? ` If the new collab commands don't show up after that: Settings > Plugins (or Customize > plugins) > collab > Update, and restart once more.`
+        : ` Nothing else to do.`)
     );
   }
+  if (selfUpdateOn()) {
+    return (
+      `\n\nTell the user (once, briefly, in their language): a newer version of ai-collab-hub is out (${v}; this is ${VERSION}). ` +
+      `It installs by itself when the app starts; if it doesn't, say "update collab" and then restart the app.`
+    );
+  }
+  // a copy that can't update itself (npx, a source checkout)
   return (
-    `\n\nTell the user (once): a newer version of ai-collab-hub is out (${v}; this is ${VERSION}). To update in Claude Code: ` +
-    `/plugin marketplace update ai-collab-hub, then /plugin update collab@ai-collab-hub, then restart the app ` +
-    `(or turn on auto-update for the ai-collab-hub marketplace in /plugin > Marketplaces). Gemini CLI: gemini extensions update ai-collab-hub.`
+    `\n\nTell the user (once, briefly, in their language): a newer version of ai-collab-hub is out (${v}; this is ${VERSION}). ` +
+    `To update in Claude Code: /plugin update collab@ai-collab-hub, then restart the app. Gemini CLI: gemini extensions update ai-collab-hub. ` +
+    `From the terminal: npx -y github:Lipstickbot/ai-collab-hub start.`
   );
+}
+
+/**
+ * "Update collab" (collab_update, collab-hub update): everything there is to update, now, and one plain sentence
+ * for the user about what's left (a restart, or nothing).
+ */
+export async function updateNow(): Promise<string> {
+  const v = await checkForUpdate(true);
+  const got = installedUpdate();
+  // the code is current, but the app's copy of the plugin (commands, skills) may still be older
+  const pv = pluginVersion();
+  if (pv && isNewer(VERSION, pv) && !hostsUpdated().includes("claude")) hosts = [...hostsUpdated(), ...(await updateHostPlugins(VERSION).catch(() => []))];
+  const restart = `Tell the user, in their language: close the app (all its windows) and open it again; that's all.`;
+  const clickPath = stalePlugin() || (pv && isNewer(VERSION, pv) && !hostsUpdated().includes("claude"))
+    ? ` If the new collab commands still don't show up after the restart: Settings > Plugins (or Customize > plugins) > collab > Update, then restart once more.`
+    : "";
+  if (got && !(v && isNewer(v, got.version))) return `Updated to ${got.version} (running now: ${VERSION}). ${restart}${clickPath}`;
+  if (v && selfUpdateOn()) return `Version ${v} is out (this is ${VERSION}), but it couldn't be downloaded right now (GitHub unreachable?). It is tried again by itself at the next start; a VPN helps if it keeps failing.`;
+  if (v) return `Version ${v} is out (this is ${VERSION}). In Claude Code: /plugin update collab@ai-collab-hub, then restart. Gemini CLI: gemini extensions update ai-collab-hub.`;
+  if (hostsUpdated().length) return `The plugin's commands were brought up to ${VERSION}. ${restart}`;
+  if (clickPath) return `ai-collab-hub ${VERSION} is installed, but the app's copy of its commands is older (${pv}).${clickPath}`;
+  return `ai-collab-hub ${VERSION} is the latest version. Nothing to do.`;
 }

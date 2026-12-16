@@ -2,12 +2,13 @@
 // folder deploys by itself (the "Deploy to Cloudflare" button copies only that folder). Run by `npm run build`;
 // the output is committed.
 import { build } from "esbuild";
-import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const sites = readFileSync(new URL("../extension/sites.json", import.meta.url), "utf8");
 await build({
-  entryPoints: [new URL("../src/hub/cloudflare.ts", import.meta.url).pathname],
-  outfile: new URL("../cloudflare/worker.mjs", import.meta.url).pathname,
+  entryPoints: [fileURLToPath(new URL("../src/hub/cloudflare.ts", import.meta.url))],
+  outfile: fileURLToPath(new URL("../cloudflare/worker.mjs", import.meta.url)),
   bundle: true,
   format: "esm",
   platform: "node", // Cloudflare's runtime provides node:crypto, node:zlib, node:events (nodejs_compat)
@@ -18,3 +19,6 @@ await build({
   legalComments: "eof",
   logLevel: "warning",
 });
+// what the server's own update job (cloudflare/.github/workflows/update.yml, in each user's copy) compares against
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+writeFileSync(new URL("../cloudflare/VERSION", import.meta.url), version + "\n");

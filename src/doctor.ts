@@ -60,6 +60,20 @@ export async function doctor(dir: string): Promise<string> {
         .catch(() => null);
       if (r && !r.canCreate) add(false, `Your server ${s.server} answers, but the saved password doesn't let you create rooms.`, `/collab:server <address> <password> with the right password`);
       else add(true, `Your server ${s.server} answers; new rooms are created there.`);
+      // a server a few versions behind still works, but misses fixes
+      const sv = typeof r?.version === "string" ? r.version : null;
+      const newest = latest && isNewer(latest, VERSION) ? latest : VERSION;
+      if (sv && isNewer(newest, sv) && newest.split(".").slice(0, 2).join(".") !== sv.split(".").slice(0, 2).join(".")) {
+        add(
+          false,
+          `Your server runs ${sv}; ${newest} is out.`,
+          /workers\.dev/i.test(s.server)
+            ? `a Cloudflare server updates itself once a day; to do it now: on GitHub, open your server's repository > Actions > "Update ai-collab-hub" > Run workflow`
+            : /onrender\.com/i.test(s.server)
+              ? `on render.com, open your server > Manual Deploy > Deploy latest commit (the rooms are kept)`
+              : `update the server the way it was installed`,
+        );
+      }
     }
   }
 

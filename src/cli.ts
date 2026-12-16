@@ -411,14 +411,8 @@ async function main() {
       console.log(VERSION);
       return;
     case "update": {
-      const { checkForUpdate } = await import("./update-check.js");
-      const { installedUpdate, selfUpdateOn } = await import("./self-update.js");
-      const v = await checkForUpdate(true);
-      const got = installedUpdate();
-      if (got) console.log(`Updated to ${got.version}. It takes over the next time your AI session (or this command) starts.`);
-      else if (v && selfUpdateOn()) console.log(`Version ${v} is out, but it couldn't be downloaded right now; it is tried again at the next start.`);
-      else if (v) console.log(`Version ${v} is out (this is ${VERSION}). Claude Code: /plugin marketplace update ai-collab-hub, then /plugin update collab@ai-collab-hub.`);
-      else console.log(`ai-collab-hub ${VERSION} is the latest version.`);
+      const { updateNow } = await import("./update-check.js");
+      console.log((await updateNow()).replace(/Tell the user, in their language: c/, "C").replace(/^.*?Tell the user[^:]*: /, ""));
       return;
     }
     default:
@@ -448,7 +442,8 @@ async function capture(source: string, rest: string[]) {
         let s = "";
         if (process.stdin.isTTY) return ok("");
         process.stdin.on("data", (d) => (s += d)).on("end", () => ok(s));
-        setTimeout(() => ok(s), 1500);
+        // (unref: once the input has arrived, this timer mustn't keep the process, and the user's AI, waiting)
+        setTimeout(() => ok(s), 1500).unref();
       });
       input = raw.trim() ? JSON.parse(raw) : {};
     }

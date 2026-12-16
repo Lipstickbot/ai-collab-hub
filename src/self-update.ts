@@ -201,3 +201,48 @@ export function pluginVersion(): string | null {
     return null;
   }
 }
+
+/** Run a program without a window or a prompt; resolves with whether it succeeded. */
+async function runQuiet(cmd: string, args: string[], ms = 120_000): Promise<boolean> {
+  const { execFile } = await import("node:child_process");
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  delete env.CLAUDECODE; // the claude CLI's plugin commands, not a nested session
+  return new Promise((ok) => {
+    const p = execFile(cmd, args, { timeout: ms, windowsHide: true, env, shell: /\.(cmd|bat)$/i.test(cmd) }, (e) => ok(!e));
+    p.stdin?.end();
+  });
+}
+
+/** The version of the Gemini CLI extension installed for this user, if any. */
+export function geminiExtensionVersion(): string | null {
+  try {
+    return JSON.parse(readFileSync(join(homedir(), ".gemini", "extensions", "ai-collab-hub", "gemini-extension.json"), "utf8")).version ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Update the AI app's own copy of the plugin (its commands, skills and hooks) to `latest`, the way the user would
+ * by hand: `claude plugin update` (the Claude app and Claude Code tell their tools where their claude program is),
+ * `gemini extensions update`. Then a restart is all that's left. Returns which apps were updated.
+ */
+export async function updateHostPlugins(latest: string): Promise<string[]> {
+  const done: string[] = [];
+  const pv = pluginVersion();
+  if (pv && isNewer(latest, pv)) {
+    const claude = process.env.CLAUDE_CODE_EXECPATH && existsSync(process.env.CLAUDE_CODE_EXECPATH) ? process.env.CLAUDE_CODE_EXECPATH : "claude";
+    await runQuiet(claude, ["plugin", "marketplace", "update", "ai-collab-hub"]);
+    for (const scope of [[], ["-s", "project"], ["-s", "local"]]) {
+      if (await runQuiet(claude, ["plugin", "update", "collab@ai-collab-hub", ...scope])) {
+        done.push("claude");
+        break;
+      }
+    }
+    // without the claude program: at least let the app's Update button see the new version
+    if (!done.includes("claude")) await refreshMarketplace().catch(() => false);
+  }
+  const gv = geminiExtensionVersion();
+  if (gv && isNewer(latest, gv) && (await runQuiet("gemini", ["extensions", "update", "ai-collab-hub"]))) done.push("gemini");
+  return done;
+}

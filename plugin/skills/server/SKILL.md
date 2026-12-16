@@ -30,8 +30,8 @@ argument-hint: "[address password | off]"
    d. Copy the server address shown at the top of the Render page (https://ai-collab-hub-....onrender.com).
    e. Tell you: "use the server <address> <password>": then call `collab_server`.
    Never ask them to paste the GitHub token into this chat: it goes only into the Render form.
-3. Explain the trade-off plainly. Cloudflare: always on, the data stays in Cloudflare, free for a team of about ten
-   people working all day. Render: the free server falls asleep after 15 minutes without anyone working and then
+3. Explain the trade-off plainly. Cloudflare: always on, updates itself once a day, the data stays in Cloudflare, free
+   for a team of about ten people working all day. Render: the free server falls asleep after 15 minutes without anyone working and then
    takes about a minute to wake up; the data is kept (an encrypted copy in their private repository); in some
    countries onrender.com may need a VPN too.
 4. With no argument: call `collab_server` with no address and say which server is in use.

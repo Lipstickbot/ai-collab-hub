@@ -33,6 +33,10 @@ export interface RoomContext {
 }
 
 export async function buildContext(api: RoomApi, o: ContextOptions): Promise<RoomContext> {
+  // what's known to be needed is asked for at once, side by side
+  const memoryP = !o.peek && o.memory === "always" ? api.memory() : null;
+  const boardP = !o.peek && o.audience !== "chat" ? api.tasks().catch(() => null) : null;
+  memoryP?.catch(() => {}); // (awaited below; this only keeps an early failure from going unhandled)
   const r = await api.updates({ reader: o.reader, peek: o.peek, limit: 200 });
   const fresh = !!r.fresh;
   if (o.peek) return { text: "", count: r.events.length, fresh };
@@ -40,7 +44,7 @@ export async function buildContext(api: RoomApi, o: ContextOptions): Promise<Roo
   const parts: string[] = [];
   const chat = o.audience === "chat";
   if (o.memory === "always" || (o.memory === "fresh" && fresh)) {
-    const m = await api.memory();
+    const m = await (memoryP ?? api.memory());
     if (!chat) {
       parts.push(
         `<collab-project-memory>\nYou are "${api.me}" in a shared collaboration room; other people and their AIs work on this ` +
@@ -65,7 +69,7 @@ export async function buildContext(api: RoomApi, o: ContextOptions): Promise<Roo
   }
   if (!chat) {
     // the orchestrator: this AI's task, files others are changing, and for the coordinator what waits for review
-    const board = await api.tasks().catch(() => null);
+    const board = await boardP;
     const rem = board ? tasksReminder(board, api.me) : "";
     if (rem) {
       parts.push(

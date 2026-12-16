@@ -85,8 +85,10 @@ add `--local` to keep it on your network. The tunnel's address changes when the 
 computers **find the room again by themselves**: no new link to send. If the room still says it works only on the same
 network, that network blocks all of these services: turn on a VPN on the host's computer and open the room again
 (*"start a collab room"*), or host a hub online.
-The plugin keeps itself up to date: when a new version is out, it downloads it in the background (checked file by
-file) and uses it from the next session. To get it right away, ask your AI *"update collab"*.
+**Updating: nothing to do.** When a new version is out, the plugin downloads it in the background (checked file by
+file), and updates its own commands in the Claude app (or the Gemini CLI extension) too. Close the app and open it
+again, and you're on the new version. To get it right away, ask your AI *"update collab"*. A server on Cloudflare
+updates itself once a day; `/collab:doctor` tells you if anything is out of date and what to do.
 
 In **Gemini CLI**: `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub`, then the same `/collab:…`
 commands. Moved to **Antigravity CLI**? Install the Gemini extension as above, then run `agy plugin import gemini`
@@ -399,7 +401,8 @@ For a link that never changes and a room that is always there, put the hub on a 
    `collab-hub server <address> <password>`).
 
 The rooms live in a Cloudflare Durable Object with its own database: the server answers at once, and nothing needs
-backing up. The free plan covers a team of about ten people working all day (100,000 requests a day; a folder that's
+backing up. It updates itself: once a day a small job in your copy of the repository fetches the newest server, and
+Cloudflare deploys it (the rooms stay). The free plan covers a team of about ten people working all day (100,000 requests a day; a folder that's
 open makes about 3,500). In some countries (for example Russia) Cloudflare's addresses can be slow or blocked: then
 use Render below, or a VPN.
 

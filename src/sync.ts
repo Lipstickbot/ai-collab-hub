@@ -62,6 +62,8 @@ export class FolderSync {
   private skipped = new Set<string>();
   /** Files a teammate changed that couldn't be written here yet (locked, offline): fetched again on the next rescan. */
   private retry = new Set<string>();
+  /** Size and time of change of each file when it was last found in step with the room: unchanged ones aren't re-read. */
+  private stamps = new Map<string, string>();
   private blocked = new Map<string, string>(); // path -> sha of the version held back because of a secret
   /** Human-readable notes about conflicts etc., drained by the MCP server into collab_updates. */
   readonly notices: string[] = [];
@@ -351,7 +353,13 @@ export class FolderSync {
       }
     }
     const localPaths = new Set(await this.walk());
-    for (const rel of localPaths) await this.onLocalChange(rel, false);
+    for (const rel of localPaths) {
+      const st = await stat(this.abs(rel)).catch(() => null);
+      const stamp = st ? `${st.mtimeMs}:${st.size}` : "";
+      if (stamp && this.stamps.get(rel) === stamp) continue; // not touched since it was last in step
+      if (await this.onLocalChange(rel, false)) this.stamps.set(rel, stamp);
+      else this.stamps.delete(rel);
+    }
     for (const rel of Object.keys(this.state.files)) {
       if (!localPaths.has(rel) && !this.ignore.ignores(rel) && !(await this.exists(rel))) await this.removeRemote(rel);
     }
@@ -371,15 +379,22 @@ export class FolderSync {
     }
   }
 
-  private async onLocalChange(rel: string, persist = true) {
-    if (this.stopped || rel.endsWith(".collab-tmp")) return;
+  /** Returns whether the file is now settled: in step with the room, or deliberately left out (binary, a secret...). */
+  private async onLocalChange(rel: string, persist = true): Promise<boolean> {
+    if (this.stopped || rel.endsWith(".collab-tmp")) return false;
+    let settled = true;
     if (!(await this.exists(rel))) {
+      this.stamps.delete(rel);
       if (this.state.files[rel]) await this.removeRemote(rel);
     } else {
       const local = await this.readLocal(rel);
-      if (local && local.sha !== this.state.files[rel]?.sha) await this.upload(rel, local);
+      if (local && local.sha !== this.state.files[rel]?.sha) {
+        await this.upload(rel, local);
+        settled = this.state.files[rel]?.sha === local.sha || this.blocked.get(rel) === local.sha;
+      }
     }
     if (persist) await this.save();
+    return settled;
   }
 
   // ---- remote events ----------------------------------------------------------
