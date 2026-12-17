@@ -46,15 +46,16 @@ test("a teammate's change that can't be written here is not overwritten later, a
   try {
     await bob.writeFile("notes/plan.md", "v1\n", { baseVersion: 0 });
     await waitFor("plan v1 here", async () => (await readFile(join(dirA, "notes", "plan.md"), "utf8").catch(() => "")) === "v1\n");
-    // the file can't be replaced right now (on Windows: an editor or antivirus has it open; here: it became a folder)
-    await rm(join(dirA, "notes", "plan.md"));
-    await mkdir(join(dirA, "notes", "plan.md"));
+    // the file can't be replaced right now (on Windows: an editor or antivirus has it open; here: a folder is in the
+    // way of the copy it is written through). One step, so the sync never sees the file missing.
+    await mkdir(join(dirA, "notes", "plan.md.collab-tmp"));
     await bob.writeFile("notes/plan.md", "v2 from bob\n", { baseVersion: 1 });
     await new Promise((r) => setTimeout(r, 1200));
     // bob's version is still the room's: nothing old was uploaded over it
     assert.equal((await bob.readFile("notes/plan.md"))!.content, "v2 from bob\n");
     // the obstacle goes away: the change arrives without anyone doing anything
-    await rm(join(dirA, "notes", "plan.md"), { recursive: true });
+    assert.equal(await readFile(join(dirA, "notes", "plan.md"), "utf8"), "v1\n", "the old version stays until it can be replaced");
+    await rm(join(dirA, "notes", "plan.md.collab-tmp"), { recursive: true });
     await waitFor("bob's v2 written here", async () => (await readFile(join(dirA, "notes", "plan.md"), "utf8").catch(() => "")) === "v2 from bob\n");
     assert.equal((await bob.readFile("notes/plan.md"))!.content, "v2 from bob\n");
   } finally {
