@@ -1055,7 +1055,7 @@ test("`start` with no options: tries the tunnel, falls back to the local network
   a.stdout.on("data", (d) => (out += d));
   a.stderr.on("data", (d) => (out += d));
   try {
-    await waitFor(() => out.includes("Send this link"), "host is live", 20000);
+    await waitFor(() => /\/collab:join \S+\n/.test(out), "host is live", 20000);
     assert.match(out, /Tunnel not available \(cloudflare: cloudflared isn't installed\); using the local network/);
     const link = out.match(/\/collab:join (\S+)/)![1];
     const local = link.replace(/^http:\/\/[^/]+/, `http://localhost:${new URL(link).port}`);
@@ -1296,7 +1296,7 @@ test("a free server keeps its data in an encrypted copy on GitHub, and your AI c
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (out += d));
     try {
-      await waitFor(() => out.includes("Send this link"), "room created on the server", 20000);
+      await waitFor(() => /\/collab:join \S+\n/.test(out), "room created on the server", 20000);
       assert.ok(out.includes(`/collab:join ${h2.url}/join/`), out);
       assert.doesNotMatch(out, /trycloudflare|tunnel/i);
       assert.equal(loadConfig(folder).hub, h2.url);
@@ -1451,7 +1451,8 @@ test("when Cloudflare's tunnel doesn't work from this network, the room tries SS
   // none of the addresses answers here: each way is tried in turn, then the local network, with the reasons
   const a = await start(join(base, "a"), { COLLAB_TUNNEL_WAIT_MS: "800" });
   try {
-    await waitFor(() => a.out().includes("Send this link"), "host is live", 30000);
+    // the link's line can come a moment after "Send this link": wait for the line itself
+    await waitFor(() => /\/collab:join \S+\n/.test(a.out()), "host is live", 30000);
     assert.match(a.out(), /cloudflare: https:\/\/blocked-net-1\.trycloudflare\.com didn't answer from the internet; localhost\.run: https:\/\/abc123def\.lhr\.life didn't answer[^;]*; pinggy: https:\/\/rnxyz-1-2-3-4\.a\.free\.pinggy\.link didn't answer[^;]*; serveo: https:\/\/f00d1234\.serveousercontent\.com didn't answer/);
     assert.match(a.out(), /\/collab:join http:\/\//);
   } finally {
@@ -1465,7 +1466,7 @@ test("when Cloudflare's tunnel doesn't work from this network, the room tries SS
   // where an SSH service works, its link is the room's link
   const b = await start(join(base, "b"), { COLLAB_TUNNEL: "localhost.run" });
   try {
-    await waitFor(() => b.out().includes("Send this link"), "host is live", 30000);
+    await waitFor(() => /\/collab:join \S+\n/.test(b.out()) && /tunnel address changes every time/.test(b.out()), "host is live", 30000);
     assert.match(b.out(), /\/collab:join https:\/\/abc123def\.lhr\.life\/join\//);
     assert.match(b.out(), /tunnel address changes every time/);
   } finally {
