@@ -183,7 +183,8 @@ for a team where **everyone keeps their own AI**:
 
 - **Rooms**: one per project. A secret invite link lets people in.
 - **Live folder sync** (no git needed): edits by you or your AI are uploaded instantly, and teammates'
-  edits are written to your disk. `.gitignore` is respected; `.env`, keys and `node_modules` are never synced.
+  edits are written to your disk: text, pictures, fonts, PDFs (up to 1 MiB each). `.gitignore` is respected; `.env`, keys
+  and `node_modules` are never synced.
 - **Shared timeline**: messages and file changes with diffs, readable by every AI through the
   `collab_updates` tool. In Claude Code a hook adds them to the context **automatically on every prompt**.
 - **No lost work**: every file has a version, and writes say which version they started from. If two
@@ -536,7 +537,8 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 
 ## Limitations
 
-- Text files up to 1 MiB; binary files are skipped.
+- Files up to 1 MiB each (text, pictures, fonts, PDFs...). Pictures and other binary files are shared as they are, but
+  can't be merged: when two people change the same picture at once, the room's version wins and the other is kept next to it.
 - The browser extension depends on the page layout of ChatGPT, claude.ai and Gemini. It is tested against
   pages with their markup, not the live sites. When a redesign breaks it, the badge shows it and the fix is
   a selector change in `sites.json`, deliverable through the hub.
@@ -555,7 +557,7 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 - [x] Task board with a coordinator, autopilot, contribution stats
 - [x] Self-updating plugin, Codex support, releases with the browser extension
 - [ ] End-to-end encryption of file contents
-- [ ] Binary files
+- [x] Pictures, fonts, PDFs and other binary files
 - [ ] Git bridge: export the room as a branch/commit, import a repo into a room
 - [ ] Autopilot for Codex and Gemini CLI (continue on their own, like Claude Code)
 - [x] Your own free server (Render) with encrypted backups on GitHub

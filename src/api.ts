@@ -92,7 +92,19 @@ export interface Contribution {
   lastActive: string | null;
 }
 
-export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+/** Of a text (its UTF-8 bytes) or of a binary file's bytes. */
+export const sha256 = (s: string | Uint8Array) => createHash("sha256").update(s).digest("hex");
+
+/** A picture, font, PDF...: shared as is, byte for byte (its content travels as base64). Text that isn't UTF-8 too. */
+export function isBinary(buf: Uint8Array): boolean {
+  if (buf.subarray(0, 8000).includes(0)) return true;
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(buf);
+    return false;
+  } catch {
+    return true;
+  }
+}
 
 export class ConflictError extends Error {
   constructor(public current: FileMeta | null) {
@@ -165,10 +177,15 @@ export interface RoomApi {
   send(text: string): Promise<HubEvent>;
   /** Announce yourself in the room ("Alice joined"). */
   join(): Promise<HubEvent>;
-  listFiles(opts?: { includeDeleted?: boolean }): Promise<(FileMeta & { deleted?: boolean })[]>;
+  /** `binary`: also pictures and other binary files (marked `binary`; clients before 0.17 can't handle them). */
+  listFiles(opts?: { includeDeleted?: boolean; binary?: boolean }): Promise<(FileMeta & { deleted?: boolean })[]>;
+  /** A binary file's content is base64 (and the record says `binary: true`). */
   readFile(path: string, version?: number): Promise<FileRecord | null>;
-  /** Throws ConflictError (HTTP 409) if baseVersion does not match. baseVersion 0 = must not exist. */
-  writeFile(path: string, content: string, opts?: { baseVersion?: number; summary?: string }): Promise<FileMeta>;
+  /**
+   * Throws ConflictError (HTTP 409) if baseVersion does not match. baseVersion 0 = must not exist.
+   * `binary`: content is base64 of the file's bytes.
+   */
+  writeFile(path: string, content: string, opts?: { baseVersion?: number; summary?: string; binary?: boolean }): Promise<FileMeta>;
   deleteFile(path: string, opts?: { baseVersion?: number; summary?: string }): Promise<FileMeta | null>;
   diff(path: string, fromVersion: number, toVersion?: number): Promise<string>;
   /** Share turns of my conversation with my AI (my requests and its answers). */

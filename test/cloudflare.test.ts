@@ -65,6 +65,13 @@ test("the hub on Cloudflare: rooms, files, live updates, people, MCP, and the da
     await assert.rejects(alice.writeFile("src/app.js", "x\n", { baseVersion: 0 }), (e) => e instanceof ConflictError);
     await alice.writeFile("src/app.js", "console.log(2)\n", { baseVersion: 1 });
     assert.equal((await alice.readFile("src/app.js"))!.content, "console.log(2)\n");
+    // a picture, byte for byte (its own address on the server, kept as base64 in the Durable Object's database)
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 0xff]);
+    await alice.writeFile("img/logo.png", png.toString("base64"), { binary: true });
+    const pic = (await alice.readFile("img/logo.png"))!;
+    assert.equal(pic.binary, true);
+    assert.ok(Buffer.from(pic.content, "base64").equals(png));
+    assert.equal(pic.size, png.length);
     assert.match(await alice.diff("src/app.js", 1, 2), /-console\.log\(1\)[\s\S]*\+console\.log\(2\)/);
     assert.ok((await alice.listFiles()).some((f) => f.path === "PROJECT_MEMORY.md"), "a new room starts with the project memory");
 
@@ -123,6 +130,7 @@ test("the hub on Cloudflare: rooms, files, live updates, people, MCP, and the da
     w = await startWorker(persist, port);
     const again = new HubClient({ hub: w.url, room: room.id, key: room.key, name: "alice" });
     assert.equal((await again.readFile("src/app.js"))!.version, 2);
+    assert.ok(Buffer.from((await again.readFile("img/logo.png"))!.content, "base64").equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 0xff])), "the picture survives a restart");
     const hist = await again.updates({ since: 0, limit: 500 });
     assert.ok(hist.events.some((e) => e.text === "hi from carol's ChatGPT"));
     assert.equal((await again.tasks()).tasks.length, 1);

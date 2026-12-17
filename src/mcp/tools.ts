@@ -84,7 +84,7 @@ export async function projectBriefing(api: RoomApi): Promise<string> {
   const [st, mem, files, recent, chats, board] = await Promise.all([
     api.status(),
     api.memory(),
-    api.listFiles(),
+    api.listFiles({ binary: true }),
     api.updates({ since: 0, includeOwn: true, peek: true, limit: 500 }).catch(() => ({ events: [] as HubEvent[] })),
     api.chatHistory({ limit: 200 }).catch(() => [] as HubEvent[]),
     api.tasks().catch(() => ({ coordinator: null, autopilot: false, tasks: [] })),
@@ -104,7 +104,7 @@ export async function projectBriefing(api: RoomApi): Promise<string> {
     `FILES (${files.length}):`,
     ...files
       .slice(0, 300)
-      .map((f) => `- ${f.path} (${f.size} bytes, v${f.version}, last changed by ${f.updatedBy} ${f.updatedAt.replace("T", " ").slice(0, 16)})`),
+      .map((f) => `- ${f.path} (${f.size} bytes${f.binary ? ", binary" : ""}, v${f.version}, last changed by ${f.updatedBy} ${f.updatedAt.replace("T", " ").slice(0, 16)})`),
     ...(files.length > 300 ? [`… and ${files.length - 300} more`] : []),
   ];
   const tasks = briefingTasks(board, api.me);
@@ -299,9 +299,9 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
       inputSchema: { prefix: z.string().optional().describe("Only paths starting with this, e.g. 'src/'") },
     },
     async ({ prefix }) => {
-      const files = (await api.listFiles()).filter((f) => !prefix || f.path.startsWith(prefix));
+      const files = (await api.listFiles({ binary: true })).filter((f) => !prefix || f.path.startsWith(prefix));
       if (!files.length) return text("No shared files" + (prefix ? ` under ${prefix}` : "") + ".");
-      return text(files.map((f) => `${f.path}  v${f.version}  ${f.size}B  by ${f.updatedBy} at ${f.updatedAt}`).join("\n"));
+      return text(files.map((f) => `${f.path}  v${f.version}  ${f.size}B${f.binary ? " (binary)" : ""}  by ${f.updatedBy} at ${f.updatedAt}`).join("\n"));
     },
   );
 
@@ -318,6 +318,12 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
     async ({ path, version }) => {
       const f = await api.readFile(path, version);
       if (!f) return text(`File not found: ${path}${version ? ` v${version}` : ""}`, true);
+      if (f.binary) {
+        return text(
+          `${f.path} v${f.version} (last change by ${f.updatedBy}) is a binary file (a picture, font, PDF...), ${f.size} bytes: ` +
+            `it has no text to show. Teammates' synced project folders have it byte for byte, and the room's page shows it.`,
+        );
+      }
       return text(`${f.path} v${f.version} (last change by ${f.updatedBy})\n\n${f.content}`);
     },
   );

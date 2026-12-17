@@ -16,6 +16,7 @@ export function joinPage(room: string, baseUrl: string): string {
   .brand a { color: inherit; text-decoration: none; }
   body { font: 15px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 980px; margin: 1.5rem auto; padding: 0 1rem; }
   code, pre { font: 13px ui-monospace, monospace; }
+  img.pic { max-width: 100%; max-height: 60vh; border-radius: 6px; background: repeating-conic-gradient(#8882 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
   pre { background: var(--soft); border: 1px solid var(--b); border-radius: 10px; padding: .75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
   h1 { font-size: 1.45rem; margin: 0; letter-spacing: -.02em; } h2 { margin-top: 1.5rem; font-size: 1.05rem; }
   header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
@@ -330,18 +331,28 @@ async function loadMemory() {
 }
 
 // ---- files ----
+const IMAGES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", ico: "image/x-icon", bmp: "image/bmp", avif: "image/avif" };
 async function loadFiles() {
-  const files = await (await api("/files")).json();
+  const files = await (await api("/files?binary=1")).json();
   $("fileCount").textContent = files.length + " files";
   const body = $("fileList"); body.replaceChildren();
   for (const f of files) {
     const tr = el("tr", "file");
     tr.append(el("td", "", f.path), el("td", "", "v" + f.version), el("td", "meta", f.updatedBy + ", " + when(f.updatedAt)));
     tr.onclick = async () => {
-      const r = await (await api("/file?path=" + encodeURIComponent(f.path))).json();
+      const r = await (await api("/file?binary=1&path=" + encodeURIComponent(f.path))).json();
       $("viewName").hidden = $("view").hidden = false;
       $("viewName").textContent = f.path + " (v" + r.version + ")";
-      $("view").textContent = r.content;
+      if (r.binary) {
+        // a picture is shown; anything else (a font, a PDF...) can be saved
+        const bytes = Uint8Array.from(atob(r.content), (c) => c.charCodeAt(0));
+        const ext = (f.path.split(".").pop() || "").toLowerCase();
+        const type = IMAGES[ext] || "application/octet-stream";
+        const url = URL.createObjectURL(new Blob([bytes], { type }));
+        const a = el("a", "", "Save " + f.path.split("/").pop() + " (" + Math.max(1, Math.round(r.size / 1024)) + " KB)");
+        a.href = url; a.download = f.path.split("/").pop();
+        $("view").replaceChildren(...(IMAGES[ext] ? [Object.assign(el("img", "pic"), { src: url, alt: f.path }), el("br")] : []), a);
+      } else $("view").textContent = r.content;
       $("viewName").scrollIntoView({ behavior: "smooth" });
     };
     body.append(tr);

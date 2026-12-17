@@ -62,7 +62,7 @@ test("a teammate's change that can't be written here is not overwritten later, a
   }
 });
 
-test("text in another encoding (Windows-1251) isn't shared as broken letters", async () => {
+test("text in another encoding (Windows-1251) isn't shared as broken letters, but byte for byte", async () => {
   const carol = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "carol" });
   const dirC = join(tmp, "enc-c");
   await mkdir(dirC, { recursive: true });
@@ -74,8 +74,9 @@ test("text in another encoding (Windows-1251) isn't shared as broken letters", a
   await sc.start();
   try {
     assert.equal((await carol.readFile("new.txt"))!.content, "Привет\n");
-    assert.equal(await carol.readFile("old.txt"), null, "not sent as broken text");
-    assert.ok(logs.some((l) => /old\.txt: not UTF-8/.test(l)), logs.join("\n"));
+    const old = (await carol.readFile("old.txt"))!;
+    assert.equal(old.binary, true, "not sent as broken text");
+    assert.deepEqual([...Buffer.from(old.content, "base64")], [0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0x0a]);
     assert.deepEqual([...(await readFile(join(dirC, "old.txt")))], [0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0x0a], "the file itself is untouched");
   } finally {
     await sc.stop();

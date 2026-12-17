@@ -160,21 +160,22 @@ class LocalRoomApi implements RoomApi {
     return this.event({ type: "join", text: null, path: null, version: null });
   }
 
-  async listFiles(opts: { includeDeleted?: boolean } = {}) {
-    if (!opts.includeDeleted) return this.store.listFiles(this.room);
+  async listFiles(opts: { includeDeleted?: boolean; binary?: boolean } = {}) {
+    // clients before 0.17 would write a picture's base64 to disk as text: they don't ask for binary files
+    const live = this.store.listFiles(this.room).filter((f) => opts.binary || !f.binary);
+    if (!opts.includeDeleted) return live;
     // include tombstones so sync clients can tell "deleted" from "never existed"
-    const live = this.store.listFiles(this.room);
-    const dead = this.store.listDeleted(this.room);
-    return [...live, ...dead];
+    return [...live, ...this.store.listDeleted(this.room)];
   }
 
   async readFile(path: string, version?: number) {
     return this.store.getFile(this.room, normalizePath(path), version);
   }
 
-  async writeFile(path: string, content: string, opts: { baseVersion?: number; summary?: string } = {}) {
+  async writeFile(path: string, content: string, opts: { baseVersion?: number; summary?: string; binary?: boolean } = {}) {
     path = normalizePath(path);
     if (typeof content !== "string") throw new HubError(400, "content must be a string");
+    if (opts.binary) return this.writeBinary(path, content, opts);
     if (Buffer.byteLength(content) > MAX_FILE_BYTES) throw new HubError(413, "file too large (max 1 MiB)");
     const secrets = findSecretsInFile(content);
     if (secrets.length) {
@@ -187,7 +188,7 @@ class LocalRoomApi implements RoomApi {
     const before = this.store.getFile(this.room, path);
     const meta = this.store.putFile(this.room, path, content, this.me, opts.baseVersion);
     if (!before || before.version !== meta.version) {
-      const { added, removed } = diffStats(before?.content ?? "", content);
+      const { added, removed } = diffStats(before && !before.binary ? before.content : "", content);
       const stats = before ? `+${added} -${removed}` : `new file, ${content.split("\n").length} lines`;
       this.event({
         type: "file_put",
@@ -195,6 +196,20 @@ class LocalRoomApi implements RoomApi {
         version: meta.version,
         text: opts.summary ? `${opts.summary} (${stats})` : stats,
       });
+    }
+    return meta;
+  }
+
+  /** A picture, font, PDF...: content is base64 of its bytes; kept byte for byte, shown as a file, never as text. */
+  private writeBinary(path: string, content: string, opts: { baseVersion?: number; summary?: string }) {
+    if (content.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(content)) throw new HubError(400, "a binary file's content must be base64");
+    const size = Buffer.from(content, "base64").length;
+    if (size > MAX_FILE_BYTES) throw new HubError(413, "file too large (max 1 MiB)");
+    const before = this.store.fileMeta(this.room, path);
+    const meta = this.store.putFile(this.room, path, content, this.me, opts.baseVersion, true);
+    if (!before || before.deleted || before.version !== meta.version) {
+      const stats = `${before && !before.deleted ? "" : "new "}binary file, ${kb(size)}`;
+      this.event({ type: "file_put", path, version: meta.version, text: opts.summary ? `${opts.summary} (${stats})` : stats });
     }
     return meta;
   }
@@ -241,9 +256,13 @@ class LocalRoomApi implements RoomApi {
     path = normalizePath(path);
     const to = toVersion ?? this.store.fileMeta(this.room, path)?.version;
     if (to === undefined) throw new HubError(404, "file not found");
-    const a = fromVersion > 0 ? this.store.getFile(this.room, path, fromVersion)?.content ?? "" : "";
-    const b = this.store.getFile(this.room, path, to)?.content ?? "";
-    return unifiedDiff(a, b, path);
+    const a = fromVersion > 0 ? this.store.getFile(this.room, path, fromVersion) : null;
+    const b = this.store.getFile(this.room, path, to);
+    if (a?.binary || b?.binary) {
+      const sz = (f: typeof a) => (f ? kb(f.size) : "none");
+      return `${path} is a binary file (a picture, font, PDF...): it has no lines to compare. v${fromVersion}: ${sz(a)} → v${to}: ${sz(b)}.`;
+    }
+    return unifiedDiff(a?.content ?? "", b?.content ?? "", path);
   }
 
   // ---- task board ----------------------------------------------------------
@@ -456,3 +475,8 @@ class LocalRoomApi implements RoomApi {
 }
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+/** 34 KB, 1.2 MB */
+function kb(bytes: number) {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}

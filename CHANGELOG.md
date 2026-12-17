@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.17.0 — 2026-12-17
+
+**Pictures, fonts, PDFs and other binary files are shared too.**
+- A project's pictures, icons, fonts, PDFs, sounds... (up to 1 MiB each) now go from folder to folder byte for byte,
+  both ways, deletions too. Before, only text was shared, so a friend's copy of a site or game had no pictures.
+- Text that isn't UTF-8 (e.g. saved as Windows-1251) is shared as it is, instead of being left out.
+- The room's page shows pictures and lets you save any other file; the project download (.zip) includes them all.
+- The AI sees them in the file list and the briefing, marked as binary; reading one says what it is instead of
+  printing bytes, and the team's news says "binary file, 34 KB" instead of a diff.
+- Binary files can't be merged: when two people change the same picture at once, the room's version wins and the
+  other is kept next to it; `collab_conflicts` asks the user which one to keep.
+- Older copies of the plugin (before 0.17) aren't shown binary files at all, so they can't save one as text. A
+  room on an older server keeps syncing text; pictures wait until the server is updated, and the user is told why.
+
 ## 0.16.0 — 2026-12-16
 
 **Updating: nothing to do but restart. And faster.**

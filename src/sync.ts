@@ -10,13 +10,14 @@ import { watch, type FSWatcher } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type { HubEvent, RoomApi } from "./api.js";
-import { ConflictError, HubError, MAX_FILE_BYTES, sha256 } from "./api.js";
+import { ConflictError, HubError, MAX_FILE_BYTES, isBinary, sha256 } from "./api.js";
 import { findSecretsInFile } from "./redact.js";
 import { Ignore } from "./ignore.js";
 import { merge3 } from "./merge.js";
 import { writeAtomic } from "./config.js";
 
-const utf8 = new TextDecoder("utf-8", { fatal: true });
+/** A file as read from disk: a binary one (picture, font, PDF, text that isn't UTF-8...) as base64 of its bytes. */
+interface Local { content: string; sha: string; binary?: boolean }
 
 /** Rename, waiting a moment when Windows refuses because another program (an editor, an antivirus) has the file open. */
 async function renameRetry(from: string, to: string) {
@@ -65,6 +66,8 @@ export class FolderSync {
   /** Size and time of change of each file when it was last found in step with the room: unchanged ones aren't re-read. */
   private stamps = new Map<string, string>();
   private blocked = new Map<string, string>(); // path -> sha of the version held back because of a secret
+  /** The room's server is too old to keep binary files (said once). */
+  private oldHub = false;
   /** Human-readable notes about conflicts etc., drained by the MCP server into collab_updates. */
   readonly notices: string[] = [];
   private log: (m: string) => void;
@@ -142,22 +145,17 @@ export class FolderSync {
     return join(this.root, ...rel.split("/"));
   }
 
-  /** Read a local text file; null if missing, a directory, binary or too large. */
-  private async readLocal(rel: string): Promise<{ content: string; sha: string } | null> {
+  /** Read a local file; null if missing, a directory or too large. */
+  private async readLocal(rel: string): Promise<Local | null> {
     try {
       const st = await stat(this.abs(rel));
       if (!st.isFile()) return null;
       if (st.size > MAX_FILE_BYTES) return this.skip(rel, "larger than 1 MiB");
       const buf = await readFile(this.abs(rel));
-      if (buf.subarray(0, 8000).includes(0)) return this.skip(rel, "binary file");
-      let content: string;
-      try {
-        content = utf8.decode(buf);
-      } catch {
-        // e.g. Windows-1251: sending it as UTF-8 would turn its letters into "?" for everyone
-        return this.skip(rel, "not UTF-8 text (save it as UTF-8 to share it)");
-      }
-      return { content, sha: sha256(content) };
+      // pictures, fonts, PDFs, and text that isn't UTF-8 (e.g. Windows-1251, whose letters would turn into "?"):
+      // shared byte for byte
+      if (isBinary(buf)) return { content: buf.toString("base64"), sha: sha256(buf), binary: true };
+      return { content: buf.toString("utf8"), sha: sha256(buf) };
     } catch {
       return null;
     }
@@ -194,7 +192,7 @@ export class FolderSync {
 
   // ---- writing to disk ---------------------------------------------------------
 
-  private async writeLocal(rel: string, content: string, entry: Entry) {
+  private async writeLocal(rel: string, content: string | Buffer, entry: Entry) {
     // update state first so the watcher recognises this write as ours
     const before = this.state.files[rel];
     this.state.files[rel] = entry;
@@ -232,8 +230,10 @@ export class FolderSync {
       // both changed it: combine the two when they touched different parts, like git does
       if (known && depth < 3) {
         const mine = await this.readLocal(rel);
-        const base = mine ? await this.api.readFile(rel, known.version).catch(() => null) : null;
-        const merged = mine && base ? merge3(base.content, mine.content, f.content) : null;
+        // pictures and other binary files can't be combined: the room's version wins and yours is kept aside
+        const text = mine && !mine.binary && !f.binary;
+        const base = text ? await this.api.readFile(rel, known.version).catch(() => null) : null;
+        const merged = mine && base && !base.binary ? merge3(base.content, mine.content, f.content) : null;
         if (mine && merged !== null) {
           await this.writeLocal(rel, merged, { version: f.version, sha: f.sha });
           const note = `Merged your changes to ${rel} with ${f.updatedBy}'s (you edited different parts): both are kept.`;
@@ -245,7 +245,7 @@ export class FolderSync {
       }
       await this.keepLocalCopy(rel, `changed both locally and by ${f.updatedBy}`);
     }
-    await this.writeLocal(rel, f.content, { version: f.version, sha: f.sha });
+    await this.writeLocal(rel, f.binary ? Buffer.from(f.content, "base64") : f.content, { version: f.version, sha: f.sha });
     this.log(`↓ ${rel} v${f.version} (${f.updatedBy})`);
   }
 
@@ -256,8 +256,8 @@ export class FolderSync {
     this.log(why);
   }
 
-  private async upload(rel: string, local: { content: string; sha: string }, depth = 0) {
-    const found = findSecretsInFile(local.content, this.opts.secrets);
+  private async upload(rel: string, local: Local, depth = 0) {
+    const found = local.binary ? [] : findSecretsInFile(local.content, this.opts.secrets);
     if (found.length) {
       return this.holdBack(
         rel,
@@ -269,11 +269,17 @@ export class FolderSync {
     this.blocked.delete(rel);
     const base = this.state.files[rel]?.version ?? 0;
     try {
-      const m = await this.api.writeFile(rel, local.content, { baseVersion: base });
+      const m = await this.api.writeFile(rel, local.content, { baseVersion: base, ...(local.binary ? { binary: true } : {}) });
       this.state.files[rel] = { version: m.version, sha: m.sha };
       this.log(`↑ ${rel} v${m.version}`);
     } catch (e) {
       if (e instanceof HubError && e.status === 422) return this.holdBack(rel, local.sha, `Not shared: ${e.message}`);
+      if (e instanceof HubError && e.status === 426) {
+        // tried again on every rescan, so it goes out as soon as the server is updated
+        if (!this.oldHub) this.notices.push(`Pictures and other binary files (${rel}...) aren't shared yet: ${e.message}.`);
+        this.oldHub = true;
+        return this.skip(rel, e.message);
+      }
       if (!(e instanceof ConflictError)) throw e;
       // someone else changed it first: merge, or take theirs and keep ours aside
       await this.download(rel, local, depth);
@@ -297,7 +303,7 @@ export class FolderSync {
 
   /** Full comparison of local folder, room and last known state (start-up). */
   private async reconcile() {
-    const remote = new Map((await this.api.listFiles({ includeDeleted: true })).map((f) => [f.path, f]));
+    const remote = new Map((await this.api.listFiles({ includeDeleted: true, binary: true })).map((f) => [f.path, f]));
     const localPaths = new Set(await this.walk());
     const all = new Set([...remote.keys(), ...localPaths, ...Object.keys(this.state.files)]);
 
@@ -306,7 +312,7 @@ export class FolderSync {
       const r = remote.get(rel);
       const known = this.state.files[rel];
       const local = localPaths.has(rel) ? await this.readLocal(rel) : null;
-      if (localPaths.has(rel) && !local) continue; // binary / too large
+      if (localPaths.has(rel) && !local) continue; // too large
 
       if (r && !r.deleted) {
         if (!local) {
@@ -379,7 +385,7 @@ export class FolderSync {
     }
   }
 
-  /** Returns whether the file is now settled: in step with the room, or deliberately left out (binary, a secret...). */
+  /** Returns whether the file is now settled: in step with the room, or deliberately left out (too large, a secret...). */
   private async onLocalChange(rel: string, persist = true): Promise<boolean> {
     if (this.stopped || rel.endsWith(".collab-tmp")) return false;
     let settled = true;

@@ -3,6 +3,7 @@
 // second merges the two into one version (the best of both) and deletes the copy; sync shares the result.
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { isBinary } from "./api.js";
 
 export interface Conflict { path: string; copy: string; who: string; at: string }
 
@@ -58,9 +59,22 @@ export async function conflictReport(root: string): Promise<string> {
       `a line or two what you kept from each version.`,
   ];
   for (const c of list) {
-    const room = await readFile(join(root, c.path), "utf8").catch(() => null);
-    const other = await readFile(join(root, c.copy), "utf8").catch(() => "");
-    const size = (await stat(join(root, c.copy)).catch(() => null))?.size ?? 0;
+    const roomBytes = await readFile(join(root, c.path)).catch(() => null);
+    const otherBytes = await readFile(join(root, c.copy)).catch(() => Buffer.alloc(0));
+    const size = otherBytes.length;
+    if ((roomBytes && isBinary(roomBytes)) || isBinary(otherBytes)) {
+      // a picture, font, PDF...: can't be combined, one of the two is kept
+      parts.push(
+        `\n=== ${c.path} (binary file: a picture, font, PDF...) ===`,
+        roomBytes === null ? `(the room deleted this file)` : `Version in the room: ${c.path}, ${roomBytes.length} bytes.`,
+        `Version saved aside: ${c.copy} (${c.who}'s), ${size} bytes.`,
+        `Binary files can't be merged. Ask the user which one to keep (they can open both). To keep the room's, delete ` +
+          `the copy; to keep ${c.who}'s, move the copy over ${c.path}.`,
+      );
+      continue;
+    }
+    const room = roomBytes === null ? null : roomBytes.toString("utf8");
+    const other = otherBytes.toString("utf8");
     parts.push(
       `\n=== ${c.path} ===`,
       room === null ? `(the room deleted this file)` : `Version in the room (now in ${c.path}):\n${cut(room)}`,

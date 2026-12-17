@@ -172,21 +172,31 @@ export class HubClient implements RoomApi {
     return this.req("POST", "/join");
   }
 
-  listFiles(opts: { includeDeleted?: boolean } = {}): Promise<(FileMeta & { deleted?: boolean })[]> {
-    return this.req("GET", "/files", { includeDeleted: opts.includeDeleted ? 1 : undefined });
+  listFiles(opts: { includeDeleted?: boolean; binary?: boolean } = {}): Promise<(FileMeta & { deleted?: boolean })[]> {
+    return this.req("GET", "/files", { includeDeleted: opts.includeDeleted ? 1 : undefined, binary: opts.binary ? 1 : undefined });
   }
 
   async readFile(path: string, version?: number): Promise<FileRecord | null> {
     try {
-      return await this.req("GET", "/file", { path, version });
+      return await this.req("GET", "/file", { path, version, binary: 1 });
     } catch (e) {
       if (e instanceof HubError && e.status === 404) return null;
       throw e;
     }
   }
 
-  writeFile(path: string, content: string, opts: { baseVersion?: number; summary?: string } = {}): Promise<FileMeta> {
-    return this.req("PUT", "/file", {}, { path, content, ...opts });
+  async writeFile(path: string, content: string, opts: { baseVersion?: number; summary?: string; binary?: boolean } = {}): Promise<FileMeta> {
+    const { binary, ...rest } = opts;
+    if (!binary) return this.req("PUT", "/file", {}, { path, content, ...rest });
+    try {
+      return await this.req("PUT", "/blob", {}, { path, content, ...rest });
+    } catch (e) {
+      // a hub from before 0.17 has no such address (its 404 says "not found", a missing room "room not found")
+      if (e instanceof HubError && e.status === 404 && /^not found/.test(e.message)) {
+        throw new HubError(426, "the room's server is an older version that can't share pictures and other binary files yet (it updates itself, or see /collab:doctor)");
+      }
+      throw e;
+    }
   }
 
   deleteFile(path: string, opts: { baseVersion?: number; summary?: string } = {}): Promise<FileMeta | null> {

@@ -221,7 +221,7 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
         return json(200, { key: store.rotateKey(roomId) });
       case "GET /archive.zip": {
         const files = store.listFiles(roomId).map((f) => store.getFile(roomId, f.path)!).filter(Boolean);
-        const zip = zipFiles(files.map((f) => ({ path: f.path, content: f.content, mtime: new Date(f.updatedAt) })));
+        const zip = zipFiles(files.map((f) => ({ path: f.path, content: f.binary ? Buffer.from(f.content, "base64") : f.content, mtime: new Date(f.updatedAt) })));
         return new Response(zip as unknown as BodyInit, {
           headers: {
             "content-type": "application/zip",
@@ -257,15 +257,18 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
       case "POST /join":
         return json(201, await api.join());
       case "GET /files":
-        return json(200, await api.listFiles({ includeDeleted: q.get("includeDeleted") === "1" }));
+        return json(200, await api.listFiles({ includeDeleted: q.get("includeDeleted") === "1", binary: q.get("binary") === "1" }));
       case "GET /file": {
         const f = await api.readFile(q.get("path") ?? "", num("version"));
-        return f ? json(200, f) : json(404, { error: "file not found" });
+        // clients before 0.17 don't ask for binary files: to them a picture isn't there (rather than text to save)
+        return f && (!f.binary || q.get("binary") === "1") ? json(200, f) : json(404, { error: "file not found" });
       }
-      case "PUT /file": {
+      case "PUT /file":
+      case "PUT /blob": {
+        // binary files have their own address, so a client can tell a hub that can't keep them (404) from one that can
         const b = await readJson(req);
         try {
-          return json(200, await api.writeFile(b?.path ?? "", b?.content, { baseVersion: b?.baseVersion, summary: b?.summary }));
+          return json(200, await api.writeFile(b?.path ?? "", b?.content, { baseVersion: b?.baseVersion, summary: b?.summary, binary: route === "PUT /blob" }));
         } catch (e) {
           if (e instanceof ConflictError) return json(409, { error: "conflict", current: e.current });
           throw e;

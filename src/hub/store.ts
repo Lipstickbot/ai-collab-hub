@@ -44,11 +44,16 @@ export interface FileMeta {
   size: number;
   updatedBy: string;
   updatedAt: string;
+  /** A picture, font, PDF...: its content is base64 of the bytes, and `size`/`sha` are of the bytes. */
+  binary?: boolean;
 }
 
 export interface FileRecord extends FileMeta {
   content: string;
 }
+
+/** sha and size of a file's bytes, whether its content is text or base64. */
+const bytesOf = (content: string, binary: boolean) => (binary ? Buffer.from(content, "base64") : Buffer.from(content, "utf8"));
 
 
 /**
@@ -121,6 +126,12 @@ export class Store {
     try {
       this.db.exec("ALTER TABLE rooms ADD COLUMN owner_name TEXT");
     } catch {}
+    // pictures, fonts, PDFs...: their content is kept as base64 (0.17)
+    for (const t of ["files", "file_versions"]) {
+      try {
+        this.db.exec(`ALTER TABLE ${t} ADD COLUMN binary INTEGER NOT NULL DEFAULT 0`);
+      } catch {}
+    }
   }
 
   /** How many rows this connection has changed so far (to tell whether a backup is due). */
@@ -471,7 +482,7 @@ export class Store {
     return (
       this.db
         .prepare(
-          "SELECT path, version, sha, size, updated_by, updated_at FROM files WHERE room = ? AND deleted = 0 ORDER BY path",
+          "SELECT path, version, sha, size, updated_by, updated_at, binary FROM files WHERE room = ? AND deleted = 0 ORDER BY path",
         )
         .all(room) as any[]
     ).map(rowToMeta);
@@ -490,7 +501,7 @@ export class Store {
   /** Includes tombstones (deleted files), so sync clients can tell "deleted" from "never existed". */
   fileMeta(room: string, path: string): (FileMeta & { deleted: boolean }) | null {
     const r = this.db
-      .prepare("SELECT path, version, sha, size, updated_by, updated_at, deleted FROM files WHERE room = ? AND path = ?")
+      .prepare("SELECT path, version, sha, size, updated_by, updated_at, deleted, binary FROM files WHERE room = ? AND path = ?")
       .get(room, path) as any;
     return r ? { ...rowToMeta(r), deleted: !!r.deleted } : null;
   }
@@ -498,12 +509,13 @@ export class Store {
   getFile(room: string, path: string, version?: number): FileRecord | null {
     if (version !== undefined) {
       const v = this.db
-        .prepare("SELECT path, version, content, author, ts FROM file_versions WHERE room = ? AND path = ? AND version = ?")
+        .prepare("SELECT path, version, content, author, ts, binary FROM file_versions WHERE room = ? AND path = ? AND version = ?")
         .get(room, path, version) as any;
       if (!v || v.content === null) return null;
+      const bytes = bytesOf(v.content, !!v.binary);
       return {
-        path: v.path, version: v.version, content: v.content, sha: sha256(v.content),
-        size: Buffer.byteLength(v.content), updatedBy: v.author, updatedAt: v.ts,
+        path: v.path, version: v.version, content: v.content, sha: sha256(bytes),
+        size: bytes.length, updatedBy: v.author, updatedAt: v.ts, ...(v.binary ? { binary: true } : {}),
       };
     }
     const r = this.db
@@ -516,30 +528,31 @@ export class Store {
    * Write a file. If baseVersion is given it must match the current version
    * (0 = "file must not exist yet"), otherwise a ConflictError is thrown.
    */
-  putFile(room: string, path: string, content: string, author: string, baseVersion?: number): FileMeta {
+  putFile(room: string, path: string, content: string, author: string, baseVersion?: number, binary = false): FileMeta {
     const cur = this.fileMeta(room, path);
     const curVersion = cur && !cur.deleted ? cur.version : 0;
     if (baseVersion !== undefined && baseVersion !== curVersion) {
       throw new ConflictError(cur && !cur.deleted ? cur : null);
     }
-    const sha = sha256(content);
+    const bytes = bytesOf(content, binary);
+    const sha = sha256(bytes);
     if (cur && !cur.deleted && cur.sha === sha) return cur; // no-op write
     const version = (cur?.version ?? 0) + 1;
     const now = new Date().toISOString();
-    const size = Buffer.byteLength(content);
+    const size = bytes.length;
     this.db
       .prepare(
-        `INSERT INTO files (room, path, version, sha, size, content, updated_by, updated_at, deleted)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+        `INSERT INTO files (room, path, version, sha, size, content, updated_by, updated_at, deleted, binary)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
          ON CONFLICT(room, path) DO UPDATE SET version = excluded.version, sha = excluded.sha,
            size = excluded.size, content = excluded.content, updated_by = excluded.updated_by,
-           updated_at = excluded.updated_at, deleted = 0`,
+           updated_at = excluded.updated_at, deleted = 0, binary = excluded.binary`,
       )
-      .run(room, path, version, sha, size, content, author, now);
+      .run(room, path, version, sha, size, content, author, now, binary ? 1 : 0);
     this.db
-      .prepare("INSERT INTO file_versions (room, path, version, content, author, ts) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(room, path, version, content, author, now);
-    return { path, version, sha, size, updatedBy: author, updatedAt: now };
+      .prepare("INSERT INTO file_versions (room, path, version, content, author, ts, binary) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(room, path, version, content, author, now, binary ? 1 : 0);
+    return { path, version, sha, size, updatedBy: author, updatedAt: now, ...(binary ? { binary: true } : {}) };
   }
 
   deleteFile(room: string, path: string, author: string, baseVersion?: number): FileMeta | null {
@@ -550,7 +563,7 @@ export class Store {
     const now = new Date().toISOString();
     this.db
       .prepare(
-        "UPDATE files SET deleted = 1, version = ?, content = '', sha = '', size = 0, updated_by = ?, updated_at = ? WHERE room = ? AND path = ?",
+        "UPDATE files SET deleted = 1, binary = 0, version = ?, content = '', sha = '', size = 0, updated_by = ?, updated_at = ? WHERE room = ? AND path = ?",
       )
       .run(version, author, now, room, path);
     this.db
@@ -563,6 +576,6 @@ export class Store {
 function rowToMeta(r: any): FileMeta {
   return {
     path: r.path, version: r.version, sha: r.sha, size: r.size,
-    updatedBy: r.updated_by, updatedAt: r.updated_at,
+    updatedBy: r.updated_by, updatedAt: r.updated_at, ...(r.binary ? { binary: true } : {}),
   };
 }
