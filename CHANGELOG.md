@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.18.0 — 2026-12-17
+
+**Hand work to a friend, undo anything, add files from the room's page.**
+- `/collab:handoff`: out of AI limits, done for the day, going away? Your AI writes down everything needed to carry
+  on (goal, what's done, where it stopped, what's left, how to check it) and puts it on the room's board for a friend,
+  with the task you were in the middle of. Your friend just tells their own AI "continue <your name>'s work".
+- `/collab:undo`: every shared file and the project memory keep their history: who changed what, and when. Your AI
+  shows it and brings back any earlier version (a file deleted by mistake too, pictures too). Restoring is saved
+  as a new version, so it can be undone the same way. New tools `collab_history` and `collab_restore`, also in
+  ChatGPT and claude.ai.
+- The room's page: "Add files" (or drop them onto the page) shares files with the team without any AI tool, e.g. a
+  designer's pictures. Click a file to see its history and bring back an earlier version; the project memory has a
+  "History" link too.
+- Any AI tool that opens the folder (Cursor, Copilot, Codex, Windsurf... also without the collab plugin) now reads
+  the project memory first: starting a room adds a short section to the folder's `AGENTS.md` (made if missing;
+  a project's own text stays as it is).
+
 ## 0.17.0 — 2026-12-17
 
 **Pictures, fonts, PDFs and other binary files are shared too.**

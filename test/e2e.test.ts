@@ -165,8 +165,8 @@ test("a teammate on ChatGPT/claude.ai (remote MCP) sees updates and edits the pr
 
   const tools = (await mcp.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(tools, [
-    "collab_briefing", "collab_chat_history", "collab_contributions", "collab_delete_file", "collab_diff", "collab_list_files", "collab_log_chat",
-    "collab_memory_read", "collab_memory_update", "collab_plan", "collab_read_file", "collab_send", "collab_status",
+    "collab_briefing", "collab_chat_history", "collab_contributions", "collab_delete_file", "collab_diff", "collab_handoff", "collab_history", "collab_list_files", "collab_log_chat",
+    "collab_memory_read", "collab_memory_update", "collab_plan", "collab_read_file", "collab_restore", "collab_send", "collab_status",
     "collab_task", "collab_tasks", "collab_unshare", "collab_updates", "collab_write_file",
   ]);
 
@@ -1034,7 +1034,7 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   assert.equal(execFileSync(process.execPath, [bundled, "--version"], { encoding: "utf8" }).trim(), pkg.version, "bundle is up to date (npm run build)");
   execFileSync("sh", ["-n", launcher]);
   assert.equal(execFileSync(launcher, ["--version"], { encoding: "utf8" }).trim(), pkg.version, "the launcher finds Node and runs the CLI");
-  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats", "team", "plan", "tasks", "autopilot", "stats", "server", "doctor"]) {
+  for (const c of ["start", "join", "invite", "catch-up", "save", "connect", "merge", "chats", "team", "plan", "tasks", "autopilot", "stats", "server", "doctor", "handoff", "undo"]) {
     assert.ok(existsSync(join(root, "plugin", "skills", c, "SKILL.md")), c);
     assert.match(await readFile(join(root, "commands", "collab", `${c}.toml`), "utf8"), /^description = .+\nprompt = """\n[\s\S]+"""\n$/);
   }

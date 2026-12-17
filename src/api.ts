@@ -106,6 +106,19 @@ export function isBinary(buf: Uint8Array): boolean {
   }
 }
 
+/** One saved version of a file (see RoomApi.history). */
+export interface FileVersion {
+  version: number;
+  author: string;
+  ts: string;
+  /** This version is the file being deleted. */
+  deleted: boolean;
+  size: number;
+  binary?: boolean;
+  /** The change as the team's news showed it, e.g. "+3 -1" or 'memory: added to "Decisions"'. */
+  summary: string | null;
+}
+
 export class ConflictError extends Error {
   constructor(public current: FileMeta | null) {
     super("version conflict");
@@ -188,6 +201,10 @@ export interface RoomApi {
   writeFile(path: string, content: string, opts?: { baseVersion?: number; summary?: string; binary?: boolean }): Promise<FileMeta>;
   deleteFile(path: string, opts?: { baseVersion?: number; summary?: string }): Promise<FileMeta | null>;
   diff(path: string, fromVersion: number, toVersion?: number): Promise<string>;
+  /** A file's saved versions, newest first: who, when, what (the change's summary). */
+  history(path: string, limit?: number): Promise<FileVersion[]>;
+  /** Bring a file back as it was in an older version (saved as a new version; nothing is lost). */
+  restore(path: string, version: number): Promise<FileMeta>;
   /** Share turns of my conversation with my AI (my requests and its answers). */
   logChat(entries: ChatEntry[]): Promise<HubEvent[]>;
   /** Recent conversation in the room: everyone's chat turns and messages, oldest first. */

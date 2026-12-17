@@ -1,0 +1,156 @@
+// Things that make everyday work easier: handing work to a friend when you stop, "undo" for any file and for the
+// project memory, adding files from the room's page, and any AI tool finding the project memory by itself.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { startHub } from "../src/hub/server.js";
+import { HubClient, createRoom } from "../src/client.js";
+import { HubError } from "../src/api.js";
+import { AGENTS_SECTION, pointAgentsToMemory } from "../src/agents-md.js";
+
+let tmp: string;
+let hub: Awaited<ReturnType<typeof startHub>>;
+let room: { id: string; key: string };
+
+before(async () => {
+  tmp = await mkdtemp(join(tmpdir(), "collab-conv-"));
+  hub = await startHub({ port: 0, host: "127.0.0.1", dbFile: join(tmp, "hub.db") });
+  room = await createRoom(hub.url, "everyday");
+});
+after(async () => {
+  await hub?.close();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+async function mcp(name: string) {
+  const c = new Client({ name: "t", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${hub.url}/mcp/${room.id}/${room.key}?name=${name}&client=chatgpt`)));
+  return c;
+}
+const text = (r: any) => r.content.map((c: any) => c.text).join("\n");
+
+test("undo: a file's history says who changed what, and any earlier version comes back (deleted ones too)", async () => {
+  const alice = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "alice" });
+  const bob = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "bob" });
+  await alice.writeFile("app.js", "one\n", { summary: "first try" });
+  await bob.writeFile("app.js", "one\ntwo\n");
+  await alice.writeFile("app.js", "broken\n", { summary: "refactor" });
+  const h = await bob.history("app.js");
+  assert.deepEqual(h.map((v) => [v.version, v.author]), [[3, "alice"], [2, "bob"], [1, "alice"]]);
+  assert.match(h[0].summary ?? "", /^refactor \(\+1 -2\)$/);
+  assert.match(h[2].summary ?? "", /^first try \(new file, 2 lines\)$/);
+  assert.equal(h[1].size, 8);
+
+  const m = await bob.restore("app.js", 2);
+  assert.equal(m.version, 4);
+  assert.equal((await alice.readFile("app.js"))!.content, "one\ntwo\n");
+  assert.match((await bob.history("app.js"))[0].summary ?? "", /^restored v2 \(/);
+  // restoring what's already there changes nothing
+  assert.equal((await bob.restore("app.js", 2)).version, 4);
+  // deleted by mistake: back
+  await alice.deleteFile("app.js");
+  assert.equal(await bob.readFile("app.js"), null);
+  assert.equal((await bob.history("app.js"))[0].deleted, true);
+  await assert.rejects(bob.restore("app.js", 5), (e) => e instanceof HubError && e.status === 404 && /deleted/.test(e.message));
+  await bob.restore("app.js", 4);
+  assert.equal((await alice.readFile("app.js"))!.content, "one\ntwo\n");
+  await assert.rejects(bob.restore("app.js", 99), (e) => e instanceof HubError && e.status === 404);
+  // pictures too, byte for byte
+  const png = Buffer.from([0x89, 0x50, 0, 1, 2]);
+  await alice.writeFile("logo.png", png.toString("base64"), { binary: true });
+  await alice.writeFile("logo.png", Buffer.from([9, 9, 0]).toString("base64"), { binary: true });
+  assert.equal((await bob.history("logo.png"))[1].size, 5);
+  await bob.restore("logo.png", 1);
+  const back = (await bob.readFile("logo.png"))!;
+  assert.equal(back.binary, true);
+  assert.ok(Buffer.from(back.content, "base64").equals(png));
+});
+
+test("undo for the project memory: who wrote what, and the AI brings an earlier version back", async () => {
+  const ai = await mcp("carol");
+  try {
+    await ai.callTool({ name: "collab_memory_update", arguments: { section: "Decisions", mode: "append", text: "Use Postgres" } });
+    await ai.callTool({ name: "collab_memory_update", arguments: { section: "Decisions", mode: "replace", text: "Use a CSV file" } });
+    const h = text(await ai.callTool({ name: "collab_history", arguments: {} }));
+    assert.match(h, /PROJECT_MEMORY\.md: \d+ version\(s\)/);
+    assert.match(h, /carol {2}memory: rewrote "Decisions"/);
+    assert.match(h, /carol {2}memory: added to "Decisions"/);
+    const v = Number(/v(\d+) [^\n]*carol {2}memory: added to "Decisions"/.exec(h)![1]);
+    const r = text(await ai.callTool({ name: "collab_restore", arguments: { version: v } }));
+    assert.match(r, new RegExp(`back as it was in v${v}`));
+    const mem = text(await ai.callTool({ name: "collab_memory_read", arguments: {} }));
+    assert.match(mem, /Use Postgres/);
+    assert.doesNotMatch(mem, /Use a CSV file/);
+  } finally {
+    await ai.close();
+  }
+});
+
+test("handoff: out of limits, the friend's AI carries on from a full note, and takes over the task in progress", async () => {
+  const dan = await mcp("dan");
+  const eve = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "eve" });
+  try {
+    // dan is in the middle of a task
+    const [t] = await eve.plan([{ title: "Sign-in page", assignee: "dan" }], { coordinate: false });
+    const danApi = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "dan" });
+    await danApi.updateTask(t.id, { action: "take" });
+    const r = text(
+      await dan.callTool({
+        name: "collab_handoff",
+        arguments: {
+          title: "Sign-in page",
+          note: "Done: form in login.html. Left: wire the button to /api/login, then test with a wrong password.",
+          to: "eve",
+          files: ["login.html"],
+        },
+      }),
+    );
+    assert.match(r, /Handed over as task #\d+, assigned to eve; task #\d+ now eve's/);
+    assert.match(r, /"continue dan's work"/);
+    const board = await eve.tasks();
+    const h = board.tasks.find((x) => x.title === "Continue dan's work: Sign-in page")!;
+    assert.equal(h.assignee, "eve");
+    assert.equal(h.status, "todo");
+    assert.deepEqual(h.files, ["login.html"]);
+    assert.match(h.details, /wire the button[\s\S]*Was working on: #\d+ Sign-in page/);
+    assert.equal(board.tasks.find((x) => x.id === t.id)!.assignee, "eve", "the task in progress goes along");
+    assert.equal(board.coordinator, null, "handing over doesn't make dan the coordinator");
+    const news = (await eve.updates({ since: 0 })).events.map((e) => e.text ?? "");
+    assert.ok(news.some((n) => /\[handoff\] dan handed over "Sign-in page" to eve: task #\d+/.test(n)), news.join("\n"));
+  } finally {
+    await dan.close();
+  }
+});
+
+test("the room's page can add files and bring back earlier versions", async () => {
+  const page = await (await fetch(`${hub.url}/join/${room.id}`)).text();
+  const script = page.split("<script>")[1].split("</script>")[0];
+  new Function(script); // parses
+  for (const s of ['id="addFiles"', 'id="pick"', "ondrop", '"/blob"', '"/restore"', '"/history?path="', "Bring back"]) assert.ok(page.includes(s), s);
+});
+
+test("any AI tool opening the folder is sent to the project memory (AGENTS.md), once, without losing what's there", async () => {
+  const d = join(tmp, "agents");
+  await mkdir(d, { recursive: true });
+  assert.equal(pointAgentsToMemory(d), true);
+  const made = await readFile(join(d, "AGENTS.md"), "utf8");
+  assert.ok(made.includes(AGENTS_SECTION) && made.includes("PROJECT_MEMORY.md"));
+  assert.equal(pointAgentsToMemory(d), false, "only once");
+  assert.equal(await readFile(join(d, "AGENTS.md"), "utf8"), made);
+  // an AGENTS.md of the project's own: kept, the section goes after it
+  const e = join(tmp, "agents2");
+  await mkdir(e, { recursive: true });
+  await writeFile(join(e, "AGENTS.md"), "# Rules\n\nUse tabs.\n\n");
+  pointAgentsToMemory(e);
+  const both = await readFile(join(e, "AGENTS.md"), "utf8");
+  assert.ok(both.startsWith("# Rules\n\nUse tabs.\n\n<!-- ai-collab-hub -->"), both);
+  // one that already mentions the memory is left alone
+  const f = join(tmp, "agents3");
+  await mkdir(f, { recursive: true });
+  await writeFile(join(f, "AGENTS.md"), "Read PROJECT_MEMORY.md first.\n");
+  assert.equal(pointAgentsToMemory(f), false);
+});

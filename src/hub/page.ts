@@ -32,6 +32,9 @@ export function joinPage(room: string, baseUrl: string): string {
   input { font: inherit; padding: .45rem .7rem; border: 1px solid var(--b); border-radius: 10px; background: transparent; color: inherit; }
   input:focus { outline: 2px solid var(--accent); outline-offset: -1px; } #msg { flex: 1; min-width: 12rem; }
   button.act { font: inherit; font-weight: 600; padding: .45rem 1rem; cursor: pointer; border: 0; border-radius: 10px; background: #111118; color: #fff; }
+  button.small { padding: .15rem .6rem; font-size: .85em; }
+  #files.drop { outline: 2px dashed #8b5cff; outline-offset: 6px; border-radius: 10px; }
+  .hv { padding: .25rem 0; border-bottom: 1px solid #8882; }
   button.act:hover { background: linear-gradient(135deg, #ff8a3d, #ff3d7f 50%, #8b5cff); }
   @media (prefers-color-scheme: dark) { button.act { background: #f5f5f7; color: #111118; } button.act:hover { color: #fff; } }
   table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #8882; }
@@ -112,9 +115,11 @@ export function joinPage(room: string, baseUrl: string): string {
 <section class="panel" id="memory" hidden><p class="muted">Loading…</p></section>
 
 <section class="panel" id="files" hidden>
-  <p><button class="act" id="zip">Download the project (.zip)</button> <span class="muted" id="fileCount"></span></p>
+  <p><button class="act" id="zip">Download the project (.zip)</button> <button class="act" id="addFiles">Add files</button>
+    <input type="file" id="pick" multiple hidden> <span class="muted" id="fileCount"></span></p>
+  <p class="muted" id="upMsg">Drop files here to share them with the team (up to 1 MB each). Click a file to see it, its history, and to bring back an earlier version.</p>
   <table><thead><tr><th>File</th><th>Version</th><th>Last change</th></tr></thead><tbody id="fileList"></tbody></table>
-  <h2 id="viewName" hidden></h2><pre id="view" hidden></pre>
+  <h2 id="viewName" hidden></h2><pre id="view" hidden></pre><div id="hist" hidden></div>
 </section>
 
 <section class="panel" id="connect" hidden>
@@ -327,6 +332,9 @@ async function loadMemory() {
       else if (line.trim() && !line.startsWith("<!--")) { box.append(para(line)); list = quote = null; }
       else quote = null;
     }
+    const h = el("p"); const a = el("a", "", "History: who wrote what, and bring back an earlier version"); a.href = "#";
+    a.onclick = (ev) => { ev.preventDefault(); show("files"); openFile("PROJECT_MEMORY.md"); };
+    h.append(a); box.append(h);
   } catch (e) { box.textContent = "Couldn't load the memory: " + e.message; }
 }
 
@@ -339,25 +347,83 @@ async function loadFiles() {
   for (const f of files) {
     const tr = el("tr", "file");
     tr.append(el("td", "", f.path), el("td", "", "v" + f.version), el("td", "meta", f.updatedBy + ", " + when(f.updatedAt)));
-    tr.onclick = async () => {
-      const r = await (await api("/file?binary=1&path=" + encodeURIComponent(f.path))).json();
-      $("viewName").hidden = $("view").hidden = false;
-      $("viewName").textContent = f.path + " (v" + r.version + ")";
-      if (r.binary) {
-        // a picture is shown; anything else (a font, a PDF...) can be saved
-        const bytes = Uint8Array.from(atob(r.content), (c) => c.charCodeAt(0));
-        const ext = (f.path.split(".").pop() || "").toLowerCase();
-        const type = IMAGES[ext] || "application/octet-stream";
-        const url = URL.createObjectURL(new Blob([bytes], { type }));
-        const a = el("a", "", "Save " + f.path.split("/").pop() + " (" + Math.max(1, Math.round(r.size / 1024)) + " KB)");
-        a.href = url; a.download = f.path.split("/").pop();
-        $("view").replaceChildren(...(IMAGES[ext] ? [Object.assign(el("img", "pic"), { src: url, alt: f.path }), el("br")] : []), a);
-      } else $("view").textContent = r.content;
-      $("viewName").scrollIntoView({ behavior: "smooth" });
-    };
+    tr.onclick = () => openFile(f.path);
     body.append(tr);
   }
 }
+async function openFile(path) {
+  let r;
+  try { r = await (await api("/file?binary=1&path=" + encodeURIComponent(path))).json(); } catch (e) { $("upMsg").textContent = path + ": " + e.message; return; }
+  const f = { path };
+  $("viewName").hidden = $("view").hidden = false;
+  $("viewName").textContent = f.path + " (v" + r.version + ")";
+  if (r.binary) {
+    // a picture is shown; anything else (a font, a PDF...) can be saved
+    const bytes = Uint8Array.from(atob(r.content), (c) => c.charCodeAt(0));
+    const ext = (f.path.split(".").pop() || "").toLowerCase();
+    const type = IMAGES[ext] || "application/octet-stream";
+    const url = URL.createObjectURL(new Blob([bytes], { type }));
+    const a = el("a", "", "Save " + f.path.split("/").pop() + " (" + Math.max(1, Math.round(r.size / 1024)) + " KB)");
+    a.href = url; a.download = f.path.split("/").pop();
+    $("view").replaceChildren(...(IMAGES[ext] ? [Object.assign(el("img", "pic"), { src: url, alt: f.path }), el("br")] : []), a);
+  } else $("view").textContent = r.content;
+  $("viewName").scrollIntoView({ behavior: "smooth" });
+  showHistory(path).catch(() => {});
+}
+
+// every saved version of a file, and "bring back" for the earlier ones (saved as a new version: nothing is lost)
+async function showHistory(path) {
+  const box = $("hist");
+  const list = await (await api("/history?path=" + encodeURIComponent(path))).json();
+  box.replaceChildren(el("h3", "", "History"));
+  box.hidden = false;
+  for (const v of list) {
+    const row = el("div", "hv");
+    row.append(el("span", "", "v" + v.version + " · " + when(v.ts) + " · " + v.author + " · " + (v.deleted ? "deleted the file" : (v.summary || v.size + " bytes"))));
+    if (v.version !== list[0].version && !v.deleted) {
+      const b = el("button", "act small", "Bring back");
+      b.onclick = async () => {
+        if (!confirm("Bring back v" + v.version + " of " + path + "? It is saved as a new version, so nothing is lost.")) return;
+        if (!(await askName())) return;
+        try { await api("/restore", { method: "POST", body: JSON.stringify({ path, version: v.version }) }); await loadFiles(); openFile(path); }
+        catch (e) { alert(e.message); }
+      };
+      row.append(" ", b);
+    }
+    box.append(row);
+  }
+}
+
+// adding files from this page (people without an AI tool: a designer's pictures, a manager's document)
+async function askName() {
+  if (me.name || $("who").value) return true;
+  const n = prompt("Your name (the team sees who added what):");
+  if (!n) return false;
+  $("who").value = n; localStorage.setItem("collab-name", n);
+  return true;
+}
+const b64 = (u) => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+async function upload(files) {
+  if (!files.length || !(await askName())) return;
+  const out = [];
+  for (const f of files) {
+    if (f.size > 1024 * 1024) { out.push(f.name + ": larger than 1 MB, not added"); continue; }
+    const buf = new Uint8Array(await f.arrayBuffer());
+    let text = null;
+    if (!buf.subarray(0, 8000).includes(0)) { try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf); } catch {} }
+    const body = { path: f.name, content: text !== null ? text : b64(buf), summary: "added on the room page" };
+    try { await api(text !== null ? "/file" : "/blob", { method: "PUT", body: JSON.stringify(body) }); out.push(f.name + ": added"); }
+    catch (e) { out.push(f.name + ": " + e.message); }
+  }
+  $("upMsg").textContent = out.join(" · ");
+  loadFiles();
+}
+$("addFiles").onclick = () => $("pick").click();
+$("pick").onchange = () => { upload([...$("pick").files]); $("pick").value = ""; };
+const filesPanel = $("files");
+filesPanel.ondragover = (ev) => { ev.preventDefault(); filesPanel.classList.add("drop"); };
+filesPanel.ondragleave = () => filesPanel.classList.remove("drop");
+filesPanel.ondrop = (ev) => { ev.preventDefault(); filesPanel.classList.remove("drop"); upload([...ev.dataTransfer.files]); };
 $("zip").onclick = async () => {
   const blob = await (await api("/archive.zip")).blob();
   const a = el("a"); a.href = URL.createObjectURL(blob); a.download = (me.room.name || "project").replace(/[^\\w.-]+/g, "_") + ".zip";

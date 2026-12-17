@@ -513,6 +513,87 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
   );
 
   server.registerTool(
+    "collab_history",
+    {
+      title: "History of a shared file (or of the project memory)",
+      description:
+        "Every saved version of a shared file, newest first: who changed it, when, and what the change was. Without a path: " +
+        `the project memory (${MEMORY_PATH}), so you can see who wrote what into it. Use it when the user asks who changed ` +
+        "something or wants an earlier state back (then collab_restore).",
+      inputSchema: { path: z.string().optional().describe(`Path relative to the project root (default: ${MEMORY_PATH})`) },
+    },
+    async ({ path }) => {
+      const p = path || MEMORY_PATH;
+      const list = await api.history(p);
+      if (!list.length) return text(`${p} has no saved versions in the room.`, true);
+      return text(
+        `${p}: ${list.length} version(s), newest first. To bring one back: collab_restore with its number.\n\n` +
+          list
+            .map((v) => `v${v.version}  ${v.ts.replace("T", " ").slice(0, 16)}  ${v.author}  ${v.deleted ? "deleted the file" : (v.summary ?? `${v.size} bytes`)}`)
+            .join("\n"),
+      );
+    },
+  );
+
+  server.registerTool(
+    "collab_restore",
+    {
+      title: "Bring back an earlier version of a shared file",
+      description:
+        "Undo: put a shared file (or the project memory) back the way it was in an earlier version, e.g. when a change broke " +
+        "something or a file was deleted by mistake. It is saved as a new version, so nothing is lost and it can be undone " +
+        "too. Find the version with collab_history; say which one you restore and why, and tell the team with collab_send.",
+      inputSchema: {
+        path: z.string().optional().describe(`Path relative to the project root (default: ${MEMORY_PATH})`),
+        version: z.number().int().min(1).describe("The version to bring back (from collab_history)"),
+      },
+    },
+    async ({ path, version }) => {
+      const p = path || MEMORY_PATH;
+      const m = await api.restore(p, version);
+      return text(`${p} is back as it was in v${version} (saved as v${m.version}; teammates' folders get it right away). To undo this, restore v${m.version - 1}.`);
+    },
+  );
+
+  server.registerTool(
+    "collab_handoff",
+    {
+      title: "Hand your work over to a teammate",
+      description:
+        "When the user stops (out of AI limits, end of the day, going away) and someone else should carry on with their own " +
+        "AI: write down everything they need, so they continue exactly where you are without asking. It goes on the room's " +
+        "board as a task, and every AI in the room is told. Write the note from what you know of this work: the goal; what " +
+        "is done (files, what works); where exactly it stopped; what is left, in order; how to check it works; anything " +
+        "tricky (errors seen, decisions and why). Never put secrets in it.",
+      inputSchema: {
+        title: z.string().min(1).max(200).describe("What the work is, e.g. 'Login page with Google sign-in'"),
+        note: z.string().min(1).max(4000).describe("The handover note (see above), in the user's language"),
+        to: z.string().max(64).optional().describe("Who continues (a name in the room); empty = whoever is free"),
+        files: z.array(z.string()).max(30).optional().describe("The files this work changes"),
+      },
+    },
+    async ({ title, note, to, files }) => {
+      const board = await api.tasks();
+      // what I was in the middle of goes along with it
+      const mine = board.tasks.filter((t) => t.assignee === api.me && t.status === "doing");
+      const details = note + (mine.length ? `\n\nWas working on: ${mine.map((t) => `#${t.id} ${t.title}`).join("; ")}.` : "");
+      const [task] = await api.plan([{ title: `Continue ${api.me}'s work: ${title}`, details, assignee: to || null, files }], { coordinate: false });
+      const moved: number[] = [];
+      for (const t of mine) {
+        const ok = await api.updateTask(t.id, to ? { action: "assign", assignee: to, note: `handed over to ${to}` } : { action: "drop", note: "handed over (see the handover task)" }).then(() => true, () => false);
+        if (ok) moved.push(t.id);
+      }
+      await api.send(`[handoff] ${api.me} handed over "${title}"${to ? ` to ${to}` : ""}: task #${task.id} has everything to carry on.`);
+      return text(
+        `Handed over as task #${task.id}${to ? `, assigned to ${to}` : " (anyone can take it)"}` +
+          (moved.length ? `; ${moved.length === 1 ? "task" : "tasks"} ${moved.map((i) => `#${i}`).join(", ")} ${to ? `now ${to}'s` : "freed for others"}` : "") +
+          `. Their AI sees it at once. Tell the user in a line: their friend just says to their own AI ` +
+          `"continue ${api.me}'s work" (or "take task #${task.id}"), and it picks up from here.`,
+      );
+    },
+  );
+
+  server.registerTool(
     "collab_briefing",
     {
       title: "Full project briefing",

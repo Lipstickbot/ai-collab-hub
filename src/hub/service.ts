@@ -214,6 +214,22 @@ class LocalRoomApi implements RoomApi {
     return meta;
   }
 
+  async history(path: string, limit?: number) {
+    return this.store.fileHistory(this.room, normalizePath(path), Math.min(Math.max(Number(limit) || 50, 1), 200));
+  }
+
+  async restore(path: string, version: number) {
+    path = normalizePath(path);
+    const old = this.store.getFile(this.room, path, Number(version));
+    if (!old) {
+      const was = this.store.fileHistory(this.room, path, 200).find((v) => v.version === Number(version));
+      throw new HubError(404, was?.deleted ? `v${version} of ${path} is the file being deleted: pick an earlier version` : `${path} has no version ${version}`);
+    }
+    const cur = this.store.fileMeta(this.room, path);
+    if (cur && !cur.deleted && cur.sha === old.sha) return cur; // already like that
+    return this.writeFile(path, old.content, { binary: !!old.binary, summary: `restored v${version}` });
+  }
+
   async deleteFile(path: string, opts: { baseVersion?: number; summary?: string } = {}) {
     path = normalizePath(path);
     const meta = this.store.deleteFile(this.room, path, this.me, opts.baseVersion);

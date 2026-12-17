@@ -1,0 +1,13 @@
+import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);
+var MEMORY_PATH="PROJECT_MEMORY.md";var MAX_MEMORY_BYTES=32*1024;var MEMORY_SECTIONS=[{title:"Overview",hint:"What the project is, who it's for, the stack, how to run it."},{title:"Decisions",hint:"Important decisions and the reasons behind them."},{title:"Current state",hint:"What works, what's in progress and who is on it."},{title:"Next steps",hint:"What should happen next, in order."},{title:"Conventions",hint:"Code style, structure, naming, rules everyone should follow."},{title:"Open questions",hint:"Unresolved questions and known problems."}];var HEADER="# Project memory\n\n> Shared memory for everyone's AI in this room. Read it before you start; update it when something\n> important is decided or finished. Keep it short and current: replace outdated text instead of piling up.\n";var MEMORY_TEMPLATE=HEADER+MEMORY_SECTIONS.map(s=>`
+## ${s.title}
+
+_${s.hint}_
+`).join("");var HINT_LINES=new Set(MEMORY_SECTIONS.map(s=>`_${s.hint}_`));var isPlaceholder=line=>HINT_LINES.has(line.trim())||/^_Last updated by .*_$/.test(line.trim());function parse(md){const lines=md.replace(/\r\n/g,"\n").split("\n");const doc={preamble:"",sections:[]};const pre=[];let cur=null;const flush=()=>cur&&doc.sections.push({title:cur.title,body:cur.lines.join("\n").trim()});for(const line of lines){const m=line.match(/^##\s+(.+?)\s*$/);if(m){flush();cur={title:m[1],lines:[]}}else if(cur)cur.lines.push(line);else pre.push(line)}flush();doc.preamble=pre.join("\n").trimEnd();return doc}function render(doc){return doc.preamble+"\n"+doc.sections.map(s=>`
+## ${s.title}
+
+${s.body?s.body+"\n":""}`).join("")}function memoryIsEmpty(md){return parse(md).sections.every(s=>s.body.split("\n").every(l=>!l.trim()||isPlaceholder(l)))}function applyMemoryUpdate(md,u,author,now=new Date){const doc=parse(md??MEMORY_TEMPLATE);const title=u.section.replace(/^#+\s*/,"").trim();if(!title)throw new Error("section name is required");const text=u.text.trim();if(!text&&u.mode==="append")throw new Error("nothing to add");const date=now.toISOString().slice(0,10);let sec=doc.sections.find(s=>s.title.toLowerCase()===title.toLowerCase());if(!sec){sec={title,body:""};doc.sections.push(sec)}if(u.mode==="replace"){sec.body=text?`${text}
+
+_Last updated by ${author}, ${date}_`:""}else{const kept=sec.body.split("\n").filter(l=>!isPlaceholder(l)).join("\n").trim();const[first,...rest]=text.split("\n");const bullet=`- ${first.replace(/^[-*]\s+/,"")}${rest.map(l=>`
+  ${l}`).join("")} \u2014 ${author}, ${date}`;sec.body=kept?`${kept}
+${bullet}`:bullet}return render(doc)}export{MEMORY_PATH,MAX_MEMORY_BYTES,MEMORY_SECTIONS,MEMORY_TEMPLATE,memoryIsEmpty,applyMemoryUpdate};

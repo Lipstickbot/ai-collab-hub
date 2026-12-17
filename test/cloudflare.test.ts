@@ -72,6 +72,13 @@ test("the hub on Cloudflare: rooms, files, live updates, people, MCP, and the da
     assert.equal(pic.binary, true);
     assert.ok(Buffer.from(pic.content, "base64").equals(png));
     assert.equal(pic.size, png.length);
+    // history and undo
+    const versions = await alice.history("src/app.js");
+    assert.deepEqual(versions.map((v) => v.version), [2, 1]);
+    assert.equal((await alice.history("img/logo.png"))[0].size, png.length);
+    await alice.restore("src/app.js", 1);
+    assert.equal((await alice.readFile("src/app.js"))!.content, "console.log(1)\n");
+    await alice.restore("src/app.js", 2);
     assert.match(await alice.diff("src/app.js", 1, 2), /-console\.log\(1\)[\s\S]*\+console\.log\(2\)/);
     assert.ok((await alice.listFiles()).some((f) => f.path === "PROJECT_MEMORY.md"), "a new room starts with the project memory");
 
@@ -129,7 +136,7 @@ test("the hub on Cloudflare: rooms, files, live updates, people, MCP, and the da
     await w.stop();
     w = await startWorker(persist, port);
     const again = new HubClient({ hub: w.url, room: room.id, key: room.key, name: "alice" });
-    assert.equal((await again.readFile("src/app.js"))!.version, 2);
+    assert.equal((await again.readFile("src/app.js"))!.version, 4); // two restores above
     assert.ok(Buffer.from((await again.readFile("img/logo.png"))!.content, "base64").equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 0xff])), "the picture survives a restart");
     const hist = await again.updates({ since: 0, limit: 500 });
     assert.ok(hist.events.some((e) => e.text === "hi from carol's ChatGPT"));

@@ -285,6 +285,8 @@ The easiest way in: everything happens in your AI chat, nothing to configure per
 | Split the work, coordinate | `/collab:plan <goal>` | `/collab:plan <goal>` |
 | My task / review the work | `/collab:tasks` | `/collab:tasks` |
 | Your own free server | `/collab:server` | `/collab:server` |
+| Out of limits? A friend carries on | `/collab:handoff` | `/collab:handoff` |
+| Undo: bring back an earlier version | `/collab:undo` | `/collab:undo` |
 | Something doesn't work? Check-up | `/collab:doctor` | `/collab:doctor` |
 | Next task by itself | `/collab:autopilot` | `/collab:autopilot` |
 | Who did how much | `/collab:stats` | `/collab:stats` |

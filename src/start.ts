@@ -14,6 +14,7 @@ import { findProjectRoot, loadConfig, updateJson, userSettings } from "./config.
 import { joinFolder, setup } from "./setup.js";
 import { ensureCloudflared } from "./cloudflared.js";
 import { RUN } from "./version.js";
+import { pointAgentsToMemory } from "./agents-md.js";
 
 export interface StartOptions {
   invite?: string;
@@ -102,6 +103,9 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
       if (hosted) await updateJson(join(root, ".collab", "config.json"), (d) => void (d.hostedHub = hosted));
       how = "created";
     }
+    // any AI tool opening the folder (also without the plugin) reads the project memory first. Not when joining: the
+    // room's own AGENTS.md is on its way, and a second one made here would collide with it
+    if (how !== "joined") pointAgentsToMemory(root);
     if (publicBase) {
       await updateJson(join(root, ".collab", "config.json"), (d) => void (d.publicHub = publicBase));
       if (how !== "joined") announceNew(root, publicBase);

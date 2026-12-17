@@ -274,6 +274,12 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
           throw e;
         }
       }
+      case "GET /history":
+        return json(200, await api.history(q.get("path") ?? "", num("limit")));
+      case "POST /restore": {
+        const b = await readJson(req);
+        return json(200, await api.restore(b?.path ?? "", Number(b?.version)));
+      }
       case "DELETE /file":
         try {
           return json(200, await api.deleteFile(q.get("path") ?? "", { baseVersion: num("baseVersion"), summary: q.get("summary") ?? undefined }));

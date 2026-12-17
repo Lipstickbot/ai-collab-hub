@@ -1,6 +1,6 @@
 // Persistent storage for the hub, built on Node's built-in SQLite (node >= 22.13).
 import { randomBytes } from "node:crypto";
-import { ConflictError, sha256, type Task } from "../api.js";
+import { ConflictError, sha256, type FileVersion, type Task } from "../api.js";
 import { newRoomKeys } from "../rendezvous.js";
 
 export { ConflictError, sha256 };
@@ -553,6 +553,31 @@ export class Store {
       .prepare("INSERT INTO file_versions (room, path, version, content, author, ts, binary) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .run(room, path, version, content, author, now, binary ? 1 : 0);
     return { path, version, sha, size, updatedBy: author, updatedAt: now, ...(binary ? { binary: true } : {}) };
+  }
+
+  /** Saved versions of a file, newest first, with the summary its change had in the room's news. */
+  fileHistory(room: string, path: string, limit = 50): FileVersion[] {
+    const rows = this.db
+      .prepare(
+        `SELECT version, author, ts, binary, content IS NULL AS gone, length(CAST(content AS BLOB)) AS n, substr(content, -2) AS tail
+         FROM file_versions WHERE room = ? AND path = ? ORDER BY version DESC LIMIT ?`,
+      )
+      .all(room, path, limit) as any[];
+    if (!rows.length) return [];
+    const said = new Map<number, string | null>();
+    for (const e of this.db
+      .prepare("SELECT version, text FROM events WHERE room = ? AND path = ? AND type IN ('file_put', 'file_delete') AND version >= ?")
+      .all(room, path, Number(rows[rows.length - 1].version)) as any[]) said.set(Number(e.version), e.text ?? null);
+    return rows.map((r) => {
+      const n = Number(r.n ?? 0);
+      return {
+        version: Number(r.version), author: r.author, ts: r.ts, deleted: !!r.gone,
+        // a binary file's content is base64: four characters for three bytes, less the "=" padding at the end
+        size: r.binary ? (n * 3) / 4 - (String(r.tail ?? "").match(/=/g)?.length ?? 0) : n,
+        ...(r.binary ? { binary: true } : {}),
+        summary: said.get(Number(r.version)) ?? null,
+      };
+    });
   }
 
   deleteFile(room: string, path: string, author: string, baseVersion?: number): FileMeta | null {

@@ -2,7 +2,7 @@
 import { redactSecrets } from "./redact.js";
 import { findRoomAgain } from "./rendezvous.js";
 import { robustFetch } from "./net.js";
-import { ConflictError, HubError, type ChatEntry, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI } from "./api.js";
+import { ConflictError, HubError, type ChatEntry, type FileVersion, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI } from "./api.js";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
 
 export interface Connection {
@@ -197,6 +197,14 @@ export class HubClient implements RoomApi {
       }
       throw e;
     }
+  }
+
+  history(path: string, limit?: number): Promise<FileVersion[]> {
+    return this.req("GET", "/history", { path, limit });
+  }
+
+  restore(path: string, version: number): Promise<FileMeta> {
+    return this.req("POST", "/restore", {}, { path, version });
   }
 
   deleteFile(path: string, opts: { baseVersion?: number; summary?: string } = {}): Promise<FileMeta | null> {

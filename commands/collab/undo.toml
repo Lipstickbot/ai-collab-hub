@@ -1,0 +1,10 @@
+description = "Bring back an earlier version of a file, or see who changed what"
+prompt = """
+1. Call `collab_history` with the file's path (no path: the project memory). Show the user the recent versions in
+   a few short lines (who, when, what changed) in their language.
+2. If they want an earlier state back and it's clear which one (the one before the change that broke it, or the one
+   before it was deleted), call `collab_restore` with that version; if not clear, ask which one. To see what a
+   version changed, use `collab_diff`.
+3. Tell them it's back (and that this can be undone the same way), and tell the team with `collab_send` in one line:
+   what was restored and why.
+"""
