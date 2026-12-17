@@ -106,6 +106,23 @@ export function isBinary(buf: Uint8Array): boolean {
   }
 }
 
+export interface BatchWrite {
+  path: string;
+  content: string;
+  baseVersion?: number;
+  binary?: boolean;
+  summary?: string;
+}
+/** ok: saved; conflict: someone saved first (current = theirs); error: refused (status as HTTP: 413, 422...). */
+export type BatchWriteResult =
+  | { path: string; ok: FileMeta }
+  | { path: string; conflict: FileMeta | null }
+  | { path: string; error: string; status: number };
+
+/** One request carries at most this much file content (the hub reads requests up to 2 MB). */
+export const BATCH_BYTES = 1_500_000;
+export const BATCH_FILES = 200;
+
 /** One saved version of a file (see RoomApi.history). */
 export interface FileVersion {
   version: number;
@@ -200,6 +217,13 @@ export interface RoomApi {
    */
   writeFile(path: string, content: string, opts?: { baseVersion?: number; summary?: string; binary?: boolean }): Promise<FileMeta>;
   deleteFile(path: string, opts?: { baseVersion?: number; summary?: string }): Promise<FileMeta | null>;
+  /**
+   * Many files in one go (a first sync of a whole project): binary ones too. A file left out to keep the answer small
+   * comes back as { path, later: true }: read it on its own. Optional: hubs before 0.19 don't have it.
+   */
+  readFiles?(paths: string[]): Promise<(FileRecord | { path: string; later: true } | { path: string; missing: true })[]>;
+  /** Many writes in one go, each with its own outcome (as writeFile would have ended). Optional like readFiles. */
+  writeFiles?(files: BatchWrite[]): Promise<BatchWriteResult[]>;
   diff(path: string, fromVersion: number, toVersion?: number): Promise<string>;
   /** A file's saved versions, newest first: who, when, what (the change's summary). */
   history(path: string, limit?: number): Promise<FileVersion[]>;

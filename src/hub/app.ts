@@ -274,6 +274,10 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
           throw e;
         }
       }
+      case "POST /files/read":
+        return json(200, await api.readFiles!((await readJson(req))?.paths));
+      case "POST /files/write":
+        return json(200, await api.writeFiles!((await readJson(req))?.files));
       case "GET /history":
         return json(200, await api.history(q.get("path") ?? "", num("limit")));
       case "POST /restore": {

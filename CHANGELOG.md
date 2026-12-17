@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.19.0 — 2026-12-17
+
+**A whole project in seconds, not minutes.**
+- Files now travel in batches instead of one request each. Over a slow link (a tunnel, a far-away server, ~150 ms a
+  request), sharing a project of 1,000 files takes about 2.5 s instead of 2.5 minutes, and a friend joining gets it
+  in about 2 s instead of 2.5 minutes.
+- When someone's AI changes many files at once (a big edit, switching a git branch), they go out together and
+  arrive together: 200 files reach a teammate in about 2 s instead of 30 s.
+- Each file still ends exactly as it would on its own: a file with a secret is held back, a clash keeps both
+  versions. With a server from before 0.19 everything works as before, one file at a time.
+
 ## 0.18.0 — 2026-12-17
 
 **Hand work to a friend, undo anything, add files from the room's page.**

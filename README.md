@@ -184,7 +184,7 @@ for a team where **everyone keeps their own AI**:
 - **Rooms**: one per project. A secret invite link lets people in.
 - **Live folder sync** (no git needed): edits by you or your AI are uploaded instantly, and teammates'
   edits are written to your disk: text, pictures, fonts, PDFs (up to 1 MiB each). `.gitignore` is respected; `.env`, keys
-  and `node_modules` are never synced.
+  and `node_modules` are never synced. Files travel in batches: a project of 1,000 files is shared in seconds.
 - **Shared timeline**: messages and file changes with diffs, readable by every AI through the
   `collab_updates` tool. In Claude Code a hook adds them to the context **automatically on every prompt**.
 - **No lost work**: every file has a version, and writes say which version they started from. If two

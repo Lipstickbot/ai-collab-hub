@@ -72,6 +72,12 @@ test("the hub on Cloudflare: rooms, files, live updates, people, MCP, and the da
     assert.equal(pic.binary, true);
     assert.ok(Buffer.from(pic.content, "base64").equals(png));
     assert.equal(pic.size, png.length);
+    // many files in one request (a first sync)
+    const many = await alice.writeFiles(Array.from({ length: 50 }, (_, i) => ({ path: `many/f${i}.txt`, content: `${i}\n` })));
+    assert.ok(many.every((r) => "ok" in r));
+    const back = await alice.readFiles(["many/f0.txt", "many/f49.txt", "img/logo.png"]);
+    assert.equal((back[1] as any).content, "49\n");
+    assert.equal((back[2] as any).binary, true);
     // history and undo
     const versions = await alice.history("src/app.js");
     assert.deepEqual(versions.map((v) => v.version), [2, 1]);

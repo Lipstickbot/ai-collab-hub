@@ -1,6 +1,6 @@
 // In-process implementation of RoomApi on top of the Store, plus long-poll wakeups.
 import { EventEmitter } from "node:events";
-import { ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult } from "../api.js";
+import { BATCH_FILES, ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type BatchWrite, type BatchWriteResult, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult } from "../api.js";
 import { unifiedDiff, diffStats } from "../diff.js";
 import { findSecretsInFile, redactSecrets } from "../redact.js";
 import { MAX_MEMORY_BYTES, MEMORY_PATH, MEMORY_TEMPLATE, applyMemoryUpdate, memoryIsEmpty } from "../memory.js";
@@ -212,6 +212,37 @@ class LocalRoomApi implements RoomApi {
       this.event({ type: "file_put", path, version: meta.version, text: opts.summary ? `${opts.summary} (${stats})` : stats });
     }
     return meta;
+  }
+
+  async readFiles(paths: string[]) {
+    if (!Array.isArray(paths) || paths.length > BATCH_FILES) throw new HubError(400, `paths: a list of at most ${BATCH_FILES}`);
+    // answers stay a few MB (a server's memory, a slow link): what doesn't fit is read on its own afterwards
+    let budget = 4_000_000;
+    return paths.map((p) => {
+      const path = normalizePath(String(p));
+      const meta = this.store.fileMeta(this.room, path);
+      if (!meta || meta.deleted) return { path, missing: true as const };
+      if (budget <= 0) return { path, later: true as const };
+      const f = this.store.getFile(this.room, path)!;
+      budget -= f.content.length;
+      return f;
+    });
+  }
+
+  async writeFiles(files: BatchWrite[]): Promise<BatchWriteResult[]> {
+    if (!Array.isArray(files) || files.length > BATCH_FILES) throw new HubError(400, `files: a list of at most ${BATCH_FILES}`);
+    const out: BatchWriteResult[] = [];
+    for (const f of files) {
+      const path = String(f?.path ?? "");
+      try {
+        out.push({ path, ok: await this.writeFile(path, f.content, { baseVersion: f.baseVersion, summary: f.summary, binary: !!f.binary }) });
+      } catch (e) {
+        if (e instanceof ConflictError) out.push({ path, conflict: e.current });
+        else if (e instanceof HubError) out.push({ path, error: e.message, status: e.status });
+        else throw e;
+      }
+    }
+    return out;
   }
 
   async history(path: string, limit?: number) {

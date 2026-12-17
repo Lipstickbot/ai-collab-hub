@@ -10,7 +10,7 @@ import { watch, type FSWatcher } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type { HubEvent, RoomApi } from "./api.js";
-import { ConflictError, HubError, MAX_FILE_BYTES, isBinary, sha256 } from "./api.js";
+import { BATCH_BYTES, BATCH_FILES, ConflictError, HubError, MAX_FILE_BYTES, isBinary, sha256, type BatchWriteResult, type FileRecord } from "./api.js";
 import { findSecretsInFile } from "./redact.js";
 import { Ignore } from "./ignore.js";
 import { merge3 } from "./merge.js";
@@ -65,6 +65,9 @@ export class FolderSync {
   private retry = new Set<string>();
   /** Size and time of change of each file when it was last found in step with the room: unchanged ones aren't re-read. */
   private stamps = new Map<string, string>();
+  /** Local changes waiting to be sent (see the watcher). */
+  private pending = new Set<string>();
+  private flushQueued = false;
   private blocked = new Map<string, string>(); // path -> sha of the version held back because of a secret
   /** The room's server is too old to keep binary files (said once). */
   private oldHub = false;
@@ -102,7 +105,17 @@ export class FolderSync {
       clearTimeout(this.timers.get(rel));
       this.timers.set(rel, setTimeout(() => {
         this.timers.delete(rel);
-        this.serial(() => this.onLocalChange(rel));
+        // files that settle while earlier work is still going are sent together
+        this.pending.add(rel);
+        if (!this.flushQueued) {
+          this.flushQueued = true;
+          this.serial(() => {
+            this.flushQueued = false;
+            const rels = [...this.pending];
+            this.pending.clear();
+            return this.onLocalChanges(rels);
+          });
+        }
       }, this.opts.debounceMs ?? 250));
       });
       // e.g. the folder was moved, or too many files to watch: the rescan below still catches every change
@@ -223,7 +236,9 @@ export class FolderSync {
   }
 
   private async download(rel: string, local: { sha: string } | null, depth = 0) {
-    const f = await this.api.readFile(rel);
+    const pre = this.fetched.get(rel);
+    this.fetched.delete(rel);
+    const f = pre ?? (await this.api.readFile(rel));
     if (!f) return;
     const known = this.state.files[rel];
     if (local && local.sha !== f.sha && (!known || local.sha !== known.sha)) {
@@ -307,6 +322,10 @@ export class FolderSync {
     const localPaths = new Set(await this.walk());
     const all = new Set([...remote.keys(), ...localPaths, ...Object.keys(this.state.files)]);
 
+    // first decide what each file needs, then move them in batches: a whole project in a few requests, not one each
+    const downloads: [string, Local | null][] = [];
+    const uploads: [string, Local][] = [];
+    const removes: string[] = [];
     for (const rel of all) {
       if (this.ignore.ignores(rel)) continue;
       const r = remote.get(rel);
@@ -316,16 +335,16 @@ export class FolderSync {
 
       if (r && !r.deleted) {
         if (!local) {
-          if (known && known.version === r.version) await this.removeRemote(rel); // deleted here while offline
-          else await this.download(rel, null);
+          if (known && known.version === r.version) removes.push(rel); // deleted here while offline
+          else downloads.push([rel, null]);
         } else if (local.sha === r.sha) {
           this.state.files[rel] = { version: r.version, sha: r.sha };
         } else if (known && local.sha === known.sha) {
-          await this.download(rel, local); // only the room changed
+          downloads.push([rel, local]); // only the room changed
         } else if (known && known.version === r.version) {
-          await this.upload(rel, local); // only we changed
+          uploads.push([rel, local]); // only we changed
         } else {
-          await this.download(rel, local); // both changed (or first sync with different content)
+          downloads.push([rel, local]); // both changed (or first sync with different content)
         }
       } else {
         // not in the room, or deleted there
@@ -336,14 +355,75 @@ export class FolderSync {
             this.log(`✕ ${rel} (deleted in room)`);
           } else {
             delete this.state.files[rel];
-            await this.upload(rel, local);
+            uploads.push([rel, local]);
           }
         } else {
           delete this.state.files[rel];
         }
       }
     }
+    for (const rel of removes) await this.removeRemote(rel);
+    await this.prefetch(downloads.map(([rel]) => rel));
+    for (const [rel, local] of downloads) await this.download(rel, local);
+    await this.uploadMany(uploads);
     await this.save();
+  }
+
+  /** Files read in batches ahead of download() (start-up), each used once. */
+  private fetched = new Map<string, FileRecord>();
+
+  private async prefetch(paths: string[]) {
+    if (!this.api.readFiles || paths.length < 2) return;
+    for (let i = 0; i < paths.length; i += BATCH_FILES) {
+      try {
+        for (const f of await this.api.readFiles(paths.slice(i, i + BATCH_FILES))) if ("content" in f) this.fetched.set(f.path, f);
+      } catch {
+        return; // an older hub, or it didn't answer: download() reads each file on its own
+      }
+    }
+  }
+
+  /** Upload many files with as few requests as the hub allows (one by one with a hub before 0.19). */
+  private async uploadMany(list: [string, Local][]) {
+    const ready: [string, Local][] = [];
+    for (const [rel, local] of list) {
+      const found = local.binary ? [] : findSecretsInFile(local.content, this.opts.secrets);
+      if (found.length) await this.upload(rel, local); // says why it isn't shared
+      else ready.push([rel, local]);
+    }
+    // bytes on the wire (a Cyrillic letter is two): what the hub's limit on a request counts
+    const size = (l: Local) => (l.binary ? l.content.length : Buffer.byteLength(l.content));
+    let i = 0;
+    while (i < ready.length) {
+      if (!this.api.writeFiles || ready.length - i < 2) break;
+      if (size(ready[i][1]) > BATCH_BYTES) {
+        await this.upload(ready[i][0], ready[i][1]); // a big file goes on its own
+        i++;
+        continue;
+      }
+      const chunk: [string, Local][] = [];
+      let bytes = 0;
+      while (i < ready.length && chunk.length < BATCH_FILES && bytes + size(ready[i][1]) <= BATCH_BYTES) {
+        bytes += size(ready[i][1]);
+        chunk.push(ready[i++]);
+      }
+      let results: BatchWriteResult[];
+      try {
+        results = await this.api.writeFiles(chunk.map(([rel, l]) => ({ path: rel, content: l.content, baseVersion: this.state.files[rel]?.version ?? 0, ...(l.binary ? { binary: true } : {}) })));
+      } catch {
+        i -= chunk.length; // an older hub: the rest one by one
+        break;
+      }
+      for (const [k, res] of results.entries()) {
+        const [rel, local] = chunk[k];
+        if ("ok" in res) {
+          this.blocked.delete(rel);
+          this.state.files[rel] = { version: res.ok.version, sha: res.ok.sha };
+          this.log(`↑ ${rel} v${res.ok.version}`);
+        } else await this.upload(rel, local); // a conflict, a refusal...: handled as for one file
+      }
+    }
+    for (; i < ready.length; i++) await this.upload(ready[i][0], ready[i][1]);
   }
 
   /** Periodic safety net: catch local changes the watcher missed. */
@@ -359,11 +439,16 @@ export class FolderSync {
       }
     }
     const localPaths = new Set(await this.walk());
+    const touched = new Map<string, string>();
     for (const rel of localPaths) {
       const st = await stat(this.abs(rel)).catch(() => null);
       const stamp = st ? `${st.mtimeMs}:${st.size}` : "";
       if (stamp && this.stamps.get(rel) === stamp) continue; // not touched since it was last in step
-      if (await this.onLocalChange(rel, false)) this.stamps.set(rel, stamp);
+      touched.set(rel, stamp);
+    }
+    const settled = await this.onLocalChanges([...touched.keys()], false);
+    for (const [rel, stamp] of touched) {
+      if (settled.has(rel)) this.stamps.set(rel, stamp);
       else this.stamps.delete(rel);
     }
     for (const rel of Object.keys(this.state.files)) {
@@ -385,19 +470,29 @@ export class FolderSync {
     }
   }
 
-  /** Returns whether the file is now settled: in step with the room, or deliberately left out (too large, a secret...). */
-  private async onLocalChange(rel: string, persist = true): Promise<boolean> {
-    if (this.stopped || rel.endsWith(".collab-tmp")) return false;
-    let settled = true;
-    if (!(await this.exists(rel))) {
-      this.stamps.delete(rel);
-      if (this.state.files[rel]) await this.removeRemote(rel);
-    } else {
-      const local = await this.readLocal(rel);
-      if (local && local.sha !== this.state.files[rel]?.sha) {
-        await this.upload(rel, local);
-        settled = this.state.files[rel]?.sha === local.sha || this.blocked.get(rel) === local.sha;
+  /**
+   * Send local changes (many at once in as few requests as possible). Returns the files now settled: in step with the
+   * room, or deliberately left out (too large, a secret...).
+   */
+  private async onLocalChanges(rels: string[], persist = true): Promise<Set<string>> {
+    const settled = new Set<string>();
+    if (this.stopped) return settled;
+    const changed: [string, Local][] = [];
+    for (const rel of rels) {
+      if (rel.endsWith(".collab-tmp")) continue;
+      if (!(await this.exists(rel))) {
+        this.stamps.delete(rel);
+        if (this.state.files[rel]) await this.removeRemote(rel);
+        settled.add(rel);
+        continue;
       }
+      const local = await this.readLocal(rel);
+      if (local && local.sha !== this.state.files[rel]?.sha) changed.push([rel, local]);
+      else settled.add(rel);
+    }
+    await this.uploadMany(changed);
+    for (const [rel, local] of changed) {
+      if (this.state.files[rel]?.sha === local.sha || this.blocked.get(rel) === local.sha) settled.add(rel);
     }
     if (persist) await this.save();
     return settled;
@@ -409,6 +504,9 @@ export class FolderSync {
     while (!this.stopped) {
       try {
         const r = await this.api.updates({ since: this.state.cursor, includeOwn: true, wait: 25 }, this.abort.signal);
+        // a teammate saved many files at once (switched a branch, a big change by their AI): fetch them in one go
+        const puts = [...new Set(r.events.filter((e) => e.type === "file_put" && e.path && (this.state.files[e.path]?.version ?? 0) < (e.version ?? 0)).map((e) => e.path!))];
+        if (puts.length > 1) await this.serial(() => this.prefetch(puts.filter((p) => !this.ignore.ignores(p))));
         for (const e of r.events) {
           const ok = await this.serial(() => this.onRemoteEvent(e).then(() => true));
           // couldn't apply it (the file is locked, the room didn't answer): try that file again on the next rescan

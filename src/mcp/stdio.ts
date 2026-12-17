@@ -92,6 +92,8 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
     deleteFile: (p: string, o?) => need().deleteFile(p, o),
     diff: (p: string, a: number, b?: number) => need().diff(p, a, b),
     history: (p: string, n?: number) => need().history(p, n),
+    readFiles: (p: string[]) => need().readFiles(p),
+    writeFiles: (f) => need().writeFiles(f),
     restore: (p: string, v: number) => need().restore(p, v),
     logChat: (e: ChatEntry[]) => need().logChat(e),
     chatHistory: (o?) => need().chatHistory(o),

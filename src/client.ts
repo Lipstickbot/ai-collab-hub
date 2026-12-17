@@ -2,7 +2,7 @@
 import { redactSecrets } from "./redact.js";
 import { findRoomAgain } from "./rendezvous.js";
 import { robustFetch } from "./net.js";
-import { ConflictError, HubError, type ChatEntry, type FileVersion, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI } from "./api.js";
+import { ConflictError, HubError, type BatchWrite, type BatchWriteResult, type ChatEntry, type FileVersion, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI } from "./api.js";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
 
 export interface Connection {
@@ -195,6 +195,29 @@ export class HubClient implements RoomApi {
       if (e instanceof HubError && e.status === 404 && /^not found/.test(e.message)) {
         throw new HubError(426, "the room's server is an older version that can't share pictures and other binary files yet (it updates itself, or see /collab:doctor)");
       }
+      throw e;
+    }
+  }
+
+  /** null: the hub is older than 0.19 and has no such address (then one request per file, as before). */
+  private batch = true;
+
+  async readFiles(paths: string[]): Promise<any[]> {
+    if (!this.batch) throw new HubError(426, "no batch reads on this hub");
+    try {
+      return await this.req("POST", "/files/read", {}, { paths });
+    } catch (e) {
+      if (e instanceof HubError && e.status === 404 && /^not found/.test(e.message)) this.batch = false;
+      throw e;
+    }
+  }
+
+  async writeFiles(files: BatchWrite[]): Promise<BatchWriteResult[]> {
+    if (!this.batch) throw new HubError(426, "no batch writes on this hub");
+    try {
+      return await this.req("POST", "/files/write", {}, { files });
+    } catch (e) {
+      if (e instanceof HubError && e.status === 404 && /^not found/.test(e.message)) this.batch = false;
       throw e;
     }
   }
