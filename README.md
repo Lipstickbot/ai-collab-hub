@@ -112,6 +112,7 @@ cd friends-folder && npx -y github:Lipstickbot/ai-collab-hub start '<link>'  # y
 ```
 
 ChatGPT and claude.ai can also join without anything installed (`/collab:connect`); to share their chat, and for Gemini in the browser, add the [browser extension](extension/README.md).
+No connectors in your plan, or a phone? Open the room's page, tab **Any AI chat**: copy the whole project into any AI chat, then paste the AI's answer back and the files it wrote are saved to the project.
 The Claude Code plugin needs nothing else: if Node.js isn't on your computer, it downloads the official build once.
 The terminal commands, the Gemini CLI extension and self-hosting need Node.js 22.13 or newer.
 

@@ -3,7 +3,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { HubError } from "../api.js";
-import { registerCollabTools, serverInstructions } from "../mcp/tools.js";
+import { projectBriefing, registerCollabTools, serverInstructions } from "../mcp/tools.js";
 import { joinPage } from "./page.js";
 import { MEMORY_PATH, MEMORY_TEMPLATE } from "../memory.js";
 import { RoomService } from "./service.js";
@@ -315,6 +315,9 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
           }),
         );
       }
+      case "GET /briefing":
+        // everything about the project in one text, for an AI that can't connect (pasted into any chat, see the page)
+        return json(200, { text: await projectBriefing(api) });
       case "GET /tasks":
         return json(200, await api.tasks());
       case "POST /tasks": {

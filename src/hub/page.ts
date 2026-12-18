@@ -16,6 +16,7 @@ export function joinPage(room: string, baseUrl: string): string {
   .brand a { color: inherit; text-decoration: none; }
   body { font: 15px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 980px; margin: 1.5rem auto; padding: 0 1rem; }
   code, pre { font: 13px ui-monospace, monospace; }
+  textarea { width: 100%; box-sizing: border-box; font: 14px ui-monospace, monospace; padding: .5rem; border-radius: 10px; border: 1px solid var(--b); background: var(--soft); color: inherit; }
   img.pic { max-width: 100%; max-height: 60vh; border-radius: 6px; background: repeating-conic-gradient(#8882 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
   pre { background: var(--soft); border: 1px solid var(--b); border-radius: 10px; padding: .75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
   h1 { font-size: 1.45rem; margin: 0; letter-spacing: -.02em; } h2 { margin-top: 1.5rem; font-size: 1.05rem; }
@@ -72,8 +73,20 @@ export function joinPage(room: string, baseUrl: string): string {
   <button role="tab" data-tab="files">Files</button>
   <button role="tab" data-tab="tasks">Tasks</button>
   <button role="tab" data-tab="team">Team</button>
+  <button role="tab" data-tab="aichat">Any AI chat</button>
   <button role="tab" data-tab="connect">Connect your AI</button>
 </nav>
+
+<section class="panel" id="aichat" hidden>
+  <p class="muted">For an AI that can't connect to the room: ChatGPT (also free), Gemini, DeepSeek, any chat, on a phone too.</p>
+  <h2>1. Give your AI the project</h2>
+  <p><button class="act" id="copyAll">Copy the project for your AI</button> <span class="muted" id="copyMsg"></span></p>
+  <p class="muted">Paste it into a new chat, then ask what you need. To work on a file, open it in Files and press "Copy for AI".</p>
+  <h2>2. Bring the answer back to the team</h2>
+  <textarea id="answer" rows="8" placeholder="Paste your AI's answer here"></textarea>
+  <p><button class="act" id="sendAnswer">Save to the room</button> <span class="muted" id="answerMsg"></span></p>
+  <p class="muted">Files in the answer (the AI writes them as "### FILE: path" and the full content) are saved to the project; the answer appears in Conversations.</p>
+</section>
 
 <section class="panel" id="tasks" hidden>
   <p id="tasksHead" class="muted"></p>
@@ -119,7 +132,7 @@ export function joinPage(room: string, baseUrl: string): string {
     <input type="file" id="pick" multiple hidden> <span class="muted" id="fileCount"></span></p>
   <p class="muted" id="upMsg">Drop files here to share them with the team (up to 1 MB each). Click a file to see it, its history, and to bring back an earlier version.</p>
   <table><thead><tr><th>File</th><th>Version</th><th>Last change</th></tr></thead><tbody id="fileList"></tbody></table>
-  <h2 id="viewName" hidden></h2><pre id="view" hidden></pre><div id="hist" hidden></div>
+  <h2 id="viewName" hidden></h2><p id="viewActs" hidden><button class="act small" id="copyFile">Copy for AI</button> <span class="muted" id="copyFileMsg"></span></p><pre id="view" hidden></pre><div id="hist" hidden></div>
 </section>
 
 <section class="panel" id="connect" hidden>
@@ -144,6 +157,18 @@ const key = location.hash.slice(1);
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const when = (ts) => ts.replace("T", " ").slice(0, 16);
+
+// Russian when the browser is (the rest stays in English)
+const RU = {"Activity": "Лента", "Conversations": "Переписка", "Project memory": "Память проекта", "Files": "Файлы", "Tasks": "Задачи", "Team": "Команда", "Any AI chat": "Любой ИИ-чат", "Connect your AI": "Подключить ИИ", "For an AI that can't connect to the room: ChatGPT (also free), Gemini, DeepSeek, any chat, on a phone too.": "Для ИИ, который не подключается к комнате: ChatGPT (и бесплатный), Gemini, DeepSeek, любой чат, и на телефоне тоже.", "1. Give your AI the project": "1. Дайте ИИ проект", "Copy the project for your AI": "Скопировать проект для ИИ", "Paste it into a new chat, then ask what you need. To work on a file, open it in Files and press \\"Copy for AI\\".": "Вставьте в новый чат и попросите, что нужно. Чтобы работать с файлом, откройте его во вкладке «Файлы» и нажмите «Копировать для ИИ».", "2. Bring the answer back to the team": "2. Верните ответ команде", "Paste your AI's answer here": "Вставьте сюда ответ ИИ", "Save to the room": "Сохранить в комнату", "Files in the answer (the AI writes them as \\"### FILE: path\\" and the full content) are saved to the project; the answer appears in Conversations.": "Файлы из ответа (ИИ пишет их как «### FILE: путь» и полный текст) сохраняются в проект, а сам ответ появляется в «Переписке».", "Copy for AI": "Копировать для ИИ", "Here is the file": "Вот файл", "from our shared project": "из нашего общего проекта", "If you change it, give me the whole new file, starting with the line": "Если меняешь его, дай весь новый файл целиком, начиная со строки", "Copied. Paste it into your AI chat.": "Скопировано. Вставьте в чат с ИИ.", "Getting the project…": "Собираю проект…", "You are helping": "Ты помогаешь", "with a shared project. Other people work on it too, each with their own AI. Below is everything about it, from the team's room. Read it, then help me. Answer in my language.": "с общим проектом. Над ним работают и другие люди, каждый со своим ИИ. Ниже всё о проекте из комнаты команды. Прочитай и помоги мне. Отвечай на русском.", "When you create or change a file, write the WHOLE file like this, so it can be saved to the project:": "Когда создаёшь или меняешь файл, пиши его ЦЕЛИКОМ вот так, чтобы его можно было сохранить в проект:", "(the full content)": "(весь текст файла)", "from an AI chat": "из чата с ИИ", "Saved files:": "Сохранены файлы:", "The answer is in Conversations.": "Ответ сохранён в «Переписке».", "Not saved:": "Не сохранено:", "Download the project (.zip)": "Скачать проект (.zip)", "Add files": "Добавить файлы", "Drop files here to share them with the team (up to 1 MB each). Click a file to see it, its history, and to bring back an earlier version.": "Перетащите сюда файлы, чтобы поделиться с командой (до 1 МБ каждый). Нажмите на файл, чтобы открыть его, посмотреть историю и вернуть прежнюю версию.", "File": "Файл", "Version": "Версия", "Last change": "Последнее изменение", "History": "История", "Bring back": "Вернуть", "Send": "Отправить", "message to the room": "сообщение команде", "your name": "ваше имя", "Contribution": "Вклад", "People": "Люди", "Team link": "Ссылка для команды", "Copy": "Копировать", "What each person asked their AI and what it answered, in order, like a notebook.": "Что каждый спрашивал у своего ИИ и что тот отвечал, по порядку, как в тетради.", "Your name (the team sees who added what):": "Ваше имя (команда видит, кто что добавил):", "History: who wrote what, and bring back an earlier version": "История: кто что записал, и возврат прежней версии"};
+const isRu = /^ru(-|$)/i.test(navigator.language || "");
+const tr = (t) => (isRu && RU[t]) || t;
+if (isRu) {
+  document.documentElement.lang = "ru";
+  for (const e of document.querySelectorAll("button, h2, h3, th, p, span, a")) {
+    if (e.children.length === 0 && RU[e.textContent.trim()]) e.textContent = RU[e.textContent.trim()];
+  }
+  for (const e of document.querySelectorAll("[placeholder]")) if (RU[e.placeholder]) e.placeholder = RU[e.placeholder];
+}
 let me = null;
 const headers = (n) => ({ authorization: "Bearer " + key, "x-collab-name": encodeURIComponent(n || "viewer"), "x-collab-client": "web" });
 const api = async (path, opts = {}) => {
@@ -332,7 +357,7 @@ async function loadMemory() {
       else if (line.trim() && !line.startsWith("<!--")) { box.append(para(line)); list = quote = null; }
       else quote = null;
     }
-    const h = el("p"); const a = el("a", "", "History: who wrote what, and bring back an earlier version"); a.href = "#";
+    const h = el("p"); const a = el("a", "", tr("History: who wrote what, and bring back an earlier version")); a.href = "#";
     a.onclick = (ev) => { ev.preventDefault(); show("files"); openFile("PROJECT_MEMORY.md"); };
     h.append(a); box.append(h);
   } catch (e) { box.textContent = "Couldn't load the memory: " + e.message; }
@@ -357,6 +382,11 @@ async function openFile(path) {
   const f = { path };
   $("viewName").hidden = $("view").hidden = false;
   $("viewName").textContent = f.path + " (v" + r.version + ")";
+  $("viewActs").hidden = !!r.binary;
+  $("copyFileMsg").textContent = "";
+  $("copyFile").onclick = () => copyText(
+    tr("Here is the file") + " " + path + " (v" + r.version + ") " + tr("from our shared project") + ":\\n\\n" + FENCE + "\\n" + r.content + (r.content.endsWith("\\n") ? "" : "\\n") + FENCE + "\\n\\n" +
+      tr("If you change it, give me the whole new file, starting with the line") + " ### FILE: " + path, $("copyFileMsg"));
   if (r.binary) {
     // a picture is shown; anything else (a font, a PDF...) can be saved
     const bytes = Uint8Array.from(atob(r.content), (c) => c.charCodeAt(0));
@@ -375,13 +405,13 @@ async function openFile(path) {
 async function showHistory(path) {
   const box = $("hist");
   const list = await (await api("/history?path=" + encodeURIComponent(path))).json();
-  box.replaceChildren(el("h3", "", "History"));
+  box.replaceChildren(el("h3", "", tr("History")));
   box.hidden = false;
   for (const v of list) {
     const row = el("div", "hv");
     row.append(el("span", "", "v" + v.version + " · " + when(v.ts) + " · " + v.author + " · " + (v.deleted ? "deleted the file" : (v.summary || v.size + " bytes"))));
     if (v.version !== list[0].version && !v.deleted) {
-      const b = el("button", "act small", "Bring back");
+      const b = el("button", "act small", tr("Bring back"));
       b.onclick = async () => {
         if (!confirm("Bring back v" + v.version + " of " + path + "? It is saved as a new version, so nothing is lost.")) return;
         if (!(await askName())) return;
@@ -397,7 +427,7 @@ async function showHistory(path) {
 // adding files from this page (people without an AI tool: a designer's pictures, a manager's document)
 async function askName() {
   if (me.name || $("who").value) return true;
-  const n = prompt("Your name (the team sees who added what):");
+  const n = prompt(tr("Your name (the team sees who added what):"));
   if (!n) return false;
   $("who").value = n; localStorage.setItem("collab-name", n);
   return true;
@@ -424,6 +454,47 @@ const filesPanel = $("files");
 filesPanel.ondragover = (ev) => { ev.preventDefault(); filesPanel.classList.add("drop"); };
 filesPanel.ondragleave = () => filesPanel.classList.remove("drop");
 filesPanel.ondrop = (ev) => { ev.preventDefault(); filesPanel.classList.remove("drop"); upload([...ev.dataTransfer.files]); };
+// ---- any AI chat: copy the project into a chat, bring the answer (and the files it writes) back ----
+const FENCE = String.fromCharCode(96).repeat(3);
+const FILE_RE = /^#{2,4}\\s*FILE:\\s*([^\\n]+?)\\s*\\n+\\x60{3}[^\\n]*\\n([\\s\\S]*?)\\n\\x60{3}\\s*$/gm;
+async function copyText(text, msgEl) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    // no clipboard access (an http:// page on a phone): select it so the person can copy it themselves
+    const t = $("answer"); const prev = t.value; t.value = text; t.select(); document.execCommand("copy"); t.value = prev;
+  }
+  msgEl.textContent = tr("Copied. Paste it into your AI chat.");
+}
+$("copyAll").onclick = async () => {
+  if (!(await askName())) return;
+  const who = me.name || $("who").value;
+  $("copyMsg").textContent = tr("Getting the project…");
+  try {
+    const b = await (await api("/briefing")).json();
+    copyText(
+      tr("You are helping") + " " + who + " " + tr("with a shared project. Other people work on it too, each with their own AI. Below is everything about it, from the team's room. Read it, then help me. Answer in my language.") + "\\n" +
+        tr("When you create or change a file, write the WHOLE file like this, so it can be saved to the project:") + "\\n### FILE: path/to/file\\n" + FENCE + "\\n" + tr("(the full content)") + "\\n" + FENCE + "\\n\\n" + b.text,
+      $("copyMsg"),
+    );
+  } catch (e) { $("copyMsg").textContent = e.message; }
+};
+$("sendAnswer").onclick = async () => {
+  const text = $("answer").value.trim();
+  if (!text || !(await askName())) return;
+  const saved = [], failed = [];
+  // "### FILE: path" followed by a fenced block: the whole new content of that file
+  const re = FILE_RE;
+  for (const m of text.matchAll(re)) {
+    const path = m[1].replace(/^[\x60*_]+|[\x60*_]+$/g, "").trim();
+    try { await api("/file", { method: "PUT", body: JSON.stringify({ path, content: m[2] + "\\n", summary: tr("from an AI chat") }) }); saved.push(path); }
+    catch (e) { failed.push(path + ": " + e.message); }
+  }
+  try { await api("/chat", { method: "POST", body: JSON.stringify({ entries: [{ role: "ai", text }] }) }); }
+  catch (e) { failed.push(e.message); }
+  $("answer").value = "";
+  $("answerMsg").textContent = (saved.length ? tr("Saved files:") + " " + saved.join(", ") + ". " : "") + tr("The answer is in Conversations.") + (failed.length ? " " + tr("Not saved:") + " " + failed.join("; ") : "");
+};
+
 $("zip").onclick = async () => {
   const blob = await (await api("/archive.zip")).blob();
   const a = el("a"); a.href = URL.createObjectURL(blob); a.download = (me.room.name || "project").replace(/[^\\w.-]+/g, "_") + ".zip";

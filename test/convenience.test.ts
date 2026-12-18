@@ -133,6 +133,26 @@ test("the room's page can add files and bring back earlier versions", async () =
   for (const s of ['id="addFiles"', 'id="pick"', "ondrop", '"/blob"', '"/restore"', '"/history?path="', "Bring back"]) assert.ok(page.includes(s), s);
 });
 
+test("any AI chat, even without connectors: the page copies the whole project and saves files from the AI's answer", async () => {
+  const c = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "vova" });
+  await c.writeFile("menu.html", "<ul><li>Tea</li></ul>\n", { summary: "menu" });
+  const auth = { authorization: `Bearer ${room.key}`, "x-collab-name": "vova" };
+  const b = (await (await fetch(`${hub.url}/api/rooms/${room.id}/briefing`, { headers: auth })).json()) as { text: string };
+  assert.match(b.text, /menu\.html/);
+  const bad = await fetch(`${hub.url}/api/rooms/${room.id}/briefing`);
+  assert.equal(bad.status, 401);
+
+  const page = await (await fetch(`${hub.url}/join/${room.id}`)).text();
+  const script = page.split("<script>")[1].split("</script>")[0];
+  for (const s of ['data-tab="aichat"', 'id="copyAll"', 'id="answer"', 'id="sendAnswer"', 'id="copyFile"', "Любой ИИ-чат", "FILE:"]) assert.ok(page.includes(s), s);
+  // the answer reader, taken from the page itself
+  const re = new Function("return " + script.match(/const FILE_RE = (\/.*\/gm);/)![1])() as RegExp;
+  const fence = "`".repeat(3);
+  const answer = `Done.\n\n### FILE: menu.html\n${fence}html\n<ul><li>Coffee</li></ul>\n${fence}\n\n**FILE: x.txt** not a file\n\n## FILE: \`notes/a.md\`\n${fence}\n# A\n\nline\n${fence}\n`;
+  const found = [...answer.matchAll(re)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(found, [["menu.html", "<ul><li>Coffee</li></ul>"], ["`notes/a.md`", "# A\n\nline"]]);
+});
+
 test("any AI tool opening the folder is sent to the project memory (AGENTS.md), once, without losing what's there", async () => {
   const d = join(tmp, "agents");
   await mkdir(d, { recursive: true });

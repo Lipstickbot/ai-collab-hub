@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.20.0 — 2026-12-18
+
+**Any AI chat can join, even without connectors, and the room's page speaks Russian.**
+- New tab **Any AI chat** on the room's page. One button copies the whole project (memory, tasks, files) with short
+  instructions; paste it into any AI chat: free ChatGPT on a phone, DeepSeek, GigaChat, Copilot, anything. Then
+  paste the AI's answer back: every file it wrote comes into the project, and the answer itself goes to
+  Conversations, so the others see it.
+- A **Copy for AI** button on any file in Files: that one file, ready to paste into a chat.
+- The room's page is in Russian when the phone or browser is set to Russian.
+
 ## 0.19.0 — 2026-12-17
 
 **A whole project in seconds, not minutes.**
