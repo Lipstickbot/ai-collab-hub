@@ -585,6 +585,11 @@ When releasing, raise the version in `package.json` and `src/version.ts` (`npm r
 plugin, the Gemini extension and the browser extension): Claude Code only updates an installed plugin when its
 version changes. What changed is in [CHANGELOG.md](CHANGELOG.md).
 
+## Author
+
+Created by [@Lipstickbot](https://github.com/Lipstickbot). Ideas, bugs, questions: [open an issue](https://github.com/Lipstickbot/ai-collab-hub/issues).
+Contributions are welcome.
+
 ## License
 
 MIT

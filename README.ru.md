@@ -320,3 +320,7 @@ Gemini в браузере, пусть поставит [расширение](e
 - Это обычный markdown-файл в папке проекта, его можно править и руками.
 
 Подробности в [README.md](README.md).
+
+## Автор
+
+Автор проекта — [@Lipstickbot](https://github.com/Lipstickbot). Идеи, ошибки, вопросы: [issues](https://github.com/Lipstickbot/ai-collab-hub/issues).
