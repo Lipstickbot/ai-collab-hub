@@ -153,6 +153,80 @@ test("any AI chat, even without connectors: the page copies the whole project an
   assert.deepEqual(found, [["menu.html", "<ul><li>Coffee</li></ul>"], ["`notes/a.md`", "# A\n\nline"]]);
 });
 
+test("a room on this computer moves to the team's own server: files, pictures, memory and open tasks come along", async () => {
+  const { openRoom, useServer, moveRoomToServer } = await import("../src/start.js");
+  const { loadConfig } = await import("../src/config.js");
+  const dir = join(tmp, "cafe");
+  await mkdir(dir, { recursive: true });
+  await openRoom({ dir, hub: hub.url, roomName: "cafe", name: "vova", shareChat: false }, () => {});
+  const before = loadConfig(dir);
+  const a = new HubClient(before);
+  await a.writeFile("index.html", "<h1>Cafe</h1>\n", { summary: "page" });
+  await a.writeFile("logo.png", Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]).toString("base64"), { binary: true, summary: "logo" });
+  await a.updateMemory({ section: "Decisions", mode: "append", text: "Green colours" });
+  const [t1, t2] = await a.plan([{ title: "Menu page" }, { title: "Logo" }], { coordinate: false });
+  await a.updateTask(t2.id, { action: "cancel" });
+  assert.ok(t1);
+
+  const server = await startHub({ port: 0, host: "127.0.0.1", dbFile: join(tmp, "server.db"), adminToken: "pw-123" });
+  const home = process.env.COLLAB_HOME;
+  process.env.COLLAB_HOME = join(tmp, "home");
+  try {
+    await assert.rejects(moveRoomToServer(dir, () => {}), /No server set up/);
+    await useServer(server.url, "pw-123");
+    const r = await moveRoomToServer(dir, () => {});
+    const after = loadConfig(dir);
+    assert.equal(new URL(after.hub).origin, new URL(server.url).origin);
+    assert.notEqual(after.room, before.room);
+    assert.equal(after.name, "vova");
+    const b = new HubClient(after);
+    const files = (await b.listFiles({ binary: true })).map((f) => f.path).sort();
+    assert.deepEqual(files, ["PROJECT_MEMORY.md", "index.html", "logo.png"]);
+    assert.equal(r.files, 3);
+    const logo = await b.readFile("logo.png");
+    assert.equal(Buffer.from(logo.content, "base64").at(-1), 255);
+    assert.match((await b.memory()).content, /Green colours/);
+    assert.deepEqual((await b.tasks()).tasks.map((t) => t.title), ["Menu page"]);
+    await assert.rejects(moveRoomToServer(dir, () => {}), /already on/);
+  } finally {
+    if (home === undefined) delete process.env.COLLAB_HOME;
+    else process.env.COLLAB_HOME = home;
+    await server.close();
+  }
+});
+
+test("moving works when the room's hub on this computer isn't running (the AI session that hosted it was closed)", async () => {
+  const { openRoom, useServer, moveRoomToServer } = await import("../src/start.js");
+  const { loadConfig, updateJson } = await import("../src/config.js");
+  const db = join(tmp, "local.db");
+  const local = await startHub({ port: 0, host: "127.0.0.1", dbFile: db });
+  const port = Number(new URL(local.url).port);
+  const dir = join(tmp, "shop");
+  await mkdir(dir, { recursive: true });
+  await openRoom({ dir, hub: local.url, roomName: "shop", name: "vova", shareChat: false }, () => {});
+  await new HubClient(loadConfig(dir)).writeFile("price.txt", "tea 2\n", { summary: "prices" });
+  await updateJson(join(dir, ".collab", "config.json"), (d) => void (d.hostedHub = { port, db, tunnel: true }));
+  await local.close();
+
+  const server = await startHub({ port: 0, host: "127.0.0.1", dbFile: join(tmp, "server2.db"), adminToken: "pw-9" });
+  const home = process.env.COLLAB_HOME;
+  process.env.COLLAB_HOME = join(tmp, "home2");
+  try {
+    await useServer(server.url, "pw-9");
+    const r = await moveRoomToServer(dir, () => {});
+    assert.equal(r.files, 2); // price.txt and the memory
+    const cfg = JSON.parse(await readFile(join(dir, ".collab", "config.json"), "utf8"));
+    assert.equal(cfg.hostedHub, undefined);
+    assert.equal((await new HubClient(loadConfig(dir)).readFile("price.txt")).content, "tea 2\n");
+    // the hub started for the move is stopped again
+    await assert.rejects(fetch(`http://127.0.0.1:${port}/api/server`));
+  } finally {
+    if (home === undefined) delete process.env.COLLAB_HOME;
+    else process.env.COLLAB_HOME = home;
+    await server.close();
+  }
+});
+
 test("any AI tool opening the folder is sent to the project memory (AGENTS.md), once, without losing what's there", async () => {
   const d = join(tmp, "agents");
   await mkdir(d, { recursive: true });

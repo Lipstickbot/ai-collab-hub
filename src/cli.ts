@@ -27,7 +27,8 @@ Something doesn't work?
   collab-hub doctor                 check the room, the connection, the version and the sync, with fixes
 
 Your team's own server (permanent address; rooms work while your computer is off):
-  collab-hub server <address> <password>   create new rooms there from now on (free on Render: see the README)
+  collab-hub server <address> <password>   create new rooms there from now on (free on Cloudflare or Render: see the README)
+  collab-hub server move                   move this folder's room to that server (files, memory, open tasks)
   collab-hub server off                    host new rooms on this computer again
 
 Host a hub (once, anywhere reachable by your team):
@@ -193,6 +194,13 @@ async function main() {
       if (!args[0]) {
         const s = userSettings();
         console.log(s.server ? `New rooms are created on ${s.server}.` : `No server set: new rooms are hosted on this computer. Set one: collab-hub server <address> <password>`);
+        return;
+      }
+      if (args[0] === "move") {
+        // collab-hub server move: this folder's room goes to the server
+        const { moveRoomToServer } = await import("./start.js");
+        const r = await moveRoomToServer(o.dir ?? process.cwd(), (m) => console.log(m));
+        console.log(`\nMoved: ${r.files} file(s), ${r.tasks} open task(s). New link for friends:\n${r.invite}`);
         return;
       }
       console.log(await useServer(/^(off|none|local)$/i.test(args[0]) ? null : args[0], args[1]));

@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { HubClient, makeInvite, TEMP_TUNNEL_HOST as TUNNEL_HOSTS } from "./client.js";
+import type { Task } from "./api.js";
 import { postAddress } from "./rendezvous.js";
 import { robustFetch } from "./net.js";
 import { findProjectRoot, loadConfig, updateJson, userSettings } from "./config.js";
@@ -82,6 +83,13 @@ export async function openRoom(o: StartOptions, say: (m: string) => void, client
       }
       say(`Resuming the room of ${root}.`);
       how = "resumed";
+      const server = userSettings().server;
+      if (saved.hostedHub && server) {
+        notices.push(
+          `This room is hosted on this computer, though there is a server (${server}). To have it there, with a link ` +
+            `that works while this computer is off: collab_move_room_to_server (CLI: collab-hub server move).`,
+        );
+      }
     } else {
       // create a room: on the hub asked for, else on the team's server if this computer has one, else here
       const mine = userSettings();
@@ -273,6 +281,68 @@ export async function useServer(url: string | null, password?: string): Promise<
     else delete d.serverPassword;
   });
   return `From now on, new rooms on this computer are created on ${base}: a permanent address, and the room works even when this computer is off. Rooms that already exist stay where they are.`;
+}
+
+/**
+ * Move this folder's room to the team's own server (`useServer`): a new room there gets the shared files (pictures
+ * too), the project memory and the unfinished tasks, then the folder is connected to it. The old room is left as it
+ * was. Files come from the old room when it can be reached (its hub is started here if this computer hosts it),
+ * and from the folder in any case: the folder is synced with the new room right after.
+ */
+export async function moveRoomToServer(dir: string, say: (m: string) => void, client = "cli"): Promise<{ root: string; invite: string; files: number; tasks: number }> {
+  const mine = userSettings();
+  if (!mine.server) throw new Error("No server set up yet. First the server's address and password: collab-hub server <address> <password> (or /collab:server).");
+  const root = findProjectRoot(dir);
+  if (!root) throw new Error("This folder isn't in a room yet: just start one (collab-hub start), it goes on the server.");
+  const old = loadConfig(root);
+  if (new URL(old.hub).origin === new URL(mine.server).origin) throw new Error(`This folder's room is already on ${mine.server}.`);
+  const saved = readSaved(root) as { hostedHub?: HostedHub };
+  const stops: Stop[] = [];
+  let files = 0;
+  let tasks = 0;
+  try {
+    const from = new HubClient({ hub: old.hub, room: old.room, key: old.key, name: old.name, client });
+    let st = await from.status().catch(() => null);
+    if (!st && saved.hostedHub) {
+      await ensureLocalHub(saved.hostedHub.port, saved.hostedHub.db, stops, false, () => {}).catch(() => null);
+      st = await from.status().catch(() => null);
+    }
+    say(`Moving the room "${st?.room.name ?? basename(root)}" to ${mine.server} (it may take a minute to wake up).`);
+    const room = await createRoom(mine.server, st?.room.name ?? basename(root), mine.serverPassword);
+    const to = new HubClient({ hub: mine.server, room: room.id, key: room.key, name: old.name, client });
+    if (st) {
+      // the files, in batches; memory is one of them (PROJECT_MEMORY.md)
+      const list = (await from.listFiles({ binary: true })).map((f) => f.path);
+      for (let i = 0; i < list.length; i += 50) {
+        const part = list.slice(i, i + 50);
+        const got: any[] = await from.readFiles(part).catch(() => part.map((path) => ({ path, later: true })));
+        for (const [n, f] of got.entries()) if (f.later) got[n] = await from.readFile(f.path).catch(() => f);
+        const batch = got
+          .filter((f) => typeof f.content === "string")
+          .map((f) => ({ path: f.path as string, content: f.content as string, binary: !!f.binary, baseVersion: 0, summary: "moved to the server" }));
+        if (batch.length) {
+          const res = await to.writeFiles(batch);
+          files += res.filter((r) => "ok" in r).length;
+          // a new room starts with its own (empty) project memory: the old one replaces it
+          const again = res.flatMap((r) => ("conflict" in r && r.conflict ? [{ ...batch.find((f) => f.path === r.path)!, baseVersion: r.conflict.version }] : []));
+          if (again.length) files += (await to.writeFiles(again)).filter((r) => "ok" in r).length;
+        }
+      }
+      const open = (await from.tasks().catch(() => ({ tasks: [] as Task[] }))).tasks.filter((t) => t.status !== "done" && t.status !== "cancelled");
+      if (open.length) {
+        await to.plan(open.map((t) => ({ title: t.title, details: t.details, assignee: t.assignee, files: t.files })), { coordinate: false });
+        tasks = open.length;
+      }
+    }
+    // connect the folder to the new room; the sync starts over with it (its state is per room)
+    await updateJson(join(root, ".collab", "config.json"), (d) => {
+      for (const k of ["room", "key", "hub", "hostedHub", "publicHub", "rendezvous"]) delete d[k];
+    });
+    await joinFolder(makeInvite(mine.server, room.id, room.key), { name: old.name, dir: root, shareChat: old.shareChat, say, client });
+    return { root, invite: makeInvite(mine.server, room.id, room.key), files, tasks };
+  } finally {
+    for (const s of stops) await Promise.resolve(s()).catch(() => {});
+  }
 }
 
 async function createRoom(hub: string, name: string, adminToken?: string) {

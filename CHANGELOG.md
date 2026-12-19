@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.21.0 — 2026-12-19
+
+**Move a room from your computer to your own server.**
+- Rooms made before you set up your server stayed on your computer. Now tell your AI "move the room to my server"
+  (or `collab-hub server move`): the shared files, pictures, the project memory and the unfinished tasks go to your
+  server, and your folder stays synced with it. The room no longer needs your computer; friends get the new link.
+- After you set up a server, your AI tells you if the current folder's room is still on your computer.
+- `/collab:server` in Gemini CLI now recommends Cloudflare too.
+
 ## 0.20.0 — 2026-12-18
 
 **Any AI chat can join, even without connectors, and the room's page speaks Russian.**

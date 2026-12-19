@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { HubClient, parseInvite } from "../client.js";
-import { findProjectRoot, loadConfig, updateJson } from "../config.js";
+import { findProjectRoot, loadConfig, updateJson, userSettings } from "../config.js";
 import { uniqueName } from "../setup.js";
 import { openRoom, roomSummary, TEMP_TUNNEL_HOST } from "../start.js";
 import { updateNote } from "../update-check.js";
@@ -278,7 +278,7 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
     {
       title: "Use the team's own server for new rooms",
       description:
-        "Set up (or stop using) the user's own ai-collab-hub server, e.g. a free one on Render: new rooms are then created " +
+        "Set up (or stop using) the user's own ai-collab-hub server, e.g. a free one on Cloudflare or Render: new rooms are then created " +
         "there, with a permanent address, and work while this computer is off. Use when the user gives you their server's " +
         "address (and password), or asks to stop using it. To create such a server, point them to /collab:server's guide.",
       inputSchema: {
@@ -288,15 +288,53 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
     },
     async ({ address, password }) => {
       const { useServer } = await import("../start.js");
-      const { userSettings } = await import("../config.js");
       if (!address) {
         const s = userSettings();
         return text(s.server ? `New rooms are created on ${s.server}.` : `No server set up: new rooms are hosted on this computer through a temporary tunnel.`);
       }
       try {
-        return text(await useServer(/^(off|none|local)$/i.test(address.trim()) ? null : address, password));
+        const off = /^(off|none|local)$/i.test(address.trim());
+        const said = await useServer(off ? null : address, password);
+        const here = connected();
+        const elsewhere = !off && here && new URL(here.hub).origin !== new URL(userSettings().server!).origin;
+        return text(
+          said +
+            (elsewhere
+              ? `\n\nThis folder's room is not on the server yet (it is on ${here!.hub}). Ask the user whether to move it ` +
+                `there now with collab_move_room_to_server: files, memory and open tasks come along, friends get a new link.`
+              : ""),
+        );
       } catch (e: any) {
         return text(e?.message ?? String(e), true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "collab_move_room_to_server",
+    {
+      title: "Move this room to the team's own server",
+      description:
+        "Move this folder's room from this computer (or another hub) to the user's own server set with collab_server, so " +
+        "it no longer depends on this computer: a permanent link that works while the computer is off. The shared files, " +
+        "the project memory and the unfinished tasks come along; the conversation history stays in the old room. Friends " +
+        "need the new link. Use when the user asks for the room to be on their server, not on this computer.",
+      inputSchema: {},
+    },
+    async () => {
+      try {
+        const { moveRoomToServer } = await import("../start.js");
+        const r = await moveRoomToServer(ctx.dir, ctx.log, ctx.client() ?? "mcp");
+        await ctx.reconnect?.();
+        return text(
+          `Moved: ${r.files} file(s) and ${r.tasks} open task(s) are now in the room on ${userSettings().server}. ` +
+            `The folder is synced with it from now on; the room no longer needs this computer.\n\n` +
+            forTool(await roomSummary(r.root, null)) +
+            `\n\nTell the user plainly: the room now lives on their server; send friends the new link (the old one ` +
+            `stops being updated); the ChatGPT/claude.ai link is new too (collab_web_ai_link).`,
+        );
+      } catch (e: any) {
+        return text(`Could not move the room: ${e?.message ?? e}`, true);
       }
     },
   );

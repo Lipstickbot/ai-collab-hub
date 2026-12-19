@@ -5,8 +5,11 @@ argument-hint: "[address password | off]"
 ---
 
 1. If the user gave a server address (and password), call `collab_server` with them and tell them the result in
-   their language. From then on `/collab:start` creates new rooms there; existing rooms stay where they are.
-   "off" stops using the server.
+   their language. From then on `/collab:start` creates new rooms there. If this folder already has a room on this
+   computer and the user wants it on the server ("not locally", "move it"), call `collab_move_room_to_server`: the
+   files, the memory and the open tasks move, friends get the new link. "off" stops using the server.
+   If the user says they already have a server but you don't know the password, ask them to type it themselves
+   (it's the COLLAB_ADMIN_TOKEN they chose when creating it).
 2. If they have no server yet and want one, walk them through it one step at a time, in their language, waiting for
    each step to be done. Free, no bank card. Recommend Cloudflare (about 3 minutes, never sleeps); if someone on the
    team is in Russia or another country where Cloudflare is slow or blocked, recommend Render instead (or a VPN).
