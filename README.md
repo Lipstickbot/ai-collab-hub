@@ -118,7 +118,7 @@ ChatGPT and claude.ai can also join without anything installed (`/collab:connect
 Already have a room on your computer and now a server? Say "move the room to my server" (or `collab-hub server move`).
 No connectors in your plan, or a phone? Open the room's page, tab **Any AI chat**: copy the whole project into any AI chat, then paste the AI's answer back and the files it wrote are saved to the project.
 The Claude Code plugin needs nothing else: if Node.js isn't on your computer, it downloads the official build once.
-The terminal commands, the Gemini CLI extension and self-hosting need Node.js 22.13 or newer.
+The Gemini CLI extension works with the Node.js Gemini CLI runs on (20 too). The terminal commands and self-hosting need Node.js 22.13 or newer.
 
 ## Work as a team
 
@@ -303,7 +303,7 @@ Or just say it: *"let's work on this with my friend"*, *"join this: <link>"*. Be
 The Claude Code plugin needs no Node.js install: its launcher (`plugin/bin`) uses the Node.js 22.13+ already on your
 computer (also where the Claude app can't see it: Homebrew, nvm, fnm, Volta), or downloads the official build from
 nodejs.org once, checks it against a pinned checksum and keeps it in `~/.collab-hub/runtime`. The Gemini CLI extension
-needs Node.js 22.13+ on your PATH. Both work from the repository as is (the CLI is bundled in `plugin/lib`).
+runs on Gemini CLI's own Node.js; on a Node older than 22.13 it starts a room's hub through the same launcher. Both work from the repository as is (the CLI is bundled in `plugin/lib`).
 In a folder that's in a room, they add the project memory and teammates' news to the AI's context, share your
 conversation (secrets masked, `#private` never) and keep the folder in sync while the AI runs. In other folders they
 stay quiet. A room started from the chat on this computer lives as long as that AI session; it comes back when you

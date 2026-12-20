@@ -1,5 +1,6 @@
 # Publishes a GitHub release (and its tag, v1.2.3) whenever main carries a version that has none yet: the notes come
 # from CHANGELOG.md and the browser extension is attached as a zip, so people can download it from the Releases page.
+# The Gemini CLI extension is attached too, one archive per platform: `gemini extensions install <repo url>` takes it.
 name: release
 on:
   push:
@@ -26,7 +27,7 @@ jobs:
         with:
           node-version: 22
       - if: steps.v.outputs.new == 'true'
-        run: npm ci && npm run build && node scripts/pack-extension.mjs
+        run: npm ci && npm run build && node scripts/pack-extension.mjs && node scripts/pack-gemini.mjs
       - name: Release notes from CHANGELOG.md
         if: steps.v.outputs.new == 'true'
         env:
@@ -45,4 +46,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.v.outputs.tag }}
-        run: gh release create "$TAG" dist-release/ai-collab-hub-extension.zip --title "$TAG" --notes-file notes.md --target "$GITHUB_SHA"
+        run: gh release create "$TAG" dist-release/ai-collab-hub-extension.zip dist-release/*.ai-collab-hub.tar.gz --title "$TAG" --notes-file notes.md --target "$GITHUB_SHA"

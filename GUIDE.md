@@ -20,7 +20,7 @@ Open the **Claude** app (or Claude Code) and send these two lines in the chat, o
 Close the app and open it again. Done.
 
 > Other AIs: **Codex** — type `/collab:connect codex` in Claude.
-> **Gemini CLI** — in a terminal: `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub`.
+> **Gemini CLI** — in a terminal: `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub`, answer `y` to its questions, then restart Gemini. Same commands: `/collab:start`, `/collab:join <link>`.
 
 ## Step 2. Start a room
 

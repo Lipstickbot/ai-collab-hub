@@ -1044,6 +1044,54 @@ test("the Claude Code plugin and the Gemini CLI extension are complete and point
   for (const f of ["assets/logo.svg", "assets/logo-dark.svg", "assets/icon.svg", "plugin/.claude-plugin/icon.png"]) assert.ok(existsSync(join(root, f)), f);
 });
 
+test("Gemini CLI installing from GitHub gets the extension made for it, not the browser extension", async () => {
+  const root = join(import.meta.dirname, "..");
+  const { execFileSync } = await import("node:child_process");
+  execFileSync(process.execPath, [join(root, "scripts", "pack-gemini.mjs")], { stdio: "ignore" });
+  const assets = ["ai-collab-hub-extension.zip", ...["darwin", "linux", "win32"].map((p) => `${p}.ai-collab-hub.tar.gz`)].map((name) => ({ name }));
+  // Gemini CLI's rule (findReleaseAsset): <platform>.<arch>., then <platform>., then the only asset if there is one
+  const pick = (platform: string, arch: string) =>
+    assets.find((a) => a.name.startsWith(`${platform}.${arch}.`)) ?? assets.find((a) => a.name.startsWith(`${platform}.`)) ?? (assets.length === 1 ? assets[0] : undefined);
+  for (const p of ["darwin", "linux", "win32"]) assert.equal(pick(p, "x64")?.name, `${p}.ai-collab-hub.tar.gz`);
+  const out = join(tmp, "gemini-release");
+  await mkdir(out, { recursive: true });
+  const { copyFileSync } = await import("node:fs");
+  copyFileSync(join(root, "dist-release", `${process.platform}.ai-collab-hub.tar.gz`), join(out, "ext.tar.gz"));
+  execFileSync("tar", ["-xzf", "ext.tar.gz"], { cwd: out });
+  assert.equal(JSON.parse(await readFile(join(out, "gemini-extension.json"), "utf8")).name, "ai-collab-hub");
+  for (const f of ["plugin/lib/cli.mjs", "plugin/bin/collab-hub", "plugin/bin/collab-hub.exe", "hooks/hooks.json", "commands/collab/start.toml"]) assert.ok(existsSync(join(out, f)), f);
+  const { statSync } = await import("node:fs");
+  if (process.platform !== "win32") assert.ok(statSync(join(out, "plugin/bin/collab-hub")).mode & 0o111, "the launcher stays executable");
+});
+
+test("an AI tool on an older Node (Gemini CLI on Node 20) can still host a room: the hub runs on a newer Node", async () => {
+  const { spawn } = await import("node:child_process");
+  const base = join(tmp, "old-node");
+  const dir = join(base, "proj");
+  await mkdir(dir, { recursive: true });
+  const cli = join(import.meta.dirname, "..", "plugin", "lib", "cli.mjs");
+  const p = spawn(process.execPath, [cli, "start", "--local", "--name", "Gem", "--port", "0"], {
+    cwd: dir,
+    env: { ...process.env, COLLAB_HOME: join(base, "home"), COLLAB_TEST_NO_SQLITE: "1", COLLAB_NO_UPDATE_CHECK: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  p.stdout.on("data", (d) => (out += d));
+  p.stderr.on("data", (d) => (out += d));
+  try {
+    const t0 = Date.now();
+    while (!/\/collab:join \S+\n/.test(out) && Date.now() - t0 < 60_000 && p.exitCode === null) await new Promise((r) => setTimeout(r, 200));
+    assert.match(out, /Starting the hub with a newer Node\.js/, out);
+    assert.match(out, /Hub started on this computer at http:\/\/localhost:\d+/, out);
+    assert.match(out, /\/collab:join \S+\n/, out);
+    const port = Number(out.match(/localhost:(\d+)/)![1]);
+    const j = (await (await fetch(`http://localhost:${port}/`)).json()) as { name: string };
+    assert.equal(j.name, "ai-collab-hub");
+  } finally {
+    p.kill();
+  }
+});
+
 test("`start` with no options: tries the tunnel, falls back to the local network, and friends join without a name", async () => {
   const { spawn } = await import("node:child_process");
   const base = join(tmp, "start-default");

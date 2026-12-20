@@ -356,6 +356,85 @@ async function createRoom(hub: string, name: string, adminToken?: string) {
 }
 
 /** Use the hub already running on this port (another folder may host it), or start one in this process. */
+/** Whether this Node has the built-in SQLite the hub stores rooms in (Node 22.13 and newer). */
+async function hasSqlite(): Promise<boolean> {
+  if (process.env.COLLAB_TEST_NO_SQLITE) return false; // tests: act like an older Node
+  quietSqliteWarning();
+  return import("node:sqlite").then(() => true, () => false);
+}
+
+/**
+ * The plugin's launcher next to the running CLI (plugin/bin/collab-hub, or collab-hub.exe on Windows): it finds a Node
+ * new enough on this computer, or downloads the official one from nodejs.org once.
+ */
+function launcherPath(): string | null {
+  const cli = process.argv[1];
+  if (!cli) return null;
+  const bin = join(resolve(cli, "..", ".."), "bin", process.platform === "win32" ? "collab-hub.exe" : "collab-hub");
+  return existsSync(bin) ? bin : null;
+}
+
+/**
+ * Start the hub in its own process with a Node that has SQLite, for an AI tool that runs this one on an older Node.
+ * Resolves with its address once it answers; null if the port is taken. Stopped with the other `stops`.
+ */
+async function hubWithNewerNode(port: number, db: string, stops: Stop[], say: (m: string) => void): Promise<{ url: string; port: number } | null> {
+  const bin = launcherPath();
+  if (!bin) {
+    throw new Error(
+      `Hosting a room on this computer needs Node.js 22.13 or newer (this is ${process.versions.node}). Install it from ` +
+        `https://nodejs.org, or put the room on your own free server (/collab:server), or join a friend's room.`,
+    );
+  }
+  if (port === 0) port = await freePort();
+  say(`Starting the hub with a newer Node.js (the first time it is downloaded once, about 50 MB; this can take a minute)…`);
+  const child = spawn(bin, ["serve", "--port", String(port), "--db", db], {
+    stdio: ["ignore", "ignore", "pipe"],
+    env: { ...process.env, COLLAB_HOME: process.env.COLLAB_HOME ?? join(homedir(), ".collab-hub") },
+    windowsHide: true,
+  });
+  let err = "";
+  child.stderr?.on("data", (d) => void (err = (err + d).slice(-2000)));
+  let exited: number | null = null;
+  child.once("exit", (code) => void (exited = code ?? 1));
+  const kill = () => void child.kill();
+  process.once("exit", kill);
+  const url = `http://localhost:${port}`;
+  const deadline = Date.now() + 5 * 60_000; // a first download over a slow line
+  while (Date.now() < deadline) {
+    if (exited !== null) {
+      if (/EADDRINUSE/.test(err)) return null;
+      throw new Error(`the hub could not start: ${err.trim().split("\n").slice(-3).join(" ") || `exit code ${exited}`}`);
+    }
+    const ok = await fetch(url, { signal: AbortSignal.timeout(1500) })
+      .then((r) => r.json())
+      .then((j: any) => j?.name === "ai-collab-hub", () => false);
+    if (ok) {
+      stops.push(() => {
+        process.removeListener("exit", kill);
+        child.kill();
+      });
+      say(`Hub started on this computer at ${url} (data: ${db}).`);
+      return { url, port };
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  child.kill();
+  throw new Error("the hub took too long to start (downloading Node.js?). Try again in a minute.");
+}
+
+async function freePort(): Promise<number> {
+  const { createServer } = await import("node:net");
+  return new Promise((ok, fail) => {
+    const s = createServer();
+    s.once("error", fail);
+    s.listen(0, () => {
+      const p = (s.address() as { port: number }).port;
+      s.close(() => ok(p));
+    });
+  });
+}
+
 export async function ensureLocalHub(port: number, db: string, stops: Stop[], tryOtherPorts: boolean, say: (m: string) => void) {
   for (let p = port; p < port + (tryOtherPorts ? 20 : 1); p++) {
     const url = `http://localhost:${p}`;
@@ -370,6 +449,12 @@ export async function ensureLocalHub(port: number, db: string, stops: Stop[], tr
     try {
       const { mkdir } = await import("node:fs/promises");
       await mkdir(resolve(db, ".."), { recursive: true });
+      if (!(await hasSqlite())) {
+        // an older Node (e.g. Gemini CLI on Node 20): run the hub with a newer one, through the plugin's launcher
+        const h = await hubWithNewerNode(p, db, stops, say);
+        if (h) return h;
+        continue; // the port is taken: the next one
+      }
       quietSqliteWarning();
       const { startHub } = await import("./hub/server.js");
       const h = await startHub({ port: p, dbFile: db, log: (m) => say(`[${ts()}] hub: ${m}`) });

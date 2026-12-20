@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.22.0 — 2026-12-20
+
+**Gemini CLI connects without trouble.**
+- `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub` took the only file attached to our releases,
+  the browser extension's zip, and failed. Each release now carries the Gemini CLI extension for macOS, Linux and
+  Windows, and Gemini CLI takes the one for its system.
+- Gemini CLI on Node.js 20 (or 22 before 22.13) couldn't host a room ("No such built-in module: node:sqlite"). The
+  room's hub now starts on a newer Node.js by itself, found on the computer or downloaded once from nodejs.org, like
+  the Claude Code plugin does. Joining rooms and rooms on your own server worked before and still do.
+- The simple guide says what Gemini CLI asks while installing (answer `y`).
+
 ## 0.21.0 — 2026-12-19
 
 **Move a room from your computer to your own server.**
