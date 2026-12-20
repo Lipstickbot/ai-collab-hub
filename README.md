@@ -21,6 +21,7 @@
 </p>
 
 <p align="center">
+  <b><a href="GUIDE.md">Simple guide</a></b> ·
   <a href="#install">Install</a> ·
   <a href="#what-gets-shared">What gets shared</a> ·
   <a href="#work-as-a-team">Tasks &amp; autopilot</a> ·
@@ -32,6 +33,8 @@
 <p align="center">
   <img src="assets/demo.gif" alt="A real run: Alice starts a room and builds a Pomodoro timer with Claude Code; Bob joins with his own Claude Code, continues the work, and Alice's AI tells her what Bob did" width="880">
 </p>
+
+> **New here? Read the [simple guide](GUIDE.md)**: install, start a room, invite a friend, in 4 short steps.
 
 <p align="center">
   <b><a href="https://lipstickbot.github.io/ai-collab-hub/">Website</a></b> ·
