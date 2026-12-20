@@ -227,6 +227,35 @@ test("moving works when the room's hub on this computer isn't running (the AI se
   }
 });
 
+test("an AI tool that starts the collab server outside the project (home folder) still works in the folder it has open", async () => {
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const { ListRootsRequestSchema } = await import("@modelcontextprotocol/sdk/types.js");
+  const { pathToFileURL } = await import("node:url");
+  const { openRoom } = await import("../src/start.js");
+  const project = join(tmp, "roots-project");
+  const elsewhere = join(tmp, "roots-home");
+  await mkdir(project, { recursive: true });
+  await mkdir(elsewhere, { recursive: true });
+  await openRoom({ dir: project, hub: hub.url, roomName: "roots", name: "rita", shareChat: false }, () => {});
+  const { loadConfig } = await import("../src/config.js");
+  await new HubClient(loadConfig(project)).writeFile("plan.md", "# Plan\n", { summary: "plan" });
+
+  const c = new Client({ name: "desktop-app", version: "1" }, { capabilities: { roots: { listChanged: true } } });
+  c.setRequestHandler(ListRootsRequestSchema, async () => ({ roots: [{ uri: pathToFileURL(project).href, name: "project" }] }));
+  const cli = join(import.meta.dirname, "..", "dist", "cli.js");
+  await c.connect(new StdioClientTransport({ command: process.execPath, args: [cli, "mcp", "--no-sync"], cwd: elsewhere, stderr: "ignore", env: { ...process.env, COLLAB_NO_UPDATE_CHECK: "1", COLLAB_HOME: join(tmp, "roots-collab-home") } as any }));
+  try {
+    let out = "";
+    for (let i = 0; i < 50 && !/plan\.md/.test(out); i++) {
+      out = text(await c.callTool({ name: "collab_list_files", arguments: {} }));
+      if (!/plan\.md/.test(out)) await new Promise((r) => setTimeout(r, 200));
+    }
+    assert.match(out, /plan\.md/);
+  } finally {
+    await c.close();
+  }
+});
+
 test("any AI tool opening the folder is sent to the project memory (AGENTS.md), once, without losing what's there", async () => {
   const d = join(tmp, "agents");
   await mkdir(d, { recursive: true });

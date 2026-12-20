@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { HubError } from "./api.js";
 import { HubClient, TEMP_TUNNEL_HOST } from "./client.js";
 import { findProjectRoot, loadConfig, userSettings } from "./config.js";
-import { robustFetch } from "./net.js";
+import { dnsFailed, robustFetch } from "./net.js";
 import { rendezvousBases } from "./rendezvous.js";
 import { VERSION } from "./version.js";
 
@@ -15,7 +15,7 @@ type Line = { ok: boolean | null; text: string; fix?: string };
 const within = <T>(p: Promise<T>, ms: number, what: string) =>
   Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error(`${what}: no answer in ${Math.round(ms / 1000)} s`)), ms).unref())]);
 
-async function answers(url: string, ms = 8000): Promise<{ ok: boolean; why?: string }> {
+async function answers(url: string, ms = 8000): Promise<{ ok: boolean; why?: string; cut?: boolean }> {
   try {
     const r = await robustFetch(url, { signal: AbortSignal.timeout(ms) });
     const j: any = await r.json().catch(() => null);
@@ -23,7 +23,8 @@ async function answers(url: string, ms = 8000): Promise<{ ok: boolean; why?: str
   } catch (e: any) {
     let code = "";
     for (let x = e; x && !code; x = x.cause) code = x.code ?? "";
-    return { ok: false, why: code || String(e?.message ?? e) };
+    // cut off or timed out (not a missing name, not an answer): this network may be what blocks it
+    return { ok: false, why: code || String(e?.message ?? e), cut: !dnsFailed(e) };
   }
 }
 
@@ -144,7 +145,13 @@ export async function doctor(dir: string): Promise<string> {
     } else if (reached) {
       const a = await answers(pub, 15_000);
       if (a.ok) add(true, `Friends reach the room at ${pub}.`);
-      else add(false, `The room's public address ${pub} doesn't answer (${a.why}).`, `it is replaced automatically within a few minutes while your AI is open; if it keeps failing, a VPN or your own server helps`);
+      else if (a.cut && TEMP_TUNNEL_HOST.test(new URL(pub).hostname)) {
+        add(
+          null,
+          `This computer's network blocks the room's tunnel address ${pub} (${a.why}), so it can't be checked from here. ` +
+            `Friends in other countries can most likely open it; if they can't: a VPN on this computer, or your own free server (/collab:server).`,
+        );
+      } else add(false, `The room's public address ${pub} doesn't answer (${a.why}).`, `it is replaced automatically within a few minutes while your AI is open; if it keeps failing, a VPN or your own server helps`);
     }
     if (pub && TEMP_TUNNEL_HOST.test(new URL(pub).hostname)) {
       add(null, `The room lives on this computer: it works while this computer and your AI are on. For an always-on room, /collab:server.`);

@@ -7,7 +7,7 @@ import { request } from "node:https";
 const PUBLIC_DNS = ["1.1.1.1", "8.8.8.8", "77.88.8.8", "9.9.9.9"];
 const DNS_FAILURE = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_FAIL", "ENODATA"]);
 
-function dnsFailed(e: any): boolean {
+export function dnsFailed(e: any): boolean {
   for (let x = e; x; x = x.cause) if (DNS_FAILURE.has(x.code)) return true;
   return false;
 }

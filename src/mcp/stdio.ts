@@ -5,6 +5,8 @@
 // joined (`collab-hub start` / `join`, or the /collab:start and /collab:join commands).
 import { appendFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { RootsListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { ChatEntry, MemoryUpdate, RoomApi, UpdatesOptions } from "../api.js";
@@ -22,7 +24,8 @@ export const NOT_CONNECTED =
   "link (collab_join_room, or /collab:join <link>).";
 
 export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
-  const dir = resolve(opts.dir ?? process.cwd());
+  // the project folder: --dir, else where the AI tool started us, else (see useClientFolder) the folder it has open
+  let dir = resolve(opts.dir ?? process.cwd());
   // a background job that fails (a network hiccup while reposting the room's address...) must not take the AI's
   // collab tools down with it: note it and go on
   process.on("unhandledRejection", (e: any) => process.stderr.write(`collab: ${e?.message ?? e}\n`));
@@ -132,7 +135,9 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
   registerCollabTools(server, room, toolOpts);
   const stops: (() => Promise<void> | void)[] = [];
   registerRoomTools(server, {
-    dir,
+    get dir() {
+      return dir;
+    },
     client: () => client,
     log,
     stops,
@@ -148,7 +153,37 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
     const info = server.server.getClientVersion();
     if (info?.name) client = info.name.slice(0, 40);
     if (conn && !conn.client) conn.client = client;
+    void useClientFolder();
   };
+
+  /**
+   * Some AI tools start us outside the project (Claude Desktop, Cursor or the Codex app from a global setting: the
+   * home folder, "/"). If the tool tells which folders it has open (MCP roots), work in that one: the one in a room
+   * if there is one, else the first. A folder given with --dir, or a start folder that is in a room, stays.
+   */
+  async function useClientFolder() {
+    if (opts.dir || findProjectRoot(dir) || !server.server.getClientCapabilities()?.roots) return;
+    try {
+      const { roots } = await server.server.listRoots(undefined, { timeout: 10_000 });
+      const open = roots.filter((r) => r.uri.startsWith("file:")).map((r) => resolve(fileURLToPath(r.uri)));
+      const pick = open.find((f) => findProjectRoot(f)) ?? open[0];
+      if (!pick || pick === dir) return;
+      dir = pick;
+      api = null;
+      conn = null;
+      cfg = null;
+      log(`working in the folder the AI tool has open: ${dir}`);
+      await guard?.restart();
+      if (connect() && cfg) {
+        const { resumeHostedHub } = await import("../start.js");
+        const root = (cfg as ProjectConfig).root;
+        await resumeHostedHub(root, log).then((st) => stops.push(...st), (e) => log(`could not restart this folder's hub: ${e?.message ?? e}`));
+      }
+    } catch (e: any) {
+      log(`couldn't ask the AI tool which folder is open: ${e?.message ?? e}`);
+    }
+  }
+  server.server.setNotificationHandler(RootsListChangedNotificationSchema, () => void useClientFolder());
 
   const shutdown = async () => {
     setTimeout(() => process.exit(0), 3000).unref(); // never outlive the AI client because a cleanup step hangs

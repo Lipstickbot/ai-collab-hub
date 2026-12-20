@@ -1473,6 +1473,31 @@ test("the plugin updates itself: a newer build is downloaded, checked file by fi
   }
 });
 
+test("a tunnel this network blocks (the connection is cut, as in some countries) still becomes the link, with a warning", async () => {
+  const { spawn } = await import("node:child_process");
+  const { createServer } = await import("node:net");
+  // where the tunnel's address should be, connections are cut at once: what a blocking network does
+  const cutter = createServer((s) => s.destroy());
+  await new Promise<void>((r) => cutter.listen(0, "127.0.0.1", () => r()));
+  const url = `https://127.0.0.1:${(cutter.address() as { port: number }).port}`;
+  const dir = join(tmp, "blocked-tunnel", "proj");
+  await mkdir(dir, { recursive: true });
+  const env = { ...process.env, COLLAB_HOME: join(tmp, "blocked-tunnel", "home"), COLLAB_TUNNEL: "test", COLLAB_TEST_TUNNEL_URL: url, COLLAB_TUNNEL_WAIT_MS: "1500", COLLAB_NO_UPDATE_CHECK: "1" };
+  const p = spawn(process.execPath, [CLI, "start", "--port", "0", "--no-setup", "--no-share-chat", "Blocked"], { cwd: dir, env });
+  let out = "";
+  p.stdout.on("data", (d) => (out += d));
+  p.stderr.on("data", (d) => (out += d));
+  try {
+    await waitFor(() => /\/collab:join \S+\n/.test(out) && /Keep this running/.test(out), "host is live", 30000);
+    assert.match(out, /test is blocked on this network/);
+    assert.ok(out.includes(`/collab:join ${url}/join/`), out);
+    assert.match(out, /network blocks the tunnel service[\s\S]*Friends in other countries can most likely open it/);
+  } finally {
+    p.kill();
+    cutter.close();
+  }
+});
+
 test("when Cloudflare's tunnel doesn't work from this network, the room tries SSH tunnel services, then the local network", { skip: process.platform === "win32" && "uses POSIX shell stand-ins (for cloudflared, ssh, claude, git)" }, async () => {
   const { spawn } = await import("node:child_process");
   const { chmod } = await import("node:fs/promises");

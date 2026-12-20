@@ -1,0 +1,2 @@
+import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);
+import{UPDATE_BASE,UPDATE_MIRROR,fetchManifest,geminiExtensionVersion,installUpdate,installedUpdate,isNewer,pluginVersion,refreshMarketplace,runNewest,runningBundle,selfUpdateOn,updateHostPlugins}from"./chunk-3HTWM6K4.mjs";import"./chunk-GH7G7UMT.mjs";import"./chunk-JGOO5AJ2.mjs";export{UPDATE_BASE,UPDATE_MIRROR,fetchManifest,geminiExtensionVersion,installUpdate,installedUpdate,isNewer,pluginVersion,refreshMarketplace,runNewest,runningBundle,selfUpdateOn,updateHostPlugins};

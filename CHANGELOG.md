@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.23.0 — 2026-12-20
+
+**Rooms from countries that block tunnels, and AI tools that start outside the project.**
+- Where this computer's network blocks the free tunnel services (it happens in Russia, for example), the room used to
+  give up and offer a link for the local network only, although friends in other countries could have opened the
+  tunnel's link. Now, when a tunnel started but this network cuts the connection to it, its link becomes the room's
+  link, with a plain warning: friends abroad can most likely open it; if they can't, a VPN or your own server helps.
+  A tunnel that answers wrongly (not routed) is still rejected. `/collab:doctor` explains the same instead of an error.
+- Claude Desktop, Cursor or the Codex app can start the collab server outside the project (the home folder). If the
+  AI tool says which folder it has open (MCP roots), the server now works in that folder.
+- `collab-hub start` in a terminal now prints the room's notes (why the link is local only, and so on).
+
 ## 0.22.0 — 2026-12-20
 
 **Gemini CLI connects without trouble.**

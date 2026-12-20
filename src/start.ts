@@ -10,7 +10,7 @@ import { basename, delimiter, join, resolve } from "node:path";
 import { HubClient, makeInvite, TEMP_TUNNEL_HOST as TUNNEL_HOSTS } from "./client.js";
 import type { Task } from "./api.js";
 import { postAddress } from "./rendezvous.js";
-import { robustFetch } from "./net.js";
+import { dnsFailed, robustFetch } from "./net.js";
 import { findProjectRoot, loadConfig, updateJson, userSettings } from "./config.js";
 import { joinFolder, setup } from "./setup.js";
 import { ensureCloudflared } from "./cloudflared.js";
@@ -173,7 +173,7 @@ export async function roomSummary(root: string, publicBase: string | null): Prom
 
 export async function start(o: StartOptions) {
   const say = (m: string) => console.log(m);
-  const { root, publicBase, stops } = await openRoom(o, say);
+  const { root, publicBase, stops, notice } = await openRoom(o, say);
   const cfg = loadConfig(root);
 
   // connect the AI tools on this computer
@@ -207,6 +207,7 @@ export async function start(o: StartOptions) {
   const line = "─".repeat(72);
   say(`\n${line}`);
   for (const l of await roomSummary(root, publicBase)) say(l ? ` ${l}` : "");
+  if (notice) say(`\n Note: ${notice.split("\n").join("\n Note: ")}`);
   say(`${line}\n\nSyncing ${cfg.root}. Keep this running; Ctrl+C to stop.`);
 
   const shutdown = async () => {
@@ -478,7 +479,17 @@ export async function ensureLocalHub(port: number, db: string, stops: Stop[], tr
  * the public address every minute and, when it stops answering (cloudflared died, the edge dropped it, or it never
  * came up), opens a new tunnel and saves the new address in the config of every folder that uses it.
  */
-type Keeper = { url: Promise<string>; current?: string; proc?: ChildProcess; roots: Set<string>; timer?: NodeJS.Timeout; busy?: boolean; posted?: number };
+type Keeper = {
+  url: Promise<string>;
+  current?: string;
+  proc?: ChildProcess;
+  roots: Set<string>;
+  timer?: NodeJS.Timeout;
+  busy?: boolean;
+  posted?: number;
+  /** The address couldn't be checked from this network (it blocks the service): it likely works from elsewhere. */
+  unverified?: boolean;
+};
 const keepers = new Map<number, Keeper>();
 const tunnelProcs = new Set<ChildProcess>();
 process.once("exit", () => tunnelProcs.forEach((p) => p.kill()));
@@ -486,6 +497,21 @@ const envMs = (k: string, d: number) => (process.env[k] !== undefined && process
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Whether a hub answers at `url` (its health page). */
+/**
+ * How the address answers from this computer: "ok" (our hub), "answered" (something else did: the tunnel isn't routed
+ * yet, or never will be), "blocked" (the connection was cut or timed out: this network blocks the service, so the
+ * address may still work from other networks), "gone" (the name doesn't exist).
+ */
+async function hubCheck(url: string, ms: number): Promise<"ok" | "answered" | "blocked" | "gone"> {
+  try {
+    const r = await robustFetch(url, { signal: AbortSignal.timeout(ms) });
+    const j: any = r.ok ? await r.json().catch(() => null) : null;
+    return j?.name === "ai-collab-hub" ? "ok" : "answered";
+  } catch (e) {
+    return dnsFailed(e) ? "gone" : "blocked";
+  }
+}
+
 async function hubAnswers(url: string, ms: number): Promise<boolean> {
   return robustFetch(url, { signal: AbortSignal.timeout(ms) })
     .then((r) => (r.ok ? r.json() : null))
@@ -503,6 +529,10 @@ const TUNNELS: Record<string, (port: number, say: (m: string) => void) => Promis
   "localhost.run": (port, say) => startSshTunnel(port, say, "localhost.run"),
   pinggy: (port, say) => startSshTunnel(port, say, "pinggy"),
   serveo: (port, say) => startSshTunnel(port, say, "serveo"),
+  // tests: a "tunnel" at a given address (COLLAB_TUNNEL=test)
+  ...(process.env.COLLAB_TEST_TUNNEL_URL
+    ? { test: async () => ({ url: process.env.COLLAB_TEST_TUNNEL_URL!, proc: spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)"]) }) }
+    : {}),
 };
 
 /** Temporary public addresses: they change when the tunnel is reopened. */
@@ -538,6 +568,16 @@ async function openTunnel(port: number, say: (m: string) => void, k: Keeper): Pr
   const order = (process.env.COLLAB_TUNNEL || "cloudflare,localhost.run,pinggy,serveo").split(",").map((x) => x.trim()).filter((x) => TUNNELS[x]);
   const wait = envMs("COLLAB_TUNNEL_WAIT_MS", 30_000);
   const problems: string[] = [];
+  // tunnels that started but can't be reached from this network (it blocks them): kept in case none can be checked
+  const blockedHere: { name: string; t: { url: string; proc: ChildProcess } }[] = [];
+  const done = (name: string, t: { url: string; proc: ChildProcess }, unverified: boolean) => {
+    for (const b of blockedHere) if (b.t !== t) b.t.proc.kill();
+    k.proc = t.proc;
+    k.current = t.url;
+    k.unverified = unverified;
+    say(unverified ? `Public link (${name}; this network blocks it, so it couldn't be checked from here): ${t.url}` : `Public link (${name}): ${t.url}`);
+    return t.url;
+  };
   for (const name of order) {
     let t: { url: string; proc: ChildProcess };
     try {
@@ -554,21 +594,26 @@ async function openTunnel(port: number, say: (m: string) => void, k: Keeper): Pr
     // the address must work from the internet before anyone gets it (Cloudflare answers 530 / 1033 until it routes,
     // and forever if this network blocks its tunnel connections)
     let ok = wait <= 0;
+    let onlyBlocked = true; // every check was cut off (never an answer, never a missing name)
     const until = Date.now() + wait;
     while (!ok && Date.now() < until) {
-      ok = await hubAnswers(t.url, 5000);
+      const r = await hubCheck(t.url, 5000);
+      ok = r === "ok";
+      if (r !== "blocked") onlyBlocked = false;
       if (!ok) await sleep(1500);
     }
-    if (ok) {
-      k.proc = t.proc;
-      k.current = t.url;
-      say(`Public link (${name}): ${t.url}`);
-      return t.url;
-    }
+    if (ok) return done(name, t, false);
     problems.push(`${name}: ${t.url} didn't answer from the internet`);
+    if (onlyBlocked && t.proc.exitCode === null) {
+      blockedHere.push({ name, t });
+      say(`${name} is blocked on this network; trying the next way.`);
+      continue;
+    }
     say(`${name} didn't work from this network; trying the next way.`);
     t.proc.kill();
   }
+  const first = blockedHere.find((b) => b.t.proc.exitCode === null);
+  if (first) return done(first.name, first.t, true);
   throw new Error(problems.join("; ") || "no tunnel service configured");
 }
 
@@ -578,7 +623,9 @@ function watchTunnel(port: number, k: Keeper, say: (m: string) => void) {
   let fails = 0;
   k.timer = setInterval(async () => {
     if (k.busy) return;
-    if (k.proc && k.current && (await hubAnswers(k.current, 10_000))) {
+    // an address this network can't reach can't be checked from here either: keep it while its tunnel runs
+    const alive = k.proc && k.proc.exitCode === null;
+    if (k.proc && k.current && ((k.unverified && alive) || (await hubAnswers(k.current, 10_000)))) {
       fails = 0;
       // the notice board forgets after a while (ntfy.sh: 12 hours): post the address again now and then
       if (Date.now() - (k.posted ?? 0) > envMs("COLLAB_REPOST_MS", 6 * 3600_000)) await announceAll(k, k.current);
@@ -633,7 +680,16 @@ async function publicAddress(
     }
     if (root) k.roots.add(root);
     try {
-      return await k.url;
+      const url = await k.url;
+      if (k.unverified) {
+        notices.push(
+          `This computer's network blocks the tunnel service the room's link goes through (it happens in some countries, ` +
+            `e.g. Russia), so the link couldn't be checked from here. Friends in other countries can most likely open it; ` +
+            `people on a network like this one can't. If a friend can't open it: turn on a VPN on this computer and start ` +
+            `the room again, or put the room on your own free server (/collab:server), or let the friend start the room.`,
+        );
+      }
+      return url;
     } catch (e: any) {
       const why = String(e?.message ?? e).split("\n")[0];
       say(`Tunnel not available (${why}); using the local network.`);
