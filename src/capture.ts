@@ -1,6 +1,7 @@
 // Automatic chat sharing and context injection for AI tools that support hooks:
 //   Claude Code  (hooks: SessionStart / UserPromptSubmit / Stop, reads the session transcript)
 //   Gemini CLI   (hooks: SessionStart / BeforeAgent / AfterAgent)
+//   Antigravity  (hooks: PreInvocation / Stop)
 //   Cursor       (hooks: beforeSubmitPrompt / afterAgentResponse)
 //   Codex CLI    (notify program, called after every turn)
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -13,7 +14,7 @@ import { findProjectRoot, loadConfig, rememberRendezvous, type ProjectConfig } f
 import { buildContext } from "./context.js";
 import { isPrivate } from "./redact.js";
 
-export type CaptureSource = "claude-code" | "gemini" | "cursor" | "codex";
+export type CaptureSource = "claude-code" | "gemini" | "antigravity" | "cursor" | "codex";
 
 /** Text to put in the model's context: the project memory (optional) and teammates' new activity. */
 export async function roomContext(cfg: ProjectConfig, opts: { memory: boolean }): Promise<string> {
@@ -139,6 +140,31 @@ export async function handleCapture(source: CaptureSource, input: any, opts: { p
         return JSON.stringify(ctx ? { hookSpecificOutput: { hookEventName: event, additionalContext: ctx } } : {});
       }
       return "{}";
+    }
+
+    case "antigravity": {
+      // Antigravity (CLI, IDE and app; it replaced Gemini CLI): runs hooks in the plugin's own folder and names the
+      // project in workspacePaths. PreInvocation comes before every call of the model, invocationNum 0 being a new message.
+      const folders: string[] = [...(Array.isArray(input?.workspacePaths) ? input.workspacePaths : []), input?.cwd].filter((d) => typeof d === "string" && d);
+      const cfg = configFor(folders.find((d) => findProjectRoot(d)) ?? folders[0]);
+      const event = String(input?.hookEventName ?? "");
+      if (!cfg || !event || (event === "PreInvocation" && Number(input?.invocationNum ?? 0) > 0)) return "{}";
+      // a helper agent's own conversation isn't the person's
+      if (input?.rootConversationId && input.rootConversationId !== input.conversationId) return "{}";
+      const transcript = String(input?.transcriptPath ?? "");
+      if (cfg.shareChat && transcript && existsSync(transcript)) {
+        const { takeNewEntries, antigravityEntries } = await import("./transcript.js");
+        await withRoom(cfg, [], () => takeNewEntries(cfg.root, transcript, (e) => shareEntries(cfg, "antigravity", e), antigravityEntries));
+      }
+      if (event === "Stop") {
+        if (input?.fullyIdle === false || input?.error) return "{}"; // still working in the background, or it failed
+        const { autopilotContinue } = await import("./autopilot.js");
+        const reason = await withRoom(cfg, null, () => autopilotContinue(cfg)).catch(() => null);
+        return JSON.stringify(reason ? { decision: "continue", reason } : {});
+      }
+      if (event !== "PreInvocation") return "{}";
+      const ctx = await hookContext(cfg, { memory: Number(input?.initialNumSteps ?? 0) <= 1 });
+      return JSON.stringify(ctx ? { injectSteps: [{ ephemeralMessage: ctx }] } : {});
     }
 
     case "cursor": {

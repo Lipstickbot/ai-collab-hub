@@ -16,6 +16,8 @@ const text = (t: string, isError = false) => ({ content: [{ type: "text" as cons
 
 export interface RoomToolsContext {
   dir: string;
+  /** Whether it is known which project folder is open (some AI tools tell it a moment after starting us). */
+  folder?: () => Promise<boolean>;
   /** The AI client's name, for attribution. */
   client: () => string | undefined;
   /** Log (stderr / log file): stdout is the MCP protocol. */
@@ -37,6 +39,7 @@ function visibleEntries(dir: string): string[] {
 
 export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
   const connected = () => (findProjectRoot(ctx.dir) ? loadConfig(ctx.dir) : null);
+  const NO_FOLDER = "No project folder is open, so there is nothing to share yet. Tell the user: open a folder for the project (a new, empty one is fine) in this AI app, then ask again.";
   const forTool = (lines: string[]) =>
     lines
       .join("\n")
@@ -67,6 +70,7 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
     },
     async ({ your_name, share_chat, where, hub_url, room_name }) => {
       if (where === "hub" && !hub_url) return text("where = hub needs hub_url.", true);
+      if (ctx.folder && !(await ctx.folder())) return text(NO_FOLDER, true);
       const already = connected();
       if (already && where === "hub") {
         return text(`This folder is already in a room (on ${already.hub}).\n\n` + forTool(await roomSummary(already.root, null)));
@@ -125,6 +129,7 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
       },
     },
     async ({ invite_link, share_chat, your_name, merge_existing_files }) => {
+      if (ctx.folder && !(await ctx.folder())) return text(NO_FOLDER, true);
       const already = connected();
       let target: string;
       try {
@@ -420,23 +425,45 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
   );
 
   server.registerTool(
+    "collab_install_antigravity",
+    {
+      title: "Set up Google Antigravity on this computer",
+      description:
+        "Install ai-collab-hub for Google Antigravity (Gemini on the computer: its CLI \"agy\", IDE and app; it replaced Gemini CLI " +
+        "for personal Google accounts) on this computer: the collab tools, commands, news and chat sharing, for every folder. Use when " +
+        "the user (or a friend at this computer) wants to work in a room with Gemini or Antigravity.",
+      inputSchema: {},
+    },
+    async () => {
+      try {
+        const { installAntigravity } = await import("../antigravity.js");
+        const lines: string[] = [];
+        await installAntigravity((m) => lines.push(m));
+        return text(lines.join("\n"));
+      } catch (e: any) {
+        return text(`Could not set up Antigravity: ${e?.message ?? e}`, true);
+      }
+    },
+  );
+
+  server.registerTool(
     "collab_web_ai_link",
     {
-      title: "Connect a friend's ChatGPT or claude.ai to the room",
+      title: "Connect a friend's ChatGPT, claude.ai or Gemini to the room",
       description:
-        "Make a link that a friend pastes into ChatGPT or claude.ai (as a custom connector / MCP server), so their AI in the " +
+        "Make a link that a friend pastes into ChatGPT, claude.ai or the Gemini app (as a custom connector / custom app / MCP server), so their AI in the " +
         "browser can read and edit the shared project files, read the project memory and the team's chats, and post updates, " +
         "with nothing to install. It's a personal link: it can be revoked with collab_revoke. Only the room's owner or an admin can make one. " +
-        "Gemini in the browser can't add connectors: for it, use the browser extension.",
+        "Google opens custom apps in Gemini only to some people (see the result): the browser extension works for everyone else.",
       inputSchema: {
-        ai: z.enum(["chatgpt", "claude_ai"]).describe("Which web AI the friend uses"),
+        ai: z.enum(["chatgpt", "claude_ai", "gemini"]).describe("Which web AI the friend uses"),
         name: z.string().max(64).optional().describe("The friend's name, if the user said it; default: a free one like \"ChatGPT friend\""),
       },
     },
     async ({ ai, name }) => {
       const cfg = connected();
       if (!cfg) return text("This folder isn't in a room yet: start one with collab_start_room.", true);
-      const label = ai === "chatgpt" ? "ChatGPT" : "claude.ai";
+      const label = { chatgpt: "ChatGPT", claude_ai: "claude.ai", gemini: "Gemini" }[ai];
       try {
         const api = new HubClient(cfg);
         const who = await api.whoami();
@@ -444,9 +471,15 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
         const base = (cfg.publicHub ?? cfg.hub).replace(/\/+$/, "");
         const r = await api.invite(person, base);
         const token = r.invite.split("#")[1];
-        const url = `${base}/mcp/${cfg.room}/${token}?client=${ai === "chatgpt" ? "chatgpt" : "claude.ai"}`;
+        const url = ai === "gemini" ? `${base}/gemini/${cfg.room}/${token}` : `${base}/mcp/${cfg.room}/${token}?client=${ai === "chatgpt" ? "chatgpt" : "claude.ai"}`;
         const steps =
-          ai === "chatgpt"
+          ai === "gemini"
+            ? `On a computer, at gemini.google.com: Settings → Connected Apps (in some accounts: Customize → Connectors) → Custom apps → Add a custom app. ` +
+              `Paste the link, press Next / Connect, and on the room's page press Allow. After that it also works in Gemini on the phone.\n` +
+              `Google's conditions (December 2026): a personal Google account, 18 or older, in the US, activity (History) turned on. ` +
+              `If the option is missing: the browser extension connects any Gemini chat, and Google Antigravity (Gemini on the computer) ` +
+              `connects with one command: agy plugin install https://github.com/Lipstickbot/ai-collab-hub`
+            : ai === "chatgpt"
             ? `In ChatGPT: Settings → Apps & Connectors → Advanced settings → turn on Developer mode → Create (custom connector). ` +
               `Name: collab hub. MCP server URL: the link. Authentication: none. Then, in a chat, pick "collab hub" from the + menu. ` +
               `(Custom connectors depend on the ChatGPT plan; if the option is missing, use the browser extension instead.)`

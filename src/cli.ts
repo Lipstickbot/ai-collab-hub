@@ -45,6 +45,9 @@ Create a room and invite people:
 Codex (once per computer; then ask Codex to start or join a room in any folder):
   collab-hub install codex
 
+Google Antigravity (CLI, IDE and app), the same; or: agy plugin install https://github.com/Lipstickbot/ai-collab-hub
+  collab-hub install antigravity
+
 Join a room from your project folder, then hook up your AI:
   collab-hub join '<invite link>' --name Alice [--no-share-chat]
   collab-hub setup claude-code | gemini | cursor | claude-desktop | codex | remote
@@ -266,7 +269,12 @@ async function main() {
         installCodex();
         return;
       }
-      if (cmd === "install") throw new Error("usage: collab-hub install codex   (Claude Code and Gemini CLI: see the README)");
+      if (args[0] === "antigravity" || args[0] === "agy") {
+        const { installAntigravity } = await import("./antigravity.js");
+        await installAntigravity();
+        return;
+      }
+      if (cmd === "install") throw new Error("usage: collab-hub install codex | antigravity   (Claude Code and Gemini CLI: see the README)");
       return setup(args[0], o.command ?? "collab-hub", o.dir);
 
     case "mcp": {
@@ -488,9 +496,9 @@ function shareChatFlag(o: { "share-chat"?: boolean; "no-share-chat"?: boolean })
 
 /** Read a hook's JSON input from stdin (or, for Codex, the last argument) and handle it. */
 async function capture(source: string, rest: string[]) {
-  const sources = ["claude-code", "gemini", "cursor", "codex"];
+  const sources = ["claude-code", "gemini", "antigravity", "cursor", "codex"];
   if (!sources.includes(source)) throw new Error(`usage: collab-hub capture <${sources.join("|")}>`);
-  const safe = source === "gemini" ? "{}" : source === "cursor" ? '{"continue":true}' : "";
+  const safe = source === "gemini" || source === "antigravity" ? "{}" : source === "cursor" ? '{"continue":true}' : "";
   // never block the user's AI for long, whatever happens
   const guard = setTimeout(() => {
     if (safe) process.stdout.write(safe + "\n");

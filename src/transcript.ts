@@ -64,6 +64,49 @@ export function transcriptToEntries(lines: string[], root: string): ChatEntry[] 
   return out;
 }
 
+/** What the person typed, in Antigravity's transcript: without the notes it adds around it. */
+const typed = (s: string) => (/<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(s)?.[1] ?? s.replace(/<([A-Z_]+)>[\s\S]*?<\/\1>/g, "")).trim();
+
+/** The same for an Antigravity transcript (transcript_full.jsonl: one step per line). */
+export function antigravityEntries(lines: string[], root: string): ChatEntry[] {
+  const out: ChatEntry[] = [];
+  let text: string[] = [];
+  let files: string[] = [];
+  let hidden = false;
+  const flush = () => {
+    let t = text.join("\n\n").trim();
+    if (files.length) t += `${t ? "\n\n" : ""}[edited: ${[...new Set(files)].join(", ")}]`;
+    if (t) out.push({ role: "ai", text: t });
+    text = [];
+    files = [];
+  };
+  for (const line of lines) {
+    let d: any;
+    try {
+      d = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (d?.type === "USER_INPUT" && d.source === "USER_EXPLICIT" && typeof d.content === "string") {
+      flush();
+      const t = typed(d.content);
+      hidden = isPrivate(t);
+      if (t && !hidden) out.push({ role: "user", text: t });
+    } else if (d?.type === "PLANNER_RESPONSE" && !hidden) {
+      if (typeof d.content === "string" && d.content.trim()) text.push(d.content.trim());
+      for (const c of Array.isArray(d.tool_calls) ? d.tool_calls : []) {
+        if (!/^(write|edit|replace|multi_replace|create)_/.test(String(c?.name ?? ""))) continue;
+        const p = Object.entries(c.args ?? {}).find(([k, v]) => typeof v === "string" && /^(target_?file|(absolute_?)?(file_?)?path|file)$/i.test(k))?.[1] as string | undefined;
+        if (!p) continue;
+        const rel = isAbsolute(p) ? relative(root, p) : p;
+        files.push(!rel || rel.startsWith("..") ? p : rel.split("\\").join("/"));
+      }
+    }
+  }
+  flush();
+  return out;
+}
+
 // ---- incremental reading, remembered per transcript file ------------------------------------
 
 interface ChatState {
@@ -84,7 +127,7 @@ async function loadState(root: string): Promise<ChatState> {
  * Return the entries added to a transcript since the last call, and remember the position.
  * Only complete lines are consumed, so a line still being written is picked up next time.
  */
-export async function takeNewEntries(root: string, transcriptPath: string, send?: (entries: ChatEntry[]) => Promise<unknown>): Promise<ChatEntry[]> {
+export async function takeNewEntries(root: string, transcriptPath: string, send?: (entries: ChatEntry[]) => Promise<unknown>, read = transcriptToEntries): Promise<ChatEntry[]> {
   if (!existsSync(transcriptPath)) return [];
   const state = await loadState(root);
   const raw = await readFile(transcriptPath, "utf8");
@@ -92,7 +135,7 @@ export async function takeNewEntries(root: string, transcriptPath: string, send?
   const complete = all.slice(0, -1); // the last piece is "" (file ends with a newline) or a line still being written
   const from = state[transcriptPath] ?? 0;
   if (complete.length <= from) return [];
-  const entries = transcriptToEntries(complete.slice(from), root);
+  const entries = read(complete.slice(from), root);
   // marked as shared only once they are: if the room doesn't answer, they go next time
   if (send && entries.length) await send(entries);
   state[transcriptPath] = complete.length;

@@ -188,6 +188,10 @@ export async function start(o: StartOptions) {
       else await setup(c, command, root);
     }
     if (found.includes("codex") && !codexInstalled()) say(`\nCodex found: run "collab-hub install codex" once, then restart Codex.`);
+    if (hasAntigravity()) {
+      const { antigravityPluginVersion } = await import("./antigravity.js");
+      if (!antigravityPluginVersion()) say(`\nAntigravity found: run "collab-hub install antigravity" once, then restart Antigravity.`);
+    }
     if (!found.length) say(`\nNo AI coding tool found on this computer. Connect one later with "collab-hub setup <tool>",\nor use ChatGPT / claude.ai / Gemini in the browser with the extension (see extension/README.md).`);
   }
 
@@ -798,10 +802,17 @@ export function detectClients(): string[] {
   const has = (bin: string, dir: string) => onPath(bin) || existsSync(join(home, dir));
   const out: string[] = [];
   if (has("claude", ".claude")) out.push("claude-code");
-  if (has("gemini", ".gemini")) out.push("gemini");
+  // (Antigravity, its successor, keeps its settings in ~/.gemini too)
+  if (onPath("gemini") || existsSync(join(home, ".gemini", "settings.json")) || (existsSync(join(home, ".gemini")) && !hasAntigravity())) out.push("gemini");
   if (has("cursor", ".cursor")) out.push("cursor");
   if (has("codex", ".codex")) out.push("codex");
   return out;
+}
+
+/** Whether Google Antigravity is on this computer. */
+export function hasAntigravity(): boolean {
+  const g = join(homedir(), ".gemini");
+  return onPath("agy") || ["antigravity-cli", "antigravity", "config"].some((d) => existsSync(join(g, d)));
 }
 
 /** Whether the Claude Code plugin from this repository's marketplace is installed for this user. */

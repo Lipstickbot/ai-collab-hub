@@ -1150,7 +1150,7 @@ test("`install codex`: one command sets up Codex in every folder (MCP server, no
   await client.connect(new StdioClientTransport({ command: installed, args: ["mcp"], cwd: folder, env: { ...env, COLLAB_PLUGIN: "1" } as Record<string, string> }));
   const tools = (await client.listTools()).tools.map((x) => x.name);
   await client.close();
-  for (const name of ["collab_start_room", "collab_join_room", "collab_web_ai_link", "collab_status", "collab_install_codex"]) assert.ok(tools.includes(name), name);
+  for (const name of ["collab_start_room", "collab_join_room", "collab_web_ai_link", "collab_status", "collab_install_codex", "collab_install_antigravity"]) assert.ok(tools.includes(name), name);
 
   // the same from a Claude Code chat (/collab:connect codex): the plugin's MCP server installs Codex
   const env2 = { ...env, CODEX_HOME: join(t, "codex2"), COLLAB_HOME: join(t, "collab2") } as Record<string, string>;

@@ -14,7 +14,7 @@
 
 <p align="center">
   <img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude_Code-plugin-FF3D7F">
-  <img alt="Gemini CLI extension" src="https://img.shields.io/badge/Gemini_CLI-extension-8B5CFF">
+  <img alt="Gemini: Antigravity plugin" src="https://img.shields.io/badge/Gemini-Antigravity_plugin-8B5CFF">
   <img alt="MCP" src="https://img.shields.io/badge/MCP-any_client-FF8A3D">
   <img alt="Node.js 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-111118">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-111118">
@@ -26,7 +26,7 @@
   <a href="#install">Install</a> ·
   <a href="#what-gets-shared">What gets shared</a> ·
   <a href="#work-as-a-team">Tasks &amp; autopilot</a> ·
-  <a href="#claude-code-plugin-and-gemini-cli-extension">Commands</a> ·
+  <a href="#commands-in-claude-code-gemini-and-codex">Commands</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="README.ru.md">По-русски</a>
 </p>
@@ -48,16 +48,17 @@ It's also in the [official MCP registry](https://registry.modelcontextprotocol.i
 
 ## What's new
 
+- **Gemini connects with one command** (0.27): `agy plugin install https://github.com/Lipstickbot/ai-collab-hub`, or
+  `/collab:connect gemini` in Claude. [More](#gemini)
 - **The optimizer hands out tasks by itself** (0.26): someone joins, runs out of work or goes away, and waiting tasks move
   to whoever is free, so everything is done in fewer steps. [More](#work-as-a-team)
 - **One file for Claude Desktop** (0.24.4): download `ai-collab-hub.mcpb` from the
   [latest release](https://github.com/Lipstickbot/ai-collab-hub/releases/latest), open it with Claude, pick your project folder.
 - **Send changes for review** (0.24): say *"send my changes for review"*, and a teammate applies or rejects them, in
-  their AI chat or on the room's page. [More](#claude-code-plugin-and-gemini-cli-extension)
+  their AI chat or on the room's page. [More](#commands-in-claude-code-gemini-and-codex)
 - **Notifications** (0.24): your screen shows when teammates change files, write or send changes.
 - **Tasks by person** (0.24): the board shows who does what now and what's next.
-- **Gemini CLI installs without trouble**, also on Node.js 20 (0.22), and **rooms work from networks that block tunnels**
-  as long as friends can open the link (0.23).
+- **Rooms work from networks that block tunnels** as long as friends can open the link (0.23).
 - **Move a room to your own server** with one sentence (0.21), and **any AI chat**, even on a phone, through the room's page (0.20).
 - **Out of limits? `/collab:handoff`** passes the work to a friend's AI; **`/collab:undo`** brings back any version (0.18).
 
@@ -77,8 +78,75 @@ Everything, version by version: [CHANGELOG.md](CHANGELOG.md).
   <img src="assets/how-it-works.png" alt="Claude Code, Gemini CLI, Cursor, Codex, ChatGPT, claude.ai and Gemini web all connect to one room" width="820">
 </p>
 
-It is built on the **Model Context Protocol (MCP)**, the open standard that Claude, ChatGPT, Gemini CLI,
+It is built on the **Model Context Protocol (MCP)**, the open standard that Claude, ChatGPT, Gemini,
 Cursor, Codex, VS Code and others use to plug in tools. One small server works with all of them.
+
+## Everything it does now
+
+**One project**
+- live folder sync without git: text, pictures, fonts, PDFs, the same for everyone within a second;
+- two people's edits in different places merge by themselves; clashing ones are combined by your AI (`/collab:merge`);
+- every version of every file is kept, and any of them can come back (`/collab:undo`);
+- send mode: changes enter the project when a teammate applies them (`/collab:review`).
+
+**One context**
+- everyone's conversation with their AI, open to the team (`/collab:chats`); `#private` and secrets never leave;
+- a project memory: goal, decisions, what's done, what's next (`/collab:save`);
+- the team's news reaches each AI by itself; newcomers get the whole project explained; a summary when you ask (`/collab:catch-up`);
+- hand your work to a friend when you run out of limits (`/collab:handoff`).
+
+**Teamwork**
+- a plan and a task board with a coordinator and review (`/collab:plan`, `/collab:tasks`), also by person;
+- an optimizer that hands waiting tasks to whoever is free (`/collab:optimize`);
+- an autopilot: the next task comes by itself, and Claude and Gemini (Antigravity) take it without your message (`/collab:autopilot`);
+- who did how much (`/collab:stats`), who is online, roles, admins and personal invites (`/collab:team`, `/collab:invite`);
+- notifications on the screen and in the browser.
+
+**Where the room lives**
+- on your computer, with a free internet address and no sign-up; friends find the room again when the address changes;
+- on your own free Cloudflare or Render server, always on (`/collab:server`); moving there takes one sentence;
+- the room's page in the browser: feed, files (zip download), memory, tasks, proposals, conversations, team.
+
+**Which AIs connect**
+
+| AI | How | Files in your folder | Chat shared by itself | Goes on by itself |
+|---|---|---|---|---|
+| Claude (app, Claude Code) | plugin | yes | yes | yes |
+| Gemini on a computer (Antigravity: CLI, IDE, app) | plugin | yes | yes | yes |
+| Codex | one command | yes | yes | no |
+| Cursor | `collab-hub start` | yes | yes | no |
+| Claude Desktop | the `.mcpb` file | yes | the AI logs it | no |
+| ChatGPT, claude.ai in the browser | a link | through the room | with the extension | no |
+| Gemini in the browser and on the phone | a link ([Google's conditions](#gemini)) or the extension | through the room | with the extension | no |
+| any other chat, also on a phone | the room's page, copy and paste | through the room | no | no |
+
+**And:** the plugin updates itself, `/collab:doctor` finds what's wrong, no Node.js to install, free and open source (MIT).
+
+## Gemini
+
+In June 2026 Google replaced Gemini CLI with **Antigravity** for personal accounts. There are three ways to connect Gemini.
+
+**1. On a computer: Antigravity** (the terminal program, the editor or the app). The best way: files in your folder, news and
+chats shared, autopilot. In a terminal, once:
+
+```
+agy plugin install https://github.com/Lipstickbot/ai-collab-hub
+```
+
+Restart Antigravity, open the project folder and type `/collab:start` or `/collab:join <link>`. With the Claude plugin on the
+same computer you don't need a terminal: type `/collab:connect gemini` in Claude.
+
+**2. In the browser: gemini.google.com**, and then in the phone app too. Someone with the plugin types `/collab:connect gemini`
+and sends you the link. In Gemini: Settings → Connected Apps → Custom apps → Add a custom app, paste the link, press Allow.
+Google opens this only to some people for now: a personal account, 18 or older, in the US, with history turned on.
+
+**3. Everyone else:** the [browser extension](extension/README.md), or the room's page → **Any AI chat**.
+
+The first way is tested in Google's own program on Linux and Windows (with a stand-in for Gemini's answers, no account). The
+second follows MCP's sign-in standard but hasn't been tried in the live Gemini app yet:
+[tell us](https://github.com/Lipstickbot/ai-collab-hub/issues) how it goes. Gemini CLI with a paid API key works as before:
+`gemini extensions install https://github.com/Lipstickbot/ai-collab-hub`. Installed our Gemini extension in Antigravity earlier?
+Install the plugin with the command above and remove the old one: `agy plugin uninstall ai-collab-hub`.
 
 ## Install
 
@@ -89,8 +157,9 @@ In **Claude Code**, install the plugin and do everything from the chat:
 /plugin install collab@ai-collab-hub
 
 /collab:start            → you: opens a room for this project and gives you one link to send
-/collab:join <link>      → your friends, in their Claude Code (or Gemini CLI / Codex, below)
+/collab:join <link>      → your friends, in their Claude Code (or Gemini / Codex, below)
 /collab:connect chatgpt  → a link for a friend's ChatGPT or claude.ai in the browser, nothing to install
+/collab:connect gemini   → sets up Gemini on this computer (Antigravity), or a link for a friend's Gemini
 /collab:connect codex    → sets up OpenAI Codex on this computer
 /collab:chats Bob        → read Bob's conversation with his AI, as a notebook
 /collab:merge            → combine two people's edits of the same lines into one version
@@ -118,9 +187,8 @@ file), and updates its own commands in the Claude app (or the Gemini CLI extensi
 again, and you're on the new version. To get it right away, ask your AI *"update collab"*. A server on Cloudflare
 updates itself once a day; `/collab:doctor` tells you if anything is out of date and what to do.
 
-In **Gemini CLI**: `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub`, then the same `/collab:…`
-commands. Moved to **Antigravity CLI**? Install the Gemini extension as above, then run `agy plugin import gemini`
-(Google's migration step; not yet tested by us, [tell us](https://github.com/Lipstickbot/ai-collab-hub/issues) how it goes).
+In **Gemini** (Google Antigravity): `agy plugin install https://github.com/Lipstickbot/ai-collab-hub`, then the same
+`/collab:…` commands. [More about Gemini](#gemini)
 
 In **Codex** (CLI, IDE extension or app), once per computer: `/collab:connect codex` in Claude Code, or in a terminal
 
@@ -173,7 +241,7 @@ also on the room page's **Tasks** tab.
 - **On your computer, in Claude Code**: when Claude finishes a task, it goes straight on to your next one and tells you
   in one line, instead of waiting for your message. It never pushes the same task twice, does at most a dozen tasks a
   day, and stops when you said to wait or a task needs your decision. Turn it off with `/collab:autopilot off`.
-  Other AIs (Codex, Gemini CLI, Cursor) don't continue on their own: they get the chat message and see their next task
+  The same in Gemini (Antigravity). Other AIs (Codex, Gemini CLI, Cursor) don't continue on their own: they get the chat message and see their next task
   in their context.
 
 **Optimizer** (on by default). From the first task on, whenever a plan is made, someone joins, finishes, gets stuck or
@@ -213,12 +281,12 @@ for a team where **everyone keeps their own AI**:
 
 | | ai-collab-hub |
 |---|---|
-| Different AIs in one project | Claude Code, Gemini CLI, Cursor, Codex, Claude Desktop **and** ChatGPT, claude.ai, Gemini in the browser |
+| Different AIs in one project | Claude Code, Gemini (Antigravity), Cursor, Codex, Claude Desktop **and** ChatGPT, claude.ai, Gemini in the browser |
 | Both directions in web chats | the extension shares the chat you choose, and the **⤵ Team** button gives that AI your team's news |
 | The project itself | live folder sync without git, every version kept, conflicts never lose work |
 | What happened and why | shared conversations + a shared project memory every AI reads first |
 | Coordination | a task board with a coordinator and review, an autopilot that hands out the next task, contribution stats |
-| Getting started | a Claude Code plugin and a Gemini CLI extension (`/collab:start`, `/collab:join`), or one terminal command each |
+| Getting started | plugins for Claude Code and Google Antigravity (`/collab:start`, `/collab:join`), or one terminal command each |
 | Who gets in | personal invite links with fixed names, revocable at any time |
 | Privacy | secrets masked on your machine, files with secrets held back, `#private`, take back what you shared |
 | Ownership | open source (MIT), your own hub: one Node.js process and one SQLite file |
@@ -279,6 +347,7 @@ and the AI's internal reasoning are left out. Wherever the AI tool allows it, sh
 | Your AI | How your chat gets shared | Earlier chats |
 |---|---|---|
 | Claude Code | hooks read the session transcript after every turn | `collab-hub chat import` (all sessions of the folder) |
+| Gemini (Antigravity) | hooks read the conversation's transcript after every turn | `save_context` prompt |
 | Gemini CLI | `AfterAgent` hook gets each prompt and answer | `save_context` prompt |
 | Cursor | `beforeSubmitPrompt` / `afterAgentResponse` hooks | `save_context` prompt |
 | Codex CLI | the `notify` program receives each finished turn | `save_context` prompt |
@@ -322,13 +391,13 @@ edit it by hand), with sections: **Overview, Decisions, Current state, Next step
   Your AI summarises the conversation into the memory, without secrets.
 - **Joining late**: the `catch_up` prompt reads the memory and recent activity and briefs you.
 
-## Claude Code plugin and Gemini CLI extension
+## Commands in Claude Code, Gemini and Codex
 
 The easiest way in: everything happens in your AI chat, nothing to configure per project.
 
-| | Claude Code | Gemini CLI |
+| | Claude Code | Gemini (Antigravity) |
 |---|---|---|
-| Install (once) | `/plugin marketplace add Lipstickbot/ai-collab-hub` then `/plugin install collab@ai-collab-hub` | `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub` |
+| Install (once) | `/plugin marketplace add Lipstickbot/ai-collab-hub` then `/plugin install collab@ai-collab-hub` | `agy plugin install https://github.com/Lipstickbot/ai-collab-hub` |
 | Start a room for this folder | `/collab:start` | `/collab:start` |
 | Invite someone (personal link) | `/collab:invite Bob` | `/collab:invite Bob` |
 | Join a friend's room | `/collab:join <link>` | `/collab:join <link>` |
@@ -347,7 +416,7 @@ The easiest way in: everything happens in your AI chat, nothing to configure per
 | Next task by itself | `/collab:autopilot` | `/collab:autopilot` |
 | Speed the project up | `/collab:optimize` | `/collab:optimize` |
 | Who did how much | `/collab:stats` | `/collab:stats` |
-| Connect ChatGPT, claude.ai, Codex | `/collab:connect` | `/collab:connect` |
+| Connect Gemini, ChatGPT, claude.ai, Codex | `/collab:connect` | `/collab:connect` |
 
 **Send instead of sharing live.** Say *"send my changes for review"*: the team is told, and a teammate (or their AI)
 applies or rejects them, also from the room page's Proposals tab. With send mode on (*"turn on send mode"*), your
@@ -536,7 +605,8 @@ Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub cr
 | `collab_team` / `collab_make_admin` / `collab_team_link` | Who's in and their roles; make or unmake an admin; the team link (or a new one) |
 | `collab_conflicts` | Find and merge edits that collided |
 | `collab_chat_sharing` / `collab_room_page` | Turn sharing your conversation on or off; the link to the room's page |
-| `collab_web_ai_link` / `collab_install_codex` | Connect a friend's ChatGPT or claude.ai; set up Codex on this computer |
+| `collab_web_ai_link` | A link for a friend's ChatGPT, claude.ai or Gemini |
+| `collab_install_antigravity` / `collab_install_codex` | Set up Gemini (Google Antigravity) or Codex on this computer |
 | `collab_update` | Update ai-collab-hub now |
 | `collab_server` / `collab_move_room_to_server` | Create new rooms on your own server (permanent address), or stop; move this folder's room there |
 | `collab_doctor` | Check-up: what works, what doesn't and how to fix it (changes nothing) |
@@ -640,7 +710,8 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 - [x] Pictures, fonts, PDFs and other binary files
 - [ ] Git bridge: export the room as a branch/commit, import a repo into a room
 - [x] Optimizer: finds bottlenecks and hands the tasks out better
-- [ ] Autopilot for Codex and Gemini CLI (continue on their own, like Claude Code)
+- [x] Gemini: a plugin for Google Antigravity with autopilot, and a link for the Gemini app
+- [ ] Autopilot for Codex and Cursor (continue on their own, like Claude Code)
 - [x] Your own free server: Cloudflare, or Render with encrypted backups on GitHub
 - [ ] A shared public server, so nobody needs to set one up
 - [ ] Publish to npm (`npx ai-collab-hub`) and the extension to the Chrome Web Store

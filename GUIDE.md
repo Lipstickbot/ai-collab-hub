@@ -20,7 +20,7 @@ Open the **Claude** app (or Claude Code) and send these two lines in the chat, o
 Close the app and open it again. Done.
 
 > Other AIs: **Codex** — type `/collab:connect codex` in Claude.
-> **Gemini CLI** — in a terminal: `gemini extensions install https://github.com/Lipstickbot/ai-collab-hub`, answer `y` to its questions, then restart Gemini. Same commands: `/collab:start`, `/collab:join <link>`.
+> **Gemini** (Google Antigravity) — in a terminal: `agy plugin install https://github.com/Lipstickbot/ai-collab-hub`, then restart Antigravity. Or type `/collab:connect gemini` in Claude. Same commands: `/collab:start`, `/collab:join <link>`.
 
 ## Step 2. Start a room
 
@@ -40,6 +40,7 @@ Send your friend the link. What they do depends on where they work:
 |---|---|
 | **Claude** (with the plugin from step 1) | types `/collab:join <link>` |
 | **ChatGPT with connectors** (paid plan, on a computer) | you type `/collab:connect chatgpt` in Claude and send them that link; they add it on chatgpt.com: Settings → Apps & Connectors → turn on developer mode → Create |
+| **Gemini in the browser** (personal account, 18+, US for now) | you type `/collab:connect gemini` and send them that link; they add it on gemini.google.com: Settings → Connected Apps → Add a custom app → Allow |
 | **Any chat, a phone, free ChatGPT** | opens the **room's page** (ask Claude: "give me the room's page link") → tab **Any AI chat** → **Copy the project for your AI** → pastes it into their chat → pastes the AI's answer back and clicks **Save to the room** |
 
 That's it. The files are shared, and the AIs see each other's work.

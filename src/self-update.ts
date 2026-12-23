@@ -195,7 +195,7 @@ export async function refreshMarketplace(): Promise<boolean> {
 export function pluginVersion(): string | null {
   try {
     const cli = process.argv[1] ?? "";
-    if (!/[\\/]lib[\\/]cli\.mjs$/.test(cli) || /[\\/]updates[\\/]/.test(cli)) return null;
+    if (!/[\\/]lib[\\/]cli\.mjs$/.test(cli) || /[\\/](updates|\.gemini)[\\/]/.test(cli)) return null;
     return JSON.parse(readFileSync(join(dirname(cli), "..", ".claude-plugin", "plugin.json"), "utf8")).version ?? null;
   } catch {
     return null;
@@ -203,7 +203,7 @@ export function pluginVersion(): string | null {
 }
 
 /** Run a program without a window or a prompt; resolves with whether it succeeded. */
-async function runQuiet(cmd: string, args: string[], ms = 120_000): Promise<boolean> {
+export async function runQuiet(cmd: string, args: string[], ms = 120_000): Promise<boolean> {
   const { execFile } = await import("node:child_process");
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
   delete env.CLAUDECODE; // the claude CLI's plugin commands, not a nested session
@@ -244,5 +244,8 @@ export async function updateHostPlugins(latest: string): Promise<string[]> {
   }
   const gv = geminiExtensionVersion();
   if (gv && isNewer(latest, gv) && (await runQuiet("gemini", ["extensions", "update", "ai-collab-hub"]))) done.push("gemini");
+  const { antigravityPluginVersion, ANTIGRAVITY_REPO } = await import("./antigravity.js");
+  const av = antigravityPluginVersion();
+  if (av && isNewer(latest, av) && (await runQuiet("agy", ["plugin", "install", ANTIGRAVITY_REPO]))) done.push("antigravity");
   return done;
 }

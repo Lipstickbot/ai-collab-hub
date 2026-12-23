@@ -47,7 +47,8 @@ export async function doctor(dir: string): Promise<string> {
 
   // ---- AI tools on this computer ----
   const { hasClaudePlugin, codexInstalled, hasGeminiExtension } = await import("./start.js");
-  const tools = [hasClaudePlugin() && "Claude plugin", codexInstalled() && "Codex", hasGeminiExtension() && "Gemini CLI extension"].filter(Boolean);
+  const { antigravityPluginVersion } = await import("./antigravity.js");
+  const tools = [hasClaudePlugin() && "Claude plugin", codexInstalled() && "Codex", hasGeminiExtension() && "Gemini CLI extension", antigravityPluginVersion() && "Antigravity"].filter(Boolean);
   add(null, `Connected AI tools on this computer: ${tools.join(", ") || "none found"}.`);
 
   // ---- your own server ----

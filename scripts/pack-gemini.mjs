@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..");
-const parts = ["gemini-extension.json", "commands", "hooks", "plugin", "LICENSE", "README.md"].filter((p) => existsSync(join(root, p)));
+const parts = ["gemini-extension.json", ".antigravity-plugin", "mcp_config.json", "hooks.json", "commands", "hooks", "plugin", "LICENSE", "README.md"].filter((p) => existsSync(join(root, p)));
 const out = join(root, "dist-release");
 mkdirSync(out, { recursive: true });
 for (const platform of ["darwin", "linux", "win32"]) {

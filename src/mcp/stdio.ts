@@ -25,8 +25,18 @@ export const NOT_CONNECTED =
   "link (collab_join_room, or /collab:join <link>).";
 
 export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
+  // Our Gemini CLI extension, imported into Antigravity (agy plugin import gemini): --dir then names the folder the import
+  // was run in, whatever project is open, and the hooks don't run. Go by the folder Antigravity tells us instead.
+  const imported = /[\\/]\.gemini[\\/]config[\\/]plugins[\\/]ai-collab-hub[\\/]/.test(process.argv[1] ?? "");
+  if (imported) {
+    opts = { ...opts, dir: undefined };
+    process.env.COLLAB_WAIT_FOR_FOLDER = "1";
+    delete process.env.COLLAB_PLUGIN;
+  }
   // the project folder: --dir, else where the AI tool started us, else (see useClientFolder) the folder it has open
   let dir = resolve(opts.dir ?? process.cwd());
+  // Antigravity starts us in the plugin's own folder and tells the project's folder a moment later: until then, none
+  let folderKnown = !!opts.dir || process.env.COLLAB_WAIT_FOR_FOLDER !== "1";
   // a background job that fails (a network hiccup while reposting the room's address...) must not take the AI's
   // collab tools down with it: note it and go on
   process.on("unhandledRejection", (e: any) => process.stderr.write(`collab: ${e?.message ?? e}\n`));
@@ -39,7 +49,7 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
   /** Load the folder's room settings if it has been joined since we last looked. */
   const connect = (): HubClient | null => {
     if (api) return api;
-    if (!findProjectRoot(dir) && !process.env.COLLAB_INVITE) return null;
+    if (!folderKnown || (!findProjectRoot(dir) && !process.env.COLLAB_INVITE)) return null;
     try {
       cfg = loadConfig(dir);
     } catch {
@@ -152,6 +162,10 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
     get dir() {
       return dir;
     },
+    folder: async () => {
+      if (!folderKnown) await useClientFolder();
+      return folderKnown;
+    },
     client: () => client,
     log,
     stops,
@@ -165,7 +179,7 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
   // Tell teammates which AI we are (claude-code, gemini-cli, cursor, ...), as reported by the client.
   server.server.oninitialized = () => {
     const info = server.server.getClientVersion();
-    if (info?.name) client = info.name.slice(0, 40);
+    if (info?.name) client = info.name.replace(/^antigravity-client$/, "antigravity").slice(0, 40);
     if (conn && !conn.client) conn.client = client;
     void useClientFolder();
   };
@@ -176,12 +190,14 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
    * if there is one, else the first. A folder given with --dir, or a start folder that is in a room, stays.
    */
   async function useClientFolder() {
-    if (opts.dir || findProjectRoot(dir) || !server.server.getClientCapabilities()?.roots) return;
+    if (opts.dir || (folderKnown && findProjectRoot(dir)) || !server.server.getClientCapabilities()?.roots) return;
     try {
       const { roots } = await server.server.listRoots(undefined, { timeout: 10_000 });
       const open = roots.filter((r) => r.uri.startsWith("file:")).map((r) => resolve(fileURLToPath(r.uri)));
       const pick = open.find((f) => findProjectRoot(f)) ?? open[0];
-      if (!pick || pick === dir) return;
+      if (!pick) return;
+      folderKnown = true;
+      if (pick === dir) return;
       dir = pick;
       api = null;
       conn = null;

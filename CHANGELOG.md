@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.27.0 — 2026-12-23
+
+**Gemini connects easily again.** In June 2026 Google replaced Gemini CLI with Antigravity for personal accounts.
+- **Antigravity** (CLI, IDE and app): `agy plugin install https://github.com/Lipstickbot/ai-collab-hub`, or
+  `/collab:connect gemini` in Claude, then the same `/collab:…` commands. It hears the team's news with each message, shares
+  each turn with the room and, with the autopilot on, goes on with its next task. No Node.js needed.
+- Installing our Gemini CLI extension in Antigravity looked fine but didn't work: every project was tied to the folder the
+  install was run in, and the conversation wasn't shared. If you did that, run the command above and
+  `agy plugin uninstall ai-collab-hub`.
+- **The Gemini app** (gemini.google.com, then also on the phone): `/collab:connect gemini` makes a link to add as a custom
+  app, with the sign-in Gemini asks for. Google opens custom apps only to some people for now (personal account, 18+, in the US).
+- New: `collab_install_antigravity`, `collab-hub install antigravity`. The plugin is tested in Google's own Antigravity CLI
+  on Linux and Windows on every change.
+- The room page's Connect tab has Gemini, and is in Russian for Russian browsers.
+- Both READMEs list everything the project can do now.
+
 ## 0.26.0 — 2026-12-23
 
 - The optimizer now works by itself, from the first task on: when a plan is made, someone joins, finishes, gets stuck, puts a task back or goes away, it hands out the waiting tasks so that everything is done in fewer steps, and tells the people concerned in the chat. Nothing to press.

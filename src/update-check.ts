@@ -100,7 +100,7 @@ export function updateNote(): string {
   // a copy that can't update itself (npx, a source checkout)
   return (
     `\n\nTell the user (once, briefly, in their language): a newer version of ai-collab-hub is out (${v}; this is ${VERSION}). ` +
-    `To update in Claude Code: /plugin update collab@ai-collab-hub, then restart the app. Gemini CLI: gemini extensions update ai-collab-hub. ` +
+    `To update in Claude Code: /plugin update collab@ai-collab-hub, then restart the app. Gemini (Antigravity): agy plugin install https://github.com/Lipstickbot/ai-collab-hub. ` +
     `From the terminal: npx -y github:Lipstickbot/ai-collab-hub start.`
   );
 }
@@ -121,7 +121,7 @@ export async function updateNow(): Promise<string> {
     : "";
   if (got && !(v && isNewer(v, got.version))) return `Updated to ${got.version} (running now: ${VERSION}). ${restart}${clickPath}`;
   if (v && selfUpdateOn()) return `Version ${v} is out (this is ${VERSION}), but it couldn't be downloaded right now (GitHub unreachable?). It is tried again by itself at the next start; a VPN helps if it keeps failing.`;
-  if (v) return `Version ${v} is out (this is ${VERSION}). In Claude Code: /plugin update collab@ai-collab-hub, then restart. Gemini CLI: gemini extensions update ai-collab-hub.`;
+  if (v) return `Version ${v} is out (this is ${VERSION}). In Claude Code: /plugin update collab@ai-collab-hub, then restart. Gemini (Antigravity): agy plugin install https://github.com/Lipstickbot/ai-collab-hub.`;
   if (hostsUpdated().length) return `The plugin's commands were brought up to ${VERSION}. ${restart}`;
   if (clickPath) return `ai-collab-hub ${VERSION} is installed, but the app's copy of its commands is older (${pv}).${clickPath}`;
   return `ai-collab-hub ${VERSION} is the latest version. Nothing to do.`;

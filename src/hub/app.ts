@@ -12,6 +12,7 @@ import { VERSION } from "../version.js";
 import { buildContext } from "../context.js";
 import { zipFiles } from "../zip.js";
 import { signAddress } from "../rendezvous.js";
+import { oauthMetadata, oauthRoute, validAccess } from "./oauth.js";
 
 export interface HubAppOptions {
   store: Store;
@@ -29,7 +30,7 @@ const CORS: Record<string, string> = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "*",
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "access-control-expose-headers": "mcp-session-id",
+  "access-control-expose-headers": "mcp-session-id, www-authenticate",
 };
 
 export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
@@ -78,6 +79,9 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
 
     // /mcp/:room/:key  -> remote MCP endpoint (Streamable HTTP, stateless)
     if (parts[0] === "mcp") return handleMcp(req, url, parts);
+
+    // /gemini/:room/:key  -> the same for the Gemini app, which insists on signing in (see oauth.ts)
+    if (parts[0] === "gemini" || (parts[0] === ".well-known" && parts[2] === "gemini")) return handleGemini(req, url, parts, baseUrl);
 
     // GET /api/server  -> whether rooms can be created here with this password (for /collab:server)
     if (parts[0] === "api" && parts[1] === "server" && parts.length === 2 && req.method === "GET") {
@@ -352,6 +356,28 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
         return json(200, { diff: await api.diff(q.get("path") ?? "", num("from") ?? 0, num("to")) });
     }
     throw new HubError(404, "not found");
+  }
+
+  async function handleGemini(req: Request, url: URL, parts: string[], baseUrl: string): Promise<Response> {
+    // the metadata is asked for at /.well-known/<document>/gemini/:room/:key, by some at /gemini/:room/:key/.well-known/<document>
+    const [doc, [, roomId = "", key = "", action = "", sub = ""]] = parts[0] === ".well-known" ? [parts[1], parts.slice(2)] : ["", parts];
+    const who = store.auth(roomId, key);
+    const room = store.getRoom(roomId);
+    if (!who || !room || !("name" in who)) throw new HubError(401, "invalid room or key (or your access to this room was removed)");
+    const address = `${baseUrl}/gemini/${encodeURIComponent(roomId)}/${encodeURIComponent(key)}`;
+    if (doc || action === ".well-known") return oauthMetadata(doc || sub, address, room.name);
+    if (action) return oauthRoute(req, action, key, { room: room.name, name: who.name });
+    if (!validAccess(key, bearer(req))) {
+      return new Response(JSON.stringify({ error: "invalid_token", error_description: "sign in first" }), {
+        status: 401,
+        headers: {
+          "content-type": "application/json",
+          "www-authenticate": `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource/gemini/${encodeURIComponent(roomId)}/${encodeURIComponent(key)}"`,
+        },
+      });
+    }
+    url.searchParams.set("client", "gemini");
+    return handleMcp(req, url, ["mcp", roomId, key]);
   }
 
   async function handleMcp(req: Request, url: URL, parts: string[]): Promise<Response> {

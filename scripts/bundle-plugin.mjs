@@ -43,7 +43,7 @@ writeFileSync(new URL("files.json", out), JSON.stringify({ version: pkgVersion, 
 
 // keep the plugin's and the extension's version in step with the package
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-for (const f of ["../plugin/.claude-plugin/plugin.json", "../gemini-extension.json", "../extension/manifest.json"]) {
+for (const f of ["../plugin/.claude-plugin/plugin.json", "../plugin/plugin.json", "../.antigravity-plugin/plugin.json", "../gemini-extension.json", "../extension/manifest.json"]) {
   const url = new URL(f, import.meta.url);
   const j = JSON.parse(readFileSync(url, "utf8"));
   if (j.version !== version) writeFileSync(url, JSON.stringify({ ...j, version }, null, 2) + "\n");

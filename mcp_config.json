@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "collab": {
+      "command": "plugin/bin/collab-hub",
+      "args": [
+        "mcp"
+      ],
+      "env": {
+        "COLLAB_PLUGIN": "1",
+        "COLLAB_WAIT_FOR_FOLDER": "1"
+      }
+    }
+  }
+}
