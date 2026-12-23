@@ -1,4 +1,9 @@
 {
   "$schema": "https://glama.ai/mcp/schemas/server.json",
-  "maintainers": ["Lipstickbot"]
+  "maintainers": ["Lipstickbot"],
+  "baseImage": "debian:trixie-slim",
+  "nodeVersion": "24",
+  "buildSteps": ["npm ci --ignore-scripts", "npx tsc"],
+  "cmdArguments": ["mcp-proxy", "--", "node", "dist/cli.js", "mcp"],
+  "placeholderArguments": {}
 }
