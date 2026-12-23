@@ -260,6 +260,20 @@ test("the room page works in a real browser: feed, memory, connect instructions,
     await page.click('nav button[data-tab="connect"]');
     const plugin = await page.textContent("#plugin");
     assert.match(plugin, /^\/plugin marketplace add Lipstickbot\/ai-collab-hub\n\/plugin install collab@ai-collab-hub\n\/collab:join http/);
+    // every tab, with something in it
+    await team.writeFile("page-check.txt", "x\n");
+    await team.plan([{ title: "Page check task", assignee: team.me }], { coordinate: false });
+    await team.propose("Page check proposal", [{ path: "page-check.txt", content: "y\n", baseVersion: 1 }]);
+    await page.click('nav button[data-tab="tasks"]');
+    await page.waitForSelector("#contrib td");
+    await page.click("#byPerson");
+    await page.waitForSelector("#board .task");
+    await page.click('nav button[data-tab="proposals"]');
+    await page.waitForSelector("#propList .task");
+    for (const tab of ["files", "team", "chats", "aichat", "activity"]) {
+      await page.click(`nav button[data-tab="${tab}"]`);
+      await page.waitForTimeout(200);
+    }
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

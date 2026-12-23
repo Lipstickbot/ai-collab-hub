@@ -168,7 +168,7 @@ export class FolderSync {
         this.pending.add(rel);
         if (!this.flushQueued) {
           this.flushQueued = true;
-          this.serial(() => {
+          this.attempt(() => {
             this.flushQueued = false;
             const rels = [...this.pending];
             this.pending.clear();
@@ -182,7 +182,7 @@ export class FolderSync {
     } catch (e: any) {
       this.log(`can't watch the folder for changes (${e?.message ?? e}); checking every few seconds instead`);
     }
-    this.rescanTimer = setInterval(() => this.serial(() => this.rescan()), this.opts.rescanMs ?? 15_000);
+    this.rescanTimer = setInterval(() => this.attempt(() => this.rescan()), this.opts.rescanMs ?? 15_000);
     this.pollLoop();
     this.log(`syncing ${this.root} <-> room ${this.roomId}`);
   }
@@ -192,6 +192,7 @@ export class FolderSync {
     this.abort.abort();
     this.watcher?.close();
     clearInterval(this.rescanTimer);
+    clearTimeout(this.again);
     for (const t of this.timers.values()) clearTimeout(t);
     await this.queue.catch(() => {});
     await this.save();
@@ -206,6 +207,31 @@ export class FolderSync {
     const p = this.queue.then(fn).catch((e) => this.log(`sync error: ${e?.message ?? e}`));
     this.queue = p;
     return p;
+  }
+
+  /** A check of the whole folder soon, after something couldn't be sent or fetched (the connection was cut...). */
+  private again?: NodeJS.Timeout;
+  private failures = 0;
+
+  private retrySoon() {
+    if (this.stopped || this.again) return;
+    this.again = setTimeout(() => {
+      this.again = undefined;
+      void this.attempt(() => this.rescan());
+    }, Math.min(1000 * 2 ** this.failures++, 15_000));
+  }
+
+  private attempt(fn: () => Promise<unknown>) {
+    return this.serial(async () => {
+      if (this.stopped) return;
+      try {
+        await fn();
+        if (!this.retry.size) this.failures = 0;
+      } catch (e) {
+        this.retrySoon();
+        throw e;
+      }
+    });
   }
 
   private async save() {
@@ -299,14 +325,29 @@ export class FolderSync {
     this.fetched.delete(rel);
     const f = pre ?? (await this.api.readFile(rel));
     if (!f) return;
-    const known = this.state.files[rel];
+    let known: Entry | undefined = this.state.files[rel];
+    if (local && local.sha !== f.sha && this.unsure.has(rel)) {
+      // an earlier version of mine did get there, only its answer was lost: it's mine, not a teammate's, so go on from it
+      const mine = await this.arrived(rel, known?.version ?? 0);
+      if (mine) {
+        known = this.state.files[rel] = mine;
+        const now = mine.version === f.version && depth < 3 ? await this.readLocal(rel) : null;
+        if (now) return this.upload(rel, now, depth + 1);
+      }
+    }
     if (local && local.sha !== f.sha && (!known || local.sha !== known.sha)) {
       // both changed it: combine the two when they touched different parts, like git does
       if (known && depth < 3) {
         const mine = await this.readLocal(rel);
         // pictures and other binary files can't be combined: the room's version wins and yours is kept aside
         const text = mine && !mine.binary && !f.binary;
-        const base = text ? await this.api.readFile(rel, known.version).catch(() => null) : null;
+        // no answer (the connection was cut) isn't "no such version": then it's tried again later, not called a conflict
+        const base = text
+          ? await this.api.readFile(rel, known.version).catch((e) => {
+              if (e instanceof HubError && e.status >= 400 && e.status < 500) return null;
+              throw e;
+            })
+          : null;
         const merged = mine && base && !base.binary ? merge3(base.content, mine.content, f.content) : null;
         if (mine && merged !== null) {
           await this.writeLocal(rel, merged, { version: f.version, sha: f.sha });
@@ -335,6 +376,26 @@ export class FolderSync {
     return !!this.opts.sendMode?.();
   }
 
+  /** What was sent for a file without an answer coming back (the connection was cut): the room may have it or not. */
+  private unsure = new Map<string, Set<string>>();
+
+  private sending(rel: string, sha: string) {
+    const s = this.unsure.get(rel) ?? new Set();
+    this.unsure.set(rel, s.add(sha));
+  }
+
+  /** The newest version in the room, after `since`, that is one of my unanswered ones. */
+  private async arrived(rel: string, since: number): Promise<Entry | null> {
+    const sent = this.unsure.get(rel);
+    for (const v of await this.api.history(rel, 20)) {
+      if (v.version <= since) break;
+      if (v.deleted || v.author !== this.api.me) continue;
+      const f = await this.api.readFile(rel, v.version);
+      if (f && sent?.has(f.sha)) return { version: v.version, sha: f.sha };
+    }
+    return null;
+  }
+
   private async upload(rel: string, local: Local, depth = 0) {
     if (this.holding()) return;
     const found = local.binary ? [] : findSecretsInFile(local.content, this.opts.secrets);
@@ -349,7 +410,9 @@ export class FolderSync {
     this.blocked.delete(rel);
     const base = this.state.files[rel]?.version ?? 0;
     try {
+      this.sending(rel, local.sha);
       const m = await this.api.writeFile(rel, local.content, { baseVersion: base, ...(local.binary ? { binary: true } : {}) });
+      this.unsure.delete(rel);
       this.state.files[rel] = { version: m.version, sha: m.sha };
       this.log(`↑ ${rel} v${m.version}`);
     } catch (e) {
@@ -363,19 +426,22 @@ export class FolderSync {
       if (!(e instanceof ConflictError)) throw e;
       // someone else changed it first: merge, or take theirs and keep ours aside
       await this.download(rel, local, depth);
+      this.unsure.delete(rel);
     }
   }
 
   private async removeRemote(rel: string) {
     if (this.holding()) return; // the deletion is sent with the other changes
     const known = this.state.files[rel];
-    delete this.state.files[rel];
     if (!known) return;
     try {
       await this.api.deleteFile(rel, { baseVersion: known.version });
+      delete this.state.files[rel];
       this.log(`✕ ${rel} (deleted locally)`);
     } catch (e) {
-      if (!(e instanceof ConflictError)) throw e;
+      // the room didn't hear about it: the file stays known here, so the deletion is sent again (else it would come back)
+      if (!(e instanceof ConflictError) && !(e instanceof HubError && e.status === 404)) throw e;
+      delete this.state.files[rel];
       await this.download(rel, null); // changed remotely meanwhile: bring it back
     }
   }
@@ -475,6 +541,7 @@ export class FolderSync {
         chunk.push(ready[i++]);
       }
       let results: BatchWriteResult[];
+      for (const [rel, l] of chunk) this.sending(rel, l.sha);
       try {
         results = await this.api.writeFiles(chunk.map(([rel, l]) => ({ path: rel, content: l.content, baseVersion: this.state.files[rel]?.version ?? 0, ...(l.binary ? { binary: true } : {}) })));
       } catch {
@@ -485,6 +552,7 @@ export class FolderSync {
         const [rel, local] = chunk[k];
         if ("ok" in res) {
           this.blocked.delete(rel);
+          this.unsure.delete(rel);
           this.state.files[rel] = { version: res.ok.version, sha: res.ok.sha };
           this.log(`↑ ${rel} v${res.ok.version}`);
         } else await this.upload(rel, local); // a conflict, a refusal...: handled as for one file
@@ -568,6 +636,7 @@ export class FolderSync {
   // ---- remote events ----------------------------------------------------------
 
   private async pollLoop() {
+    let cut = false;
     while (!this.stopped) {
       try {
         const r = await this.api.updates({ since: this.state.cursor, includeOwn: true, wait: 25 }, this.abort.signal);
@@ -580,14 +649,27 @@ export class FolderSync {
           } catch {}
           const ok = await this.serial(() => this.onRemoteEvent(e).then(() => true));
           // couldn't apply it (the file is locked, the room didn't answer): try that file again on the next rescan
-          if (ok !== true && e.path) this.retry.add(e.path);
+          if (ok !== true && e.path) {
+            this.retry.add(e.path);
+            this.retrySoon();
+          }
+        }
+        if (cut) {
+          // back online: what changed here meanwhile goes out now
+          cut = false;
+          this.failures = 0;
+          clearTimeout(this.again);
+          this.again = undefined;
+          void this.attempt(() => this.rescan());
         }
         this.state.cursor = r.cursor;
         if (r.events.length) await this.serial(() => this.save());
       } catch (e: any) {
         if (this.stopped) break;
         this.log(`hub unreachable (${e?.message ?? e}), retrying...`);
-        await new Promise((ok) => setTimeout(ok, 3000));
+        // a single cut connection: again right away; still nothing: every 3 seconds
+        await new Promise((ok) => setTimeout(ok, cut ? 3000 : 300));
+        cut = true;
       }
     }
   }

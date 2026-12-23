@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.24.3 — 2026-12-23
+
+**A steadier connection.**
+- After a cut connection, what was changed meanwhile goes out as soon as the room answers again. It used to wait for the
+  next full check, up to 15 seconds or more.
+- A file deleted while the connection was down could come back: the deletion is now sent again until the room has it.
+- A change that reached the room though its answer got lost no longer counts as a conflict with your own next change.
+- When the connection was cut in the middle of merging two people's edits, a needless `.conflict` copy appeared. Now the merge is
+  simply tried again.
+- The contribution table on the room's page was empty in 0.24.1 and 0.24.2 (a script error). Every tab is now checked in a real browser.
+- `npm run test:network` checks all this on a network that keeps breaking. The README covers everything new, and there
+  is a CONTRIBUTING guide.
+
 ## 0.24.2 — 2026-12-23
 
 - Notifications on macOS: Cyrillic and other non-English text is passed in a way that keeps it readable.

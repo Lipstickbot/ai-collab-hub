@@ -643,9 +643,9 @@ async function loadContrib() {
   for (const h of ["", "Tasks done", "First time", "Sent back", "In progress", "File changes", "Requests to AI", "Last active"]) head.append(el("th", "meta", tr(h)));
   t.append(head);
   for (const c of list) {
-    const tr = el("tr");
-    for (const v of [c.name, c.tasksDone, c.firstTime, c.sentBack, c.inProgress + c.inReview, c.fileEdits + " " + tr("in") + " " + c.filesTouched + " " + tr(c.filesTouched === 1 ? "file" : "files"), c.chatTurns, c.lastActive ? when(c.lastActive) : ""]) tr.append(el("td", "", String(v)));
-    t.append(tr);
+    const line = el("tr");
+    for (const v of [c.name, c.tasksDone, c.firstTime, c.sentBack, c.inProgress + c.inReview, c.fileEdits + " " + tr("in") + " " + c.filesTouched + " " + tr(c.filesTouched === 1 ? "file" : "files"), c.chatTurns, c.lastActive ? when(c.lastActive) : ""]) line.append(el("td", "", String(v)));
+    t.append(line);
   }
 }
 setInterval(() => { if (!$("tasks").hidden) loadTasks(); }, 15000);

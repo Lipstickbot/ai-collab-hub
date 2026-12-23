@@ -2,7 +2,7 @@
 // answering, a settings file caught half-written. Nothing may be lost, and the user's AI may not be held up.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -157,4 +157,77 @@ test("a settings file that can't be read is never replaced by a nearly empty one
   const g = join(tmp, "cfg", "new.json");
   await updateJson(g, (d) => void (d.a = 1));
   assert.deepEqual(JSON.parse(await readFile(g, "utf8")), { a: 1 });
+});
+
+test("after the connection comes back, what was changed or deleted meanwhile goes out within seconds", async () => {
+  const net = await import("node:net");
+  let down = false;
+  const live = new Set<import("node:net").Socket>();
+  const proxy = net.createServer((c) => {
+    if (down) return void c.destroy();
+    const u = net.connect(Number(new URL(hub.url).port), "127.0.0.1");
+    live.add(c);
+    const end = () => { c.destroy(); u.destroy(); live.delete(c); };
+    for (const s of [c, u]) { s.on("error", end); s.on("close", end); }
+    c.pipe(u); u.pipe(c);
+  });
+  await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
+  const via = `http://127.0.0.1:${(proxy.address() as any).port}`;
+  const erin = new HubClient({ hub: via, room: room.id, key: room.key, name: "erin" });
+  const bob = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "bob" });
+  await bob.writeFile("cut/old.txt", "old\n");
+  await bob.writeFile("cut/edit.txt", "v1\n");
+  const dir = join(tmp, "cut");
+  await mkdir(dir, { recursive: true });
+  // the usual full check is far away, so only the quick retry can bring the changes over
+  const s = new FolderSync(erin, room.id, dir, { rescanMs: 600_000, debounceMs: 50 });
+  await s.start();
+  try {
+    await waitFor("files here", async () => (await readFile(join(dir, "cut", "edit.txt"), "utf8").catch(() => "")) === "v1\n");
+    down = true;
+    for (const c of live) c.destroy();
+    await rm(join(dir, "cut", "old.txt"));
+    await writeFile(join(dir, "cut", "edit.txt"), "v2 while offline\n");
+    await writeFile(join(dir, "cut", "new.txt"), "new while offline\n");
+    await new Promise((r) => setTimeout(r, 1500));
+    down = false;
+    await waitFor("the edit arrives", async () => (await bob.readFile("cut/edit.txt"))?.content === "v2 while offline\n", 12_000);
+    await waitFor("the new file arrives", async () => (await bob.readFile("cut/new.txt"))?.content === "new while offline\n", 12_000);
+    await waitFor("the deletion arrives", async () => (await bob.readFile("cut/old.txt")) === null, 12_000);
+    assert.equal(await readFile(join(dir, "cut", "old.txt"), "utf8").catch(() => null), null, "and it doesn't come back");
+  } finally {
+    await s.stop();
+    proxy.close();
+    for (const c of live) c.destroy();
+  }
+});
+
+test("a change that arrived though its answer was lost is not a conflict with the next one", async () => {
+  const fay = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "fay" });
+  const bob = new HubClient({ hub: hub.url, room: room.id, key: room.key, name: "bob" });
+  await bob.writeFile("mine.txt", "a\nmid\nz\n");
+  const dir = join(tmp, "lost-answer");
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, "mine.txt");
+  const s = new FolderSync(fay, room.id, dir, { rescanMs: 600_000, debounceMs: 50 });
+  await s.start();
+  const write = fay.writeFile.bind(fay);
+  try {
+    await waitFor("file here", async () => (await readFile(file, "utf8").catch(() => "")) === "a\nmid\nz\n");
+    let lost = 0;
+    fay.writeFile = async (...a: Parameters<typeof write>) => {
+      const m = await write(...a);
+      if (lost++) return m;
+      // the room has it, but we never hear so; meanwhile a teammate changes another line, and I change mine again
+      await bob.writeFile("mine.txt", "a one\nmid\nz bob\n", { baseVersion: m.version });
+      await writeFile(file, "a two\nmid\nz\n");
+      throw new HubError(0, "connection cut");
+    };
+    await writeFile(file, "a one\nmid\nz\n");
+    await waitFor("both changes in the room", async () => (await bob.readFile("mine.txt"))?.content === "a two\nmid\nz bob\n");
+    await waitFor("and here", async () => (await readFile(file, "utf8")) === "a two\nmid\nz bob\n");
+    assert.deepEqual((await readdir(dir)).filter((f) => f.includes(".conflict-")), []);
+  } finally {
+    await s.stop();
+  }
 });

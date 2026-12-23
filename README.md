@@ -42,6 +42,19 @@
   <b><a href="https://github.com/Lipstickbot/ai-collab-hub/releases/latest">Download (browser extension)</a></b>
 </p>
 
+## What's new
+
+- **Send changes for review** (0.24): say *"send my changes for review"*, and a teammate applies or rejects them, in
+  their AI chat or on the room's page. [More](#claude-code-plugin-and-gemini-cli-extension)
+- **Notifications** (0.24): your screen shows when teammates change files, write or send changes.
+- **Tasks by person** (0.24): the board shows who does what now and what's next.
+- **Gemini CLI installs without trouble**, also on Node.js 20 (0.22), and **rooms work from networks that block tunnels**
+  as long as friends can open the link (0.23).
+- **Move a room to your own server** with one sentence (0.21), and **any AI chat**, even on a phone, through the room's page (0.20).
+- **Out of limits? `/collab:handoff`** passes the work to a friend's AI; **`/collab:undo`** brings back any version (0.18).
+
+Everything, version by version: [CHANGELOG.md](CHANGELOG.md).
+
 ## What gets shared
 
 - **The files.** Every change anyone's AI makes shows up in everyone's project folder within a second,
@@ -76,6 +89,9 @@ In **Claude Code**, install the plugin and do everything from the chat:
 /collab:team             → who's in, roles; "make Bob an admin", "remove Bob", "new link"
 /collab:plan <goal>      → split the work into tasks for everyone in the room; you coordinate and review
 /collab:tasks            → the task board; "next" takes your task, "review" checks the team's work
+/collab:review           → send your changes for review, or apply / reject what teammates sent
+/collab:handoff          → out of limits? a friend's AI carries on from exactly where you stopped
+/collab:undo             → bring back an earlier version of any file
 /collab:autopilot        → accepted work brings each person their next task; your Claude goes on by itself
 /collab:stats            → who did how much: tasks, file changes, conversation
 ```
@@ -192,9 +208,15 @@ for a team where **everyone keeps their own AI**:
   and `node_modules` are never synced. Files travel in batches: a project of 1,000 files is shared in seconds.
 - **Shared timeline**: messages and file changes with diffs, readable by every AI through the
   `collab_updates` tool. In Claude Code a hook adds them to the context **automatically on every prompt**.
-- **No lost work**: every file has a version, and writes say which version they started from. If two
-  people edit the same file at once, the room's version wins on disk and yours is kept next to it as
-  `file.conflict-<you>-<time>`, and your AI is told to merge.
+- **No lost work**: every file has a version, and writes say which version they started from. Two people's edits to
+  different parts of a file are merged. If both changed the same lines, the room's version wins on disk and yours is
+  kept next to it as `file.conflict-<you>-<time>`, and your AI is told to merge.
+- **Review before it lands** (optional): in send mode your changes wait until you send them, and reach the project when
+  a teammate applies them.
+- **Survives a bad connection**: it reconnects by itself and sends what changed meanwhile. In our network test (3 folders
+  on one computer edited at once for a minute, about 60 cut connections, 15 seconds offline, a server restart; run 8
+  times, over 1,000 edits) every edit arrived everywhere. A change took about 0.3 s on a good connection, usually 2 to 5 s
+  on that broken one, 15 s at worst. Try it: `npm run test:network`.
 - **Works without local installs**: ChatGPT, claude.ai or any remote-MCP client connects with a URL.
 - **History**: every version of every file is kept, so `collab_diff` can compare any two.
 - **Shared conversation**: each person's requests to their AI and the AI's answers (with the files it edited)
@@ -219,6 +241,11 @@ for a team where **everyone keeps their own AI**:
     <td align="center"><sub>Project memory, kept up to date by both AIs</sub></td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="assets/screenshots/room-proposals.png" alt="Room page: changes Bob sent for review, with Apply and Reject" width="720"><br>
+  <sub>Proposals: see what a teammate changed, then apply or reject it</sub>
+</p>
 
 ## Shared conversation
 
@@ -466,6 +493,11 @@ Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub cr
 | `collab_list_files` / `collab_read_file` | Browse and read the shared project, including old versions |
 | `collab_write_file` / `collab_delete_file` | Change shared files, with optimistic locking via `base_version` |
 | `collab_diff` | Diff any two versions of a file |
+| `collab_history` / `collab_restore` | A file's versions (who, when, what); bring one back |
+| `collab_send_changes` / `collab_proposals` / `collab_review` | Send changes for review; see what's waiting; apply, reject or withdraw |
+| `collab_send_mode` | This folder's changes wait to be sent, or are shared live |
+| `collab_notifications` | Notifications on this computer's screen, on or off |
+| `collab_handoff` | Hand your unfinished work to a teammate's AI |
 | `collab_chat_history` | Read teammates' conversations with their AIs in full |
 | `collab_log_chat` | Share a turn of your own conversation (clients without hooks) |
 | `collab_unshare` | Take back your own shared entries |
@@ -481,7 +513,7 @@ Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub cr
 | `collab_chat_sharing` / `collab_room_page` | Turn sharing your conversation on or off; the link to the room's page |
 | `collab_web_ai_link` / `collab_install_codex` | Connect a friend's ChatGPT or claude.ai; set up Codex on this computer |
 | `collab_update` | Update ai-collab-hub now |
-| `collab_server` | Create new rooms on your own server (permanent address), or stop |
+| `collab_server` / `collab_move_room_to_server` | Create new rooms on your own server (permanent address), or stop; move this folder's room there |
 | `collab_doctor` | Check-up: what works, what doesn't and how to fix it (changes nothing) |
 
 Prompts (slash commands in Claude Code, Gemini CLI and others): `save_context` hands this chat's context over
@@ -507,6 +539,10 @@ collab-hub chat delete [-n N | #seq]   take back what you shared
 collab-hub capture <client>            hook entry point (configured by setup)
 collab-hub update       update to the latest version now
 collab-hub server <address> <password>   create new rooms on your own server (server off: on this computer again)
+collab-hub server move  move this folder's room to that server
+collab-hub send-mode on|off              changes wait to be sent for review, or are shared live
+collab-hub propose "what it does"        send this folder's changes for review
+collab-hub notify on|off                 notifications on the screen
 collab-hub doctor       check-up: what works, what doesn't and how to fix it
 collab-hub install codex   set up OpenAI Codex on this computer
 collab-hub sync         live-sync this folder without an AI attached (e.g. for your editor)
@@ -561,6 +597,9 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 - A quick tunnel changes address on every restart. Teammates' computers find the new address by themselves (the host posts
   it, signed, on a public notice board), but the room only works while the host's computer and AI session are on. Host a
   hub for a fixed address that is always up.
+- Notifications need an open AI tool or `collab-hub start`. The pop-up itself hasn't been checked on every system yet:
+  [tell us](https://github.com/Lipstickbot/ai-collab-hub/issues) if you don't see it.
+- It is a young project: the automated tests are extensive, but few teams have used it for real work yet.
 - Secret detection is thorough but pattern-based: it can't recognise a secret that looks like an ordinary word.
 
 ## Roadmap
@@ -570,11 +609,13 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 - [x] Team admins and a team link; a full briefing on joining; AI-merged edits; conversations as notebooks
 - [x] Task board with a coordinator, autopilot, contribution stats
 - [x] Self-updating plugin, Codex support, releases with the browser extension
+- [x] Handoff, undo, any AI chat through the room's page, moving a room to your server
+- [x] Changes sent for review, notifications, tasks by person
 - [ ] End-to-end encryption of file contents
 - [x] Pictures, fonts, PDFs and other binary files
 - [ ] Git bridge: export the room as a branch/commit, import a repo into a room
 - [ ] Autopilot for Codex and Gemini CLI (continue on their own, like Claude Code)
-- [x] Your own free server (Render) with encrypted backups on GitHub
+- [x] Your own free server: Cloudflare, or Render with encrypted backups on GitHub
 - [ ] A shared public server, so nobody needs to set one up
 - [ ] Publish to npm (`npx ai-collab-hub`) and the extension to the Chrome Web Store
 
@@ -587,6 +628,7 @@ npm test          # unit + end-to-end tests: hub, syncing folders, remote and lo
                   # (skipped without Playwright)
 npm run test:real # the real `claude` CLI against a scripted local model: hooks, MCP server, chat sharing, and the
                   # plugin installed from this repository (/collab:start, /collab:join)
+npm run test:network # three folders editing at once on a network that keeps breaking
 npm run build
 npm run dev -- serve
 ```
