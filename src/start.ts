@@ -505,6 +505,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * address may still work from other networks), "gone" (the name doesn't exist).
  */
 async function hubCheck(url: string, ms: number): Promise<"ok" | "answered" | "blocked" | "gone"> {
+  if (process.env.COLLAB_TEST_TUNNELS_GONE) return "gone"; // tests: made-up addresses, not looked up on the real internet
   try {
     const r = await robustFetch(url, { signal: AbortSignal.timeout(ms) });
     const j: any = r.ok ? await r.json().catch(() => null) : null;

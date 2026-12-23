@@ -1523,7 +1523,7 @@ test("when Cloudflare's tunnel doesn't work from this network, the room tries SS
     return { p, out: () => out };
   };
   // none of the addresses answers here: each way is tried in turn, then the local network, with the reasons
-  const a = await start(join(base, "a"), { COLLAB_TUNNEL_WAIT_MS: "800" });
+  const a = await start(join(base, "a"), { COLLAB_TUNNEL_WAIT_MS: "800", COLLAB_TEST_TUNNELS_GONE: "1" });
   try {
     // the link's line can come a moment after "Send this link": wait for the line itself
     await waitFor(() => /\/collab:join \S+\n/.test(a.out()), "host is live", 30000);
