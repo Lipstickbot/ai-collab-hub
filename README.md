@@ -18,6 +18,7 @@
   <img alt="MCP" src="https://img.shields.io/badge/MCP-any_client-FF8A3D">
   <img alt="Node.js 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-111118">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-111118">
+  <a href="https://glama.ai/mcp/servers/Lipstickbot/ai-collab-hub"><img alt="ai-collab-hub on Glama" src="https://glama.ai/mcp/servers/Lipstickbot/ai-collab-hub/badges/score.svg"></a>
 </p>
 
 <p align="center">
@@ -41,6 +42,9 @@
   <b><a href="#install">Install in 1 minute</a></b> ·
   <b><a href="https://github.com/Lipstickbot/ai-collab-hub/releases/latest">Download (browser extension)</a></b>
 </p>
+
+It's also in the [official MCP registry](https://registry.modelcontextprotocol.io/?q=ai-collab-hub) and on
+[Glama](https://glama.ai/mcp/servers/Lipstickbot/ai-collab-hub), where you can browse the tools and see the quality score before installing.
 
 ## What's new
 

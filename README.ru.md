@@ -13,6 +13,7 @@
   <img alt="MCP" src="https://img.shields.io/badge/MCP-any_client-FF8A3D">
   <img alt="Node.js 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-111118">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-111118">
+  <a href="https://glama.ai/mcp/servers/Lipstickbot/ai-collab-hub"><img alt="ai-collab-hub on Glama" src="https://glama.ai/mcp/servers/Lipstickbot/ai-collab-hub/badges/score.svg"></a>
 </p>
 
 <p align="center">
@@ -24,6 +25,9 @@
 </p>
 
 > **Впервые здесь? Начните с [простой инструкции](ИНСТРУКЦИЯ.md)**: установить, создать комнату, позвать друга — 4 коротких шага.
+
+Проект есть и в [официальном реестре MCP](https://registry.modelcontextprotocol.io/?q=ai-collab-hub), и на
+[Glama](https://glama.ai/mcp/servers/Lipstickbot/ai-collab-hub): там можно посмотреть инструменты и оценку качества до установки.
 
 ## Что нового
 
