@@ -167,7 +167,7 @@ test("a teammate on ChatGPT/claude.ai (remote MCP) sees updates and edits the pr
   const tools = (await mcp.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(tools, [
     "collab_briefing", "collab_chat_history", "collab_contributions", "collab_delete_file", "collab_diff", "collab_handoff", "collab_history", "collab_list_files", "collab_log_chat",
-    "collab_memory_read", "collab_memory_update", "collab_optimize", "collab_plan", "collab_proposals", "collab_read_file", "collab_restore", "collab_review", "collab_send", "collab_send_changes", "collab_status",
+    "collab_memory_read", "collab_memory_update", "collab_optimize", "collab_plan", "collab_proposals", "collab_read_file", "collab_restore", "collab_review", "collab_rollback", "collab_send", "collab_send_changes", "collab_status",
     "collab_task", "collab_tasks", "collab_unshare", "collab_updates", "collab_write_file",
   ]);
 
@@ -785,7 +785,7 @@ test("the room page has the dashboard and the project downloads as a zip", async
   assert.match(page, /data-tab="team">Team<[\s\S]*id="teamTable"/);
   for (const t of ["Activity", "Project memory", "Files", "Connect your AI", "Download the project (.zip)", "github:Lipstickbot/ai-collab-hub", "/plugin install collab@ai-collab-hub", "rel=\"icon\""]) assert.ok(page.includes(t), t);
   assert.ok(!page.includes(room.key), "the key is never in the page");
-  new Function(page.split("<script>")[1].split("</script>")[0]); // the page's script parses (a stray newline or backtick breaks it)
+  new Function(page.split(/<script[^>]*>/)[1].split("</script>")[0]); // the page's script parses (a stray newline or backtick breaks it)
 
   await alice.writeFile("zipme/hello.txt", "héllo zip\n".repeat(50));
   const res = await fetch(`${hub.url}/api/rooms/${room.id}/archive.zip`, { headers: { authorization: `Bearer ${room.key}` } });

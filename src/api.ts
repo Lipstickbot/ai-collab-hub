@@ -277,6 +277,17 @@ export interface RoomStatus {
   lastSeq: number;
 }
 
+/** What putting the whole project back to an earlier time changes (see RoomApi.rollback). */
+export interface RollbackChange {
+  path: string;
+  change: "earlier version" | "brought back" | "removed";
+}
+export interface Rollback {
+  to: string;
+  changes: RollbackChange[];
+  applied: boolean;
+}
+
 export interface RoomApi {
   readonly me: string;
   status(): Promise<RoomStatus>;
@@ -313,6 +324,8 @@ export interface RoomApi {
   history(path: string, limit?: number): Promise<FileVersion[]>;
   /** Bring a file back as it was in an older version (saved as a new version; nothing is lost). */
   restore(path: string, version: number): Promise<FileMeta>;
+  /** The whole project as it was at a time (ISO date): what would change, or (`apply`; owner, admins) done. Hubs since 0.28. */
+  rollback?(to: string, opts?: { apply?: boolean }): Promise<Rollback>;
   /** Share turns of my conversation with my AI (my requests and its answers). */
   logChat(entries: ChatEntry[]): Promise<HubEvent[]>;
   /** Recent conversation in the room: everyone's chat turns and messages, oldest first. */
@@ -342,6 +355,8 @@ export interface RoomApi {
 }
 
 export class HubError extends Error {
+  /** Seconds to wait before trying again, when the hub said so. */
+  retryAfter?: number;
   constructor(public status: number, message: string, public body?: any) {
     super(message);
   }

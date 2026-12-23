@@ -23,6 +23,13 @@ use. ai-collab-hub reduces the risk, but can't remove it:
 - The browser extension never presses send, and reads a chat only after you connect it.
 - Invite keys sit after `#` in links, so browsers don't send them to servers in URLs; the hub stores only hashes of
   personal invites.
-- The hub stores files unencrypted. Host it yourself and put it behind HTTPS.
+- The team link lets anyone who has it in, under a name of their own: they can't take a teammate's name or the room's.
+  Replace the link when it got out (`/collab:team`), and remove people one by one.
+- The room's page runs only its own script (Content-Security-Policy), can't be framed by other sites, and doesn't tell other sites
+  its address. Wrong server passwords are limited per address.
+- A lot broken or deleted at once can be undone: `collab_rollback` puts all files back as they were at a time.
+- The hub can read what it stores: it isn't end-to-end encrypted. On Cloudflare the storage is encrypted at rest by Cloudflare, with
+  Cloudflare's keys; whoever has access to that Cloudflare account can read the rooms. On your own computer or server, protect
+  the disk and put the hub behind HTTPS.
 
 Review what lands in your folder before you run it, as you would with a pull request.

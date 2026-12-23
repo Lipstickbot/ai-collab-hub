@@ -57,8 +57,10 @@ Before anything leaves your computer, values that look like keys, tokens or pass
 
 ## Keeping and deleting data
 
-Data stays on the hub until the room's owner deletes it: delete the hub's data folder (`~/.collab-hub` by default,
-or the `--data` folder) or the room. Remove a person with `collab-hub invite revoke`. Uninstalling the extension
+Data stays on the hub until the room's owner deletes the room (the Team tab of its page, `collab-hub delete-room`, or ask
+your AI), or whoever runs the hub deletes its data folder (`~/.collab-hub` by default, or the `--data` folder). Deleting a room
+removes its files with their history, conversations, memory, tasks and links from the hub. A server on Cloudflare: Cloudflare
+itself keeps a recovery log of the database for up to 30 days. Copies in people's folders stay with them. Remove a person with `collab-hub invite revoke`. Uninstalling the extension
 deletes its local storage.
 
 ## Contact

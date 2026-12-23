@@ -287,7 +287,8 @@ export async function useServer(url: string | null, password?: string): Promise<
     if (pw) d.serverPassword = pw;
     else delete d.serverPassword;
   });
-  return `From now on, new rooms on this computer are created on ${base}: a permanent address, and the room works even when this computer is off. Rooms that already exist stay where they are.`;
+  return `From now on, new rooms on this computer are created on ${base}: a permanent address, and the room works even when this computer is off. Rooms that already exist stay where they are.` +
+    (pw && pw.length < 12 ? ` The server's password is short (${pw.length} characters): a longer one is safer (change COLLAB_ADMIN_TOKEN in the server's settings, then give it here again).` : "");
 }
 
 /**

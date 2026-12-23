@@ -4,7 +4,10 @@
 import { RUN } from "../version.js";
 import { FAVICON, markSvg } from "../brand.js";
 
-export function joinPage(room: string, baseUrl: string): string {
+/** For a value inside the page's script: nothing in it can end the script. */
+const inScript = (v: unknown) => JSON.stringify(v).replace(/[<>\u2028\u2029]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+
+export function joinPage(room: string, baseUrl: string, nonce = ""): string {
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -120,6 +123,10 @@ export function joinPage(room: string, baseUrl: string): string {
     <pre id="inviteOut" hidden></pre>
   </div>
   <p class="muted">Owner: created the room, manages everything. Admins: invite people, remove members, replace the team link. Members: work on the project.</p>
+  <div id="deleteBox" hidden>
+    <h2>Delete this room</h2>
+    <p><button class="act" id="deleteRoom">Delete this room</button> <span class="muted">Deletes everything the server keeps about this room.</span></p>
+  </div>
 </section>
 
 <section class="panel" id="activity">
@@ -160,17 +167,17 @@ export function joinPage(room: string, baseUrl: string): string {
   <p class="muted">Anyone with this page's link can read and change the project. Treat it like a password.</p>
 </section>
 </div>
-<script>
-const room = ${JSON.stringify(room)};
-const RUN = ${JSON.stringify(RUN)};
-const base = ${JSON.stringify(baseUrl)} || location.origin;
+<script nonce="${nonce}">
+const room = ${inScript(room)};
+const RUN = ${inScript(RUN)};
+const base = ${inScript(baseUrl)} || location.origin;
 const key = location.hash.slice(1);
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const when = (ts) => ts.replace("T", " ").slice(0, 16);
 
 // Russian when the browser is (the rest stays in English)
-const RU = {"Claude (app, Claude Code)": "Claude (приложение, Claude Code)", "Send these lines in the chat one after the other, in an empty project folder.": "Отправьте эти строки в чат по одной, в пустой папке проекта.", "Gemini on a computer (Google Antigravity)": "Gemini на компьютере (Google Antigravity)", "The first line in a terminal, once. Then restart Antigravity, open an empty project folder and type the second line.": "Первую строку — в терминале, один раз. Потом перезапустите Antigravity, откройте пустую папку проекта и напишите вторую.", "Any AI tool on a computer (Claude Code, Cursor, Codex): one command in your project folder": "Любой ИИ на компьютере (Claude Code, Cursor, Codex): одна команда в папке проекта", "Joins the room, connects the AI tools on your computer, and keeps the folder in sync. Needs Node.js 22.13+.": "Входит в комнату, подключает ИИ на вашем компьютере и синхронизирует папку. Нужен Node.js 22.13+.", "ChatGPT, claude.ai, Gemini in the browser": "ChatGPT, claude.ai, Gemini в браузере", "Install the ai-collab-hub browser extension and paste this page's link into it. The ⤵ Team button gives that AI your team's news; a click on the badge shares that chat with the room.": "Поставьте расширение ai-collab-hub для браузера и вставьте в него ссылку на эту страницу. Кнопка ⤵ Team передаёт этому ИИ новости команды, щелчок по значку делится чатом с комнатой.", "To let ChatGPT or claude.ai also read and edit the shared files, add a custom connector (MCP) with this URL:": "Чтобы ChatGPT или claude.ai сам читал и менял общие файлы, добавьте коннектор (MCP) с этим адресом:", "For Gemini in the browser, ask a teammate for a link: they type /collab:connect gemini in their Claude.": "Для Gemini в браузере попросите у команды ссылку: кто-то пишет в своём Claude /collab:connect gemini.", "Anyone with this page's link can read and change the project. Treat it like a password.": "Любой, у кого есть ссылка на эту страницу, может читать и менять проект. Храните её как пароль.", "What slows us down": "Что тормозит", "The optimizer hands out the tasks by itself.": "Оптимизатор сам раздаёт задачи.", "Don't move tasks by itself": "Не раздавать самому", "Hand out tasks by itself": "Раздавать самому", "The optimizer is on: it gives waiting tasks to people who are free. Tasks someone took, or was given on purpose, stay with them.": "Оптимизатор включён: отдаёт ждущие задачи тем, кто свободен. Взятые в работу и выданные лично задачи остаются у своих людей.", "The optimizer is off: tasks stay with whoever has them.": "Оптимизатор выключен: задачи остаются у своих людей.", "after": "после", "can't be finished as it is": "так закончить не получится", "These tasks wait for each other in a circle:": "Эти задачи ждут друг друга по кругу:", "Blocked:": "Застряло:", "Waiting for review:": "Ждёт проверки:", "Standing still, its person is away:": "Стоит на месте, исполнителя давно нет:", "Not started, their person is away:": "Не начато, исполнителя давно нет:", "Two people are changing the same files:": "Двое меняют одни и те же файлы:", "Nothing to do right now:": "Сейчас без дела:", "Nobody has been active for two days.": "Два дня никого не было.", "No open tasks: plan the next step.": "Открытых задач нет: запланируйте следующий шаг.", "Steps left:": "Осталось шагов:", "One step: everyone does one task at the same time.": "Один шаг: каждый одновременно делает по одной задаче.", "Most work waits for this task, split it:": "Почти вся работа ждёт эту задачу, разделите её:", "tasks waiting for it:": "её ждут задач:", "Handed out now:": "Раздали:", "Better hand-out:": "Как раздать лучше:", "Hand out like this": "Раздать так", "The tasks are already handed out well.": "Задачи уже розданы хорошо.", "Activity": "Лента", "Conversations": "Переписка", "Project memory": "Память проекта", "Files": "Файлы", "Tasks": "Задачи", "Team": "Команда", "Any AI chat": "Любой ИИ-чат", "Connect your AI": "Подключить ИИ", "For an AI that can't connect to the room: ChatGPT (also free), Gemini, DeepSeek, any chat, on a phone too.": "Для ИИ, который не подключается к комнате: ChatGPT (и бесплатный), Gemini, DeepSeek, любой чат, и на телефоне тоже.", "1. Give your AI the project": "1. Дайте ИИ проект", "Copy the project for your AI": "Скопировать проект для ИИ", "Paste it into a new chat, then ask what you need. To work on a file, open it in Files and press \\"Copy for AI\\".": "Вставьте в новый чат и попросите, что нужно. Чтобы работать с файлом, откройте его во вкладке «Файлы» и нажмите «Копировать для ИИ».", "2. Bring the answer back to the team": "2. Верните ответ команде", "Paste your AI's answer here": "Вставьте сюда ответ ИИ", "Save to the room": "Сохранить в комнату", "Files in the answer (the AI writes them as \\"### FILE: path\\" and the full content) are saved to the project; the answer appears in Conversations.": "Файлы из ответа (ИИ пишет их как «### FILE: путь» и полный текст) сохраняются в проект, а сам ответ появляется в «Переписке».", "Copy for AI": "Копировать для ИИ", "Here is the file": "Вот файл", "from our shared project": "из нашего общего проекта", "If you change it, give me the whole new file, starting with the line": "Если меняешь его, дай весь новый файл целиком, начиная со строки", "Copied. Paste it into your AI chat.": "Скопировано. Вставьте в чат с ИИ.", "Getting the project…": "Собираю проект…", "You are helping": "Ты помогаешь", "with a shared project. Other people work on it too, each with their own AI. Below is everything about it, from the team's room. Read it, then help me. Answer in my language.": "с общим проектом. Над ним работают и другие люди, каждый со своим ИИ. Ниже всё о проекте из комнаты команды. Прочитай и помоги мне. Отвечай на русском.", "When you create or change a file, write the WHOLE file like this, so it can be saved to the project:": "Когда создаёшь или меняешь файл, пиши его ЦЕЛИКОМ вот так, чтобы его можно было сохранить в проект:", "(the full content)": "(весь текст файла)", "from an AI chat": "из чата с ИИ", "Saved files:": "Сохранены файлы:", "The answer is in Conversations.": "Ответ сохранён в «Переписке».", "Not saved:": "Не сохранено:", "Download the project (.zip)": "Скачать проект (.zip)", "Add files": "Добавить файлы", "Drop files here to share them with the team (up to 1 MB each). Click a file to see it, its history, and to bring back an earlier version.": "Перетащите сюда файлы, чтобы поделиться с командой (до 1 МБ каждый). Нажмите на файл, чтобы открыть его, посмотреть историю и вернуть прежнюю версию.", "File": "Файл", "Version": "Версия", "Last change": "Последнее изменение", "History": "История", "Bring back": "Вернуть", "Send": "Отправить", "message to the room": "сообщение команде", "your name": "ваше имя", "Contribution": "Вклад", "People": "Люди", "Team link": "Ссылка для команды", "Copy": "Копировать", "What each person asked their AI and what it answered, in order, like a notebook.": "Что каждый спрашивал у своего ИИ и что тот отвечал, по порядку, как в тетради.", "Your name (the team sees who added what):": "Ваше имя (команда видит, кто что добавил):", "History: who wrote what, and bring back an earlier version": "История: кто что записал, и возврат прежней версии", "Proposals": "Предложения", "Changes sent for review: they reach the project only when someone applies them. Ask your AI to \\"send the changes for review\\" to make one.": "Изменения, отправленные на проверку: в проект они попадают, только когда кто-то их применит. Чтобы отправить, скажите своему ИИ «отправь изменения на проверку».", "Notify me": "Уведомлять меня", "Notifications: on": "Уведомления: вкл", "updated": "изменил(а)", "deleted": "удалил(а)", "joined the room": "вошёл(ла) в комнату", "By person": "По людям", "By status": "По статусу", "Anyone": "Кто угодно", "Everything is done.": "Всё сделано.", "To do": "Сделать", "In progress": "В работе", "Waiting for review": "Ждёт проверки", "Blocked": "Заблокировано", "Done": "Готово", "Nothing is waiting for review.": "Ничего не ждёт проверки.", "waiting for review": "ждёт проверки", "applied": "применено", "rejected": "отклонено", "withdrawn": "отозвано", "Show changes": "Показать изменения", "Withdraw": "Отозвать", "Apply": "Применить", "Reject": "Отклонить", "Apply these changes to the project?": "Применить эти изменения в проекте?", "Why? (the author sees it)": "Почему? (автор увидит)", "Proposals need the room's server to be updated.": "Для предложений нужно обновить сервер комнаты.", "Loading…": "Загрузка…", "Room": "Комната", "You are": "Вы —", "Room owner link": "Ссылка владельца комнаты", "Coordinator:": "Координатор:", "Autopilot on: accepted work brings the next task.": "Автопилот включён: после принятой работы приходит следующая задача.", "Each AI takes its task, marks it done, and the coordinator reviews it.": "Каждый ИИ берёт свою задачу, отмечает готовой, а координатор проверяет.", "No tasks yet. In your AI chat: /collab:plan (or ask it to split the work among the team).": "Задач пока нет. В чате с ИИ: /collab:plan (или попросите разделить работу на команду).", "Tasks differ in size: this is a picture of who did what, not a grade.": "Задачи разного размера: это картина того, кто что сделал, а не оценка.", "Tasks done": "Сделано задач", "First time": "С первого раза", "Sent back": "Возвращено", "File changes": "Изменения файлов", "Requests to AI": "Запросы к ИИ", "Last active": "Был(а) активен", "in": "в", "file": "файле", "files": "файлах", "online": "в сети"};
+const RU = {"Deletes everything the server keeps about this room.": "Удаляет всё, что сервер хранит об этой комнате.", "Delete this room": "Удалить комнату", "The room was deleted.": "Комната удалена.", "This deletes the room for everyone: files, history, conversations, tasks. Files in people's folders stay. It can't be undone. To confirm, type the room's name:": "Комната удалится у всех: файлы, история, переписка, задачи. Файлы в папках у людей останутся. Вернуть комнату нельзя. Для подтверждения напишите её название:", "The room's server can't answer right now. Reload the page in a minute.": "Сервер комнаты сейчас не отвечает. Обновите страницу через минуту.", "Claude (app, Claude Code)": "Claude (приложение, Claude Code)", "Send these lines in the chat one after the other, in an empty project folder.": "Отправьте эти строки в чат по одной, в пустой папке проекта.", "Gemini on a computer (Google Antigravity)": "Gemini на компьютере (Google Antigravity)", "The first line in a terminal, once. Then restart Antigravity, open an empty project folder and type the second line.": "Первую строку — в терминале, один раз. Потом перезапустите Antigravity, откройте пустую папку проекта и напишите вторую.", "Any AI tool on a computer (Claude Code, Cursor, Codex): one command in your project folder": "Любой ИИ на компьютере (Claude Code, Cursor, Codex): одна команда в папке проекта", "Joins the room, connects the AI tools on your computer, and keeps the folder in sync. Needs Node.js 22.13+.": "Входит в комнату, подключает ИИ на вашем компьютере и синхронизирует папку. Нужен Node.js 22.13+.", "ChatGPT, claude.ai, Gemini in the browser": "ChatGPT, claude.ai, Gemini в браузере", "Install the ai-collab-hub browser extension and paste this page's link into it. The ⤵ Team button gives that AI your team's news; a click on the badge shares that chat with the room.": "Поставьте расширение ai-collab-hub для браузера и вставьте в него ссылку на эту страницу. Кнопка ⤵ Team передаёт этому ИИ новости команды, щелчок по значку делится чатом с комнатой.", "To let ChatGPT or claude.ai also read and edit the shared files, add a custom connector (MCP) with this URL:": "Чтобы ChatGPT или claude.ai сам читал и менял общие файлы, добавьте коннектор (MCP) с этим адресом:", "For Gemini in the browser, ask a teammate for a link: they type /collab:connect gemini in their Claude.": "Для Gemini в браузере попросите у команды ссылку: кто-то пишет в своём Claude /collab:connect gemini.", "Anyone with this page's link can read and change the project. Treat it like a password.": "Любой, у кого есть ссылка на эту страницу, может читать и менять проект. Храните её как пароль.", "What slows us down": "Что тормозит", "The optimizer hands out the tasks by itself.": "Оптимизатор сам раздаёт задачи.", "Don't move tasks by itself": "Не раздавать самому", "Hand out tasks by itself": "Раздавать самому", "The optimizer is on: it gives waiting tasks to people who are free. Tasks someone took, or was given on purpose, stay with them.": "Оптимизатор включён: отдаёт ждущие задачи тем, кто свободен. Взятые в работу и выданные лично задачи остаются у своих людей.", "The optimizer is off: tasks stay with whoever has them.": "Оптимизатор выключен: задачи остаются у своих людей.", "after": "после", "can't be finished as it is": "так закончить не получится", "These tasks wait for each other in a circle:": "Эти задачи ждут друг друга по кругу:", "Blocked:": "Застряло:", "Waiting for review:": "Ждёт проверки:", "Standing still, its person is away:": "Стоит на месте, исполнителя давно нет:", "Not started, their person is away:": "Не начато, исполнителя давно нет:", "Two people are changing the same files:": "Двое меняют одни и те же файлы:", "Nothing to do right now:": "Сейчас без дела:", "Nobody has been active for two days.": "Два дня никого не было.", "No open tasks: plan the next step.": "Открытых задач нет: запланируйте следующий шаг.", "Steps left:": "Осталось шагов:", "One step: everyone does one task at the same time.": "Один шаг: каждый одновременно делает по одной задаче.", "Most work waits for this task, split it:": "Почти вся работа ждёт эту задачу, разделите её:", "tasks waiting for it:": "её ждут задач:", "Handed out now:": "Раздали:", "Better hand-out:": "Как раздать лучше:", "Hand out like this": "Раздать так", "The tasks are already handed out well.": "Задачи уже розданы хорошо.", "Activity": "Лента", "Conversations": "Переписка", "Project memory": "Память проекта", "Files": "Файлы", "Tasks": "Задачи", "Team": "Команда", "Any AI chat": "Любой ИИ-чат", "Connect your AI": "Подключить ИИ", "For an AI that can't connect to the room: ChatGPT (also free), Gemini, DeepSeek, any chat, on a phone too.": "Для ИИ, который не подключается к комнате: ChatGPT (и бесплатный), Gemini, DeepSeek, любой чат, и на телефоне тоже.", "1. Give your AI the project": "1. Дайте ИИ проект", "Copy the project for your AI": "Скопировать проект для ИИ", "Paste it into a new chat, then ask what you need. To work on a file, open it in Files and press \\"Copy for AI\\".": "Вставьте в новый чат и попросите, что нужно. Чтобы работать с файлом, откройте его во вкладке «Файлы» и нажмите «Копировать для ИИ».", "2. Bring the answer back to the team": "2. Верните ответ команде", "Paste your AI's answer here": "Вставьте сюда ответ ИИ", "Save to the room": "Сохранить в комнату", "Files in the answer (the AI writes them as \\"### FILE: path\\" and the full content) are saved to the project; the answer appears in Conversations.": "Файлы из ответа (ИИ пишет их как «### FILE: путь» и полный текст) сохраняются в проект, а сам ответ появляется в «Переписке».", "Copy for AI": "Копировать для ИИ", "Here is the file": "Вот файл", "from our shared project": "из нашего общего проекта", "If you change it, give me the whole new file, starting with the line": "Если меняешь его, дай весь новый файл целиком, начиная со строки", "Copied. Paste it into your AI chat.": "Скопировано. Вставьте в чат с ИИ.", "Getting the project…": "Собираю проект…", "You are helping": "Ты помогаешь", "with a shared project. Other people work on it too, each with their own AI. Below is everything about it, from the team's room. Read it, then help me. Answer in my language.": "с общим проектом. Над ним работают и другие люди, каждый со своим ИИ. Ниже всё о проекте из комнаты команды. Прочитай и помоги мне. Отвечай на русском.", "When you create or change a file, write the WHOLE file like this, so it can be saved to the project:": "Когда создаёшь или меняешь файл, пиши его ЦЕЛИКОМ вот так, чтобы его можно было сохранить в проект:", "(the full content)": "(весь текст файла)", "from an AI chat": "из чата с ИИ", "Saved files:": "Сохранены файлы:", "The answer is in Conversations.": "Ответ сохранён в «Переписке».", "Not saved:": "Не сохранено:", "Download the project (.zip)": "Скачать проект (.zip)", "Add files": "Добавить файлы", "Drop files here to share them with the team (up to 1 MB each). Click a file to see it, its history, and to bring back an earlier version.": "Перетащите сюда файлы, чтобы поделиться с командой (до 1 МБ каждый). Нажмите на файл, чтобы открыть его, посмотреть историю и вернуть прежнюю версию.", "File": "Файл", "Version": "Версия", "Last change": "Последнее изменение", "History": "История", "Bring back": "Вернуть", "Send": "Отправить", "message to the room": "сообщение команде", "your name": "ваше имя", "Contribution": "Вклад", "People": "Люди", "Team link": "Ссылка для команды", "Copy": "Копировать", "What each person asked their AI and what it answered, in order, like a notebook.": "Что каждый спрашивал у своего ИИ и что тот отвечал, по порядку, как в тетради.", "Your name (the team sees who added what):": "Ваше имя (команда видит, кто что добавил):", "History: who wrote what, and bring back an earlier version": "История: кто что записал, и возврат прежней версии", "Proposals": "Предложения", "Changes sent for review: they reach the project only when someone applies them. Ask your AI to \\"send the changes for review\\" to make one.": "Изменения, отправленные на проверку: в проект они попадают, только когда кто-то их применит. Чтобы отправить, скажите своему ИИ «отправь изменения на проверку».", "Notify me": "Уведомлять меня", "Notifications: on": "Уведомления: вкл", "updated": "изменил(а)", "deleted": "удалил(а)", "joined the room": "вошёл(ла) в комнату", "By person": "По людям", "By status": "По статусу", "Anyone": "Кто угодно", "Everything is done.": "Всё сделано.", "To do": "Сделать", "In progress": "В работе", "Waiting for review": "Ждёт проверки", "Blocked": "Заблокировано", "Done": "Готово", "Nothing is waiting for review.": "Ничего не ждёт проверки.", "waiting for review": "ждёт проверки", "applied": "применено", "rejected": "отклонено", "withdrawn": "отозвано", "Show changes": "Показать изменения", "Withdraw": "Отозвать", "Apply": "Применить", "Reject": "Отклонить", "Apply these changes to the project?": "Применить эти изменения в проекте?", "Why? (the author sees it)": "Почему? (автор увидит)", "Proposals need the room's server to be updated.": "Для предложений нужно обновить сервер комнаты.", "Loading…": "Загрузка…", "Room": "Комната", "You are": "Вы —", "Room owner link": "Ссылка владельца комнаты", "Coordinator:": "Координатор:", "Autopilot on: accepted work brings the next task.": "Автопилот включён: после принятой работы приходит следующая задача.", "Each AI takes its task, marks it done, and the coordinator reviews it.": "Каждый ИИ берёт свою задачу, отмечает готовой, а координатор проверяет.", "No tasks yet. In your AI chat: /collab:plan (or ask it to split the work among the team).": "Задач пока нет. В чате с ИИ: /collab:plan (или попросите разделить работу на команду).", "Tasks differ in size: this is a picture of who did what, not a grade.": "Задачи разного размера: это картина того, кто что сделал, а не оценка.", "Tasks done": "Сделано задач", "First time": "С первого раза", "Sent back": "Возвращено", "File changes": "Изменения файлов", "Requests to AI": "Запросы к ИИ", "Last active": "Был(а) активен", "in": "в", "file": "файле", "files": "файлах", "online": "в сети"};
 const isRu = /^ru(-|$)/i.test(navigator.language || "");
 const tr = (t) => (isRu && RU[t]) || t;
 if (isRu) {
@@ -184,7 +191,11 @@ let me = null;
 const headers = (n) => ({ authorization: "Bearer " + key, "x-collab-name": encodeURIComponent(n || "viewer"), "x-collab-client": "web" });
 const api = async (path, opts = {}) => {
   const r = await fetch(base + "/api/rooms/" + room + path, { ...opts, headers: { ...headers(opts.name ?? $("who").value), ...(opts.body ? { "content-type": "application/json" } : {}) } });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+  if (!r.ok) {
+    const e = new Error((await r.json().catch(() => ({}))).error || r.status);
+    e.status = r.status; e.wait = Number(r.headers.get("retry-after")) || 0;
+    throw e;
+  }
   return r;
 };
 
@@ -192,7 +203,11 @@ if (!key) $("nokey").hidden = false;
 else start();
 
 async function start() {
-  try { me = await (await api("/whoami", { name: "" })).json(); } catch { $("bad").hidden = false; return; }
+  try { me = await (await api("/whoami", { name: "" })).json(); } catch (e) {
+    // the link doesn't work any more, or the server can't answer right now: not the same thing
+    if (![401, 403, 404].includes(e.status)) $("bad").textContent = tr("The room's server can't answer right now. Reload the page in a minute.") + (e.status ? " (" + e.message + ")" : "");
+    $("bad").hidden = false; return;
+  }
   $("main").hidden = false;
   $("roomName").textContent = me.room.name;
   $("me").textContent = me.name ? tr("You are") + " " + me.name : me.role === "owner" ? tr("Room owner link") : "";
@@ -217,7 +232,8 @@ async function start() {
   if (params.get("who")) nbWho = params.get("who");
   if (params.get("tab")) show(params.get("tab"));
   people();
-  setInterval(people, 30000);
+  setInterval(() => { if (!document.hidden) people(); }, 30000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) people(); });
   if (canNotify) notifyLabel();
   countProposals();
   poll();
@@ -304,7 +320,8 @@ if (canNotify) {
 }
 
 async function poll() {
-  const s = await (await api("/status")).json().catch(() => ({ lastSeq: 0 }));
+  const s = await api("/status").then((r) => r.json()).catch(() => ({ lastSeq: 0 }));
+  let failed = 0;
   let since = Math.max(0, (s.lastSeq || 0) - 200);
   for (;;) {
     try {
@@ -312,7 +329,18 @@ async function poll() {
       j.events.forEach(add); since = j.cursor;
       if (started) j.events.forEach(notify); started = true;
       if (j.events.some((e) => /^\\[proposal #/.test(e.text || ""))) countProposals();
-    } catch { await new Promise((ok) => setTimeout(ok, 3000)); }
+      // the open tab follows the news, instead of asking the server for everything again and again
+      if (!$("chats").hidden) {
+        const news = j.events.filter((e) => /^(chat_user|chat_ai|message)$/.test(e.type) && e.seq > (nbEvents.length ? nbEvents[nbEvents.length - 1].seq : 0));
+        if (news.length) { nbEvents = nbEvents.concat(news).slice(-500); showChats(); }
+      }
+      if (!$("tasks").hidden && j.events.some((e) => /^\\[(tasks|autopilot|optimizer)\\]/.test(e.text || ""))) loadTasks();
+      failed = 0;
+    } catch (e) {
+      // removed from the room, or the room is gone: no use asking on
+      if ([401, 403, 404].includes(e.status)) { $("bad").textContent = e.message; $("bad").hidden = false; return; }
+      await new Promise((ok) => setTimeout(ok, 1000 * Math.min(e.wait || 3 * 2 ** Math.min(failed++, 5), 600)));
+    }
   }
 }
 $("send").onsubmit = async (ev) => {
@@ -337,13 +365,16 @@ async function loadChats() {
   try {
     nbEvents = await (await api("/chat?limit=500")).json();
   } catch (e) { $("nb").textContent = "Couldn't load the conversations: " + e.message; return; }
+  showChats();
+}
+function showChats() {
   const people = [...new Set(nbEvents.filter((e) => e.type !== "message").map((e) => e.author))];
   if (nbWho && !people.includes(nbWho)) nbWho = "";
   const bar = $("nbWho"); bar.replaceChildren();
   for (const p of ["", ...people]) {
     const b = el("button", "", p || "Everyone");
     b.setAttribute("aria-pressed", String(p === nbWho));
-    b.onclick = () => { nbWho = p; loadChats(); };
+    b.onclick = () => { nbWho = p; showChats(); };
     bar.append(b);
   }
   renderChats();
@@ -377,7 +408,6 @@ $("ipynb").onclick = (ev) => {
   a.download = ((me.room.name || "room") + (nbWho ? "-" + nbWho : "") + "-conversations").replace(/[^\\p{L}\\p{N}.-]+/gu, "_") + ".ipynb";
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
-setInterval(() => { if (!$("chats").hidden) loadChats(); }, 15000);
 
 // ---- memory: a tiny markdown view (headings, bullets, paragraphs) ----
 async function loadMemory() {
@@ -696,7 +726,7 @@ async function loadContrib() {
     t.append(line);
   }
 }
-setInterval(() => { if (!$("tasks").hidden) loadTasks(); }, 15000);
+setInterval(() => { if (!$("tasks").hidden && !document.hidden) loadTasks(); }, 120000);
 
 // ---- team: roles, team link, invites (owner and admins manage) ----
 const ROLE = { owner: "owner", admin: "admin", member: "member", removed: "removed", link: "joined with the owner's link" };
@@ -712,6 +742,7 @@ async function loadTeam() {
   if (manager) {
     try { const l = await (await api("/team-link")).json(); $("teamLink").textContent = base + "/join/" + room + "#" + l.token; } catch {}
   }
+  $("deleteBox").hidden = role !== "owner";
   const tb = $("teamTable"); tb.replaceChildren();
   for (const p of t.people) {
     if (p.name === "viewer") continue;
@@ -731,6 +762,12 @@ async function loadTeam() {
     tr.append(td); tb.append(tr);
   }
 }
+$("deleteRoom").onclick = async () => {
+  const n = prompt(tr("This deletes the room for everyone: files, history, conversations, tasks. Files in people's folders stay. It can't be undone. To confirm, type the room's name:") + " " + me.room.name);
+  if (n === null) return;
+  try { await api("", { method: "DELETE", body: JSON.stringify({ name: n }) }); } catch (e) { alert(e.message); return; }
+  $("main").hidden = true; $("bad").textContent = tr("The room was deleted."); $("bad").hidden = false;
+};
 $("teamCopy").onclick = () => navigator.clipboard && navigator.clipboard.writeText($("teamLink").textContent);
 $("teamReset").onclick = async () => {
   if (!confirm("Make a new team link? The old one stops letting people in; people already in keep their access.")) return;

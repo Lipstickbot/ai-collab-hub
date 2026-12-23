@@ -599,6 +599,34 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
     },
   );
 
+  server.registerTool(
+    "collab_rollback",
+    {
+      title: "Put the whole project back as it was at some time",
+      description:
+        "Undo a lot at once: every shared file goes back to how it was at a given time (someone or their AI broke or deleted " +
+        "many files). First call it with only the time: it lists what would change. Show that to the user, and call it again " +
+        "with apply: true only after they agree. Saved as new versions, so nothing is lost and it can be undone the same way " +
+        "(roll back to the minute before). The project memory and the conversations stay. Applying is for the room's owner and " +
+        "admins. For a single file use collab_restore.",
+      inputSchema: {
+        to: z.string().describe("The time, ISO 8601 with the user's time zone, e.g. 2026-12-23T18:00:00+03:00"),
+        apply: z.boolean().optional().describe("true: do it (after the user agreed to the list)"),
+      },
+    },
+    async ({ to, apply }) => {
+      if (!api.rollback) return text("The room's server is too old for this (it needs version 0.28).", true);
+      const r = await api.rollback(to, { apply });
+      if (!r.changes.length) return text(`Nothing to do: the shared files are as they were at ${r.to}.`);
+      const list = r.changes.slice(0, 60).map((c) => `${c.path}: ${c.change}`).join("\n") + (r.changes.length > 60 ? `\n… and ${r.changes.length - 60} more` : "");
+      return text(
+        r.applied
+          ? `Done: the project is as it was at ${r.to} (${r.changes.length} file(s)); teammates' folders get it right away. To undo this, roll back to the minute before now.\n\n${list}`
+          : `This would change ${r.changes.length} file(s) for everyone. Show it to the user and ask before applying (apply: true):\n\n${list}`,
+      );
+    },
+  );
+
   // ---- proposals: changes sent for review ----
 
   server.registerTool(

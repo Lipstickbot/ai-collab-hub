@@ -97,6 +97,7 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
     store,
     svc,
     adminToken: opts.adminToken,
+    from: (req) => req.headers.get(FROM) ?? "",
     baseUrl: () => baseUrl,
     sites: () => readFile(opts.sitesFile ?? SITES_FILE),
     log,
@@ -133,6 +134,16 @@ export async function startHub(opts: HubOptions): Promise<{ server: Server; url:
   };
 }
 
+/** The header serveNode puts the caller's address in (whatever the caller wrote there is dropped). */
+const FROM = "x-collab-from";
+
+/** The caller's address; behind a tunnel or a host's proxy, what the nearest one says it is. */
+function callerOf(req: IncomingMessage): string {
+  const ip = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+  if (!/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1$|f[cd])/i.test(ip)) return ip;
+  return String(req.headers["x-forwarded-for"] ?? "").split(",").pop()!.trim() || ip;
+}
+
 /** Hand a node:http request to the app and write its answer back. */
 async function serveNode(app: (req: Request) => Promise<Response>, req: IncomingMessage, res: ServerResponse) {
   const headers = new Headers();
@@ -140,6 +151,7 @@ async function serveNode(app: (req: Request) => Promise<Response>, req: Incoming
     if (v === undefined) continue;
     for (const one of Array.isArray(v) ? v : [v]) headers.append(k, one);
   }
+  headers.set(FROM, callerOf(req));
   let body: Buffer | undefined;
   if (req.method !== "GET" && req.method !== "HEAD") {
     const chunks: Buffer[] = [];

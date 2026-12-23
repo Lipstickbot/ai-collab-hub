@@ -48,6 +48,10 @@ It's also in the [official MCP registry](https://registry.modelcontextprotocol.i
 
 ## What's new
 
+- **A steadier and safer Cloudflare server** (0.28): it reads about a thousand times less of the free daily allowance, rides out Cloudflare's
+  restarts, and nobody can pass for a teammate with the team link.
+- **The whole project back as it was** (0.28): *"put the project back to how it was at 6 pm"*. An emptied folder no longer
+  deletes everyone's files, and the owner can delete a room for good.
 - **Gemini connects with one command** (0.27): `agy plugin install https://github.com/Lipstickbot/ai-collab-hub`, or
   `/collab:connect gemini` in Claude. [More](#gemini)
 - **The optimizer hands out tasks by itself** (0.26): someone joins, runs out of work or goes away, and waiting tasks move
@@ -101,6 +105,11 @@ Cursor, Codex, VS Code and others use to plug in tools. One small server works w
 - an autopilot: the next task comes by itself, and Claude and Gemini (Antigravity) take it without your message (`/collab:autopilot`);
 - who did how much (`/collab:stats`), who is online, roles, admins and personal invites (`/collab:team`, `/collab:invite`);
 - notifications on the screen and in the browser.
+
+**Your data is safe**
+- any file, or the whole project, back as it was before (`/collab:undo`);
+- an emptied folder doesn't delete the project for the others;
+- the owner can delete a room with everything the server keeps.
 
 **Where the room lives**
 - on your computer, with a free internet address and no sign-up; friends find the room again when the address changes;
@@ -587,6 +596,8 @@ Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub cr
 | `collab_write_file` / `collab_delete_file` | Change shared files, with optimistic locking via `base_version` |
 | `collab_diff` | Diff any two versions of a file |
 | `collab_history` / `collab_restore` | A file's versions (who, when, what); bring one back |
+| `collab_rollback` | The whole project as it was at some time (owner and admins; shows what changes first) |
+| `collab_delete_room` | Delete the room and all the server keeps about it (owner) |
 | `collab_send_changes` / `collab_proposals` / `collab_review` | Send changes for review; see what's waiting; apply, reject or withdraw |
 | `collab_send_mode` | This folder's changes wait to be sent, or are shared live |
 | `collab_notifications` | Notifications on this computer's screen, on or off |
@@ -619,6 +630,8 @@ to the project memory; `catch_up` gives you a briefing on the project.
 ```
 collab-hub start        one command: host or join, connect your AI tools, sync (see Quick start)
 collab-hub invite <name> / revoke <name> / members / rotate-key   who can get in
+collab-hub rollback <time> [--yes]   the whole project as it was then
+collab-hub delete-room "<name>"      delete the room from the server, for good
 collab-hub serve        run a hub
 collab-hub create       create a room, print the owner link
 collab-hub join         connect this folder to a room

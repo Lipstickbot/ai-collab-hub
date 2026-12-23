@@ -1,5 +1,5 @@
 // Persistent storage for the hub, built on Node's built-in SQLite (node >= 22.13).
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { ConflictError, sha256, type FileVersion, type Proposal, type ProposalFile, type Task } from "../api.js";
 import { newRoomKeys } from "../rendezvous.js";
 
@@ -7,6 +7,12 @@ export { ConflictError, sha256 };
 
 /** Who a key belongs to (see Store.auth). */
 export type Who = { role: "owner" } | { role: "guest" } | { role: "admin" | "member"; name: string };
+
+/** Compare two secrets (or their hashes) without the time it takes telling how much of them matched. */
+export function sameText(a: string, b: string): boolean {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
 
 const taskRow = (r: any): Task => ({
   id: Number(r.id),
@@ -51,6 +57,15 @@ export interface FileMeta {
 export interface FileRecord extends FileMeta {
   content: string;
 }
+
+const outline = (files: ProposalFile[]): Proposal["files"] =>
+  files.map((f) => ({
+    path: f.path,
+    deleted: f.content === null,
+    binary: !!f.binary,
+    baseVersion: f.baseVersion,
+    size: f.content === null ? 0 : bytesOf(f.content, !!f.binary).length,
+  }));
 
 /** sha and size of a file's bytes, whether its content is text or base64. */
 const bytesOf = (content: string, binary: boolean) => (binary ? Buffer.from(content, "base64") : Buffer.from(content, "utf8"));
@@ -118,7 +133,20 @@ export class Store {
         files TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, decided_by TEXT, decided_at TEXT,
         PRIMARY KEY (room, id)
       );
+      CREATE TABLE IF NOT EXISTS people (
+        room TEXT NOT NULL, name TEXT NOT NULL, client TEXT, last_seen TEXT NOT NULL, PRIMARY KEY (room, name)
+      );
+      CREATE INDEX IF NOT EXISTS events_file ON events(room, path, version) WHERE path IS NOT NULL;
     `);
+    // who has been active, kept up to date with every event: going through all events each time someone looks used up
+    // Cloudflare's free daily allowance of reads. Filled once from the events of a database made before 0.28.
+    if (!this.db.prepare("SELECT 1 FROM people LIMIT 1").get()) {
+      this.db.exec("INSERT OR IGNORE INTO people (room, name, client, last_seen) SELECT room, author, client, MAX(ts) FROM events GROUP BY room, author");
+    }
+    // what a proposal's files are, without their content (0.28): a list of proposals doesn't load them all
+    try {
+      this.db.exec("ALTER TABLE proposals ADD COLUMN summary TEXT");
+    } catch {}
     // members who came in through the team link (rather than a personal invite) are marked, so removing one also
     // replaces the team link they still hold
     try {
@@ -186,9 +214,9 @@ export class Store {
     const h = sha256(key);
     const r = this.db.prepare("SELECT key_hash FROM rooms WHERE id = ?").get(id) as any;
     if (!r) return null;
-    if (r.key_hash === h) return { role: "owner" };
+    if (sameText(r.key_hash, h)) return { role: "owner" };
     const t = this.db.prepare("SELECT token FROM team_links WHERE room = ?").get(id) as any;
-    if (t && t.token === key) return { role: "guest" };
+    if (t && sameText(sha256(t.token), h)) return { role: "guest" };
     const m = this.db
       .prepare("SELECT name FROM members WHERE room = ? AND token_hash = ? AND revoked_at IS NULL")
       .get(id, h) as any;
@@ -248,6 +276,13 @@ export class Store {
         return { name, role, lastSeen: seen.get(name) ?? null } as const;
       })
       .sort((a, b) => order[a.role] - order[b.role] || a.name.localeCompare(b.name));
+  }
+
+  /** Whether `name` is the owner's or that of someone with personal access (in any letter case). */
+  nameTaken(room: string, name: string): boolean {
+    const n = name.toLowerCase();
+    const owner = (this.db.prepare("SELECT owner_name FROM rooms WHERE id = ?").get(room) as any)?.owner_name;
+    return owner?.toLowerCase() === n || this.invitedNames(room).some((x) => x.toLowerCase() === n);
   }
 
   /** Whether `name` holds an active personal access (invite or joined through the team link). */
@@ -376,35 +411,75 @@ export class Store {
     return Number(res.changes) ? this.task(room, t.id) : null;
   }
 
+  /** Added up so far for activity(), per room: only events after `seq` are read the next time. */
+  private sums = new Map<string, { seq: number; by: Map<string, { edits: number; files: Set<string>; turns: number; msgs: number; last: string }> }>();
+
   /** Per author: file changes saved, distinct files, shared requests to their AI, messages (not the task log). */
   activity(room: string): { name: string; fileEdits: number; filesTouched: number; chatTurns: number; messages: number; lastActive: string }[] {
-    return (
-      this.db
+    let sum = this.sums.get(room);
+    if (!sum) this.sums.set(room, (sum = { seq: 0, by: new Map() }));
+    for (;;) {
+      const rows = this.db
         .prepare(
-          `SELECT author AS name,
-             SUM(type = 'file_put') AS edits,
-             COUNT(DISTINCT CASE WHEN type = 'file_put' THEN path END) AS files,
-             SUM(type = 'chat_user') AS turns,
-             SUM(type = 'message' AND text NOT LIKE '[tasks]%' AND text NOT LIKE '[autopilot]%' AND text NOT LIKE '[optimizer]%') AS msgs,
-             MAX(ts) AS last
-           FROM events WHERE room = ? AND author <> 'hub' GROUP BY author`,
+          `SELECT seq, author, type, path, ts,
+             (text LIKE '[tasks]%' OR text LIKE '[autopilot]%' OR text LIKE '[optimizer]%') AS log
+           FROM events WHERE room = ? AND seq > ? ORDER BY seq LIMIT 5000`,
         )
-        .all(room) as any[]
-    ).map((r) => ({ name: r.name, fileEdits: Number(r.edits), filesTouched: Number(r.files), chatTurns: Number(r.turns), messages: Number(r.msgs), lastActive: r.last }));
+        .all(room, sum.seq) as any[];
+      for (const r of rows) {
+        sum.seq = Number(r.seq);
+        if (r.author === "hub") continue;
+        let a = sum.by.get(r.author);
+        if (!a) sum.by.set(r.author, (a = { edits: 0, files: new Set(), turns: 0, msgs: 0, last: "" }));
+        if (r.type === "file_put") a.edits++, a.files.add(r.path);
+        else if (r.type === "chat_user") a.turns++;
+        else if (r.type === "message" && !Number(r.log)) a.msgs++;
+        if (r.ts > a.last) a.last = r.ts;
+      }
+      if (rows.length < 5000) break;
+    }
+    return [...sum.by].map(([name, a]) => ({ name, fileEdits: a.edits, filesTouched: a.files.size, chatTurns: a.turns, messages: a.msgs, lastActive: a.last }));
   }
 
-  /** Run `fn` in one transaction (several tasks at once, all or nothing). */
+  private inTransaction = false;
+
+  /** Run `fn` (nothing asynchronous in it) all or nothing. Inside another one, it is part of that one. */
   transaction<T>(fn: () => T): T {
-    if (this.db.transaction) return this.db.transaction(fn);
-    this.db.exec("BEGIN IMMEDIATE");
+    if (this.inTransaction) return fn();
+    this.inTransaction = true;
     try {
-      const r = fn();
-      this.db.exec("COMMIT");
-      return r;
+      if (this.db.transaction) return this.db.transaction(fn);
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        const r = fn();
+        this.db.exec("COMMIT");
+        return r;
+      } catch (e) {
+        this.db.exec("ROLLBACK");
+        throw e;
+      }
     } catch (e) {
-      this.db.exec("ROLLBACK");
+      // what was remembered may include something that didn't happen
+      this.counts.clear();
+      this.sums.clear();
       throw e;
+    } finally {
+      this.inTransaction = false;
     }
+  }
+
+  // ---- removing a whole room ---------------------------------------------------
+
+  /** Delete a room and everything in it, for good. */
+  deleteRoom(room: string) {
+    this.transaction(() => {
+      for (const t of ["events", "files", "file_versions", "cursors", "members", "admins", "team_links", "tasks", "room_settings", "proposals", "people"]) {
+        this.db.prepare(`DELETE FROM ${t} WHERE room = ?`).run(room);
+      }
+      this.db.prepare("DELETE FROM rooms WHERE id = ?").run(room);
+    });
+    this.counts.delete(room);
+    this.sums.delete(room);
   }
 
   // ---- proposals (changes sent for review) ----------------------------------
@@ -412,41 +487,38 @@ export class Store {
   addProposal(room: string, author: string, title: string, files: ProposalFile[]): number {
     const id = Number((this.db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM proposals WHERE room = ?").get(room) as any).id);
     this.db
-      .prepare("INSERT INTO proposals (room, id, author, title, status, files, note, created_at) VALUES (?, ?, ?, ?, 'open', ?, '', ?)")
-      .run(room, id, author, title, JSON.stringify(files), new Date().toISOString());
+      .prepare("INSERT INTO proposals (room, id, author, title, status, files, note, created_at, summary) VALUES (?, ?, ?, ?, 'open', ?, '', ?, ?)")
+      .run(room, id, author, title, JSON.stringify(files), new Date().toISOString(), JSON.stringify(outline(files)));
     return id;
   }
 
-  /** With the files' content (`full`), or only what each file is. */
-  proposals(room: string, opts: { all?: boolean; id?: number } = {}): (Proposal & { content: ProposalFile[] })[] {
+  /** What was proposed, without the files' content: the open ones, `all` of the last hundred, or one. */
+  proposals(room: string, opts: { all?: boolean; id?: number } = {}): Proposal[] {
+    const cols = "id, author, title, status, created_at, decided_by, decided_at, note, summary, CASE WHEN summary IS NULL THEN files END AS files";
     const rows = (
       opts.id !== undefined
-        ? this.db.prepare("SELECT * FROM proposals WHERE room = ? AND id = ?").all(room, opts.id)
+        ? this.db.prepare(`SELECT ${cols} FROM proposals WHERE room = ? AND id = ?`).all(room, opts.id)
         : opts.all
-          ? this.db.prepare("SELECT * FROM proposals WHERE room = ? ORDER BY id DESC LIMIT 100").all(room)
-          : this.db.prepare("SELECT * FROM proposals WHERE room = ? AND status = 'open' ORDER BY id").all(room)
+          ? this.db.prepare(`SELECT ${cols} FROM proposals WHERE room = ? ORDER BY id DESC LIMIT 100`).all(room)
+          : this.db.prepare(`SELECT ${cols} FROM proposals WHERE room = ? AND status = 'open' ORDER BY id`).all(room)
     ) as any[];
-    return rows.map((r) => {
-      const content = JSON.parse(r.files) as ProposalFile[];
-      return {
-        id: Number(r.id),
-        author: r.author,
-        title: r.title,
-        status: r.status,
-        files: content.map((f) => ({
-          path: f.path,
-          deleted: f.content === null,
-          binary: !!f.binary,
-          baseVersion: f.baseVersion,
-          size: f.content === null ? 0 : bytesOf(f.content, !!f.binary).length,
-        })),
-        createdAt: r.created_at,
-        decidedBy: r.decided_by ?? null,
-        decidedAt: r.decided_at ?? null,
-        note: r.note ?? "",
-        content,
-      };
-    });
+    return rows.map((r) => ({
+      id: Number(r.id),
+      author: r.author,
+      title: r.title,
+      status: r.status,
+      files: r.summary ? JSON.parse(r.summary) : outline(JSON.parse(r.files)),
+      createdAt: r.created_at,
+      decidedBy: r.decided_by ?? null,
+      decidedAt: r.decided_at ?? null,
+      note: r.note ?? "",
+    }));
+  }
+
+  /** The files of one proposal, with their content. */
+  proposalFiles(room: string, id: number): ProposalFile[] {
+    const r = this.db.prepare("SELECT files FROM proposals WHERE room = ? AND id = ?").get(room, id) as any;
+    return r ? JSON.parse(r.files) : [];
   }
 
   setProposal(room: string, id: number, change: { status?: Proposal["status"]; note?: string; by?: string }) {
@@ -474,6 +546,9 @@ export class Store {
         "INSERT INTO events (room, type, author, client, ts, text, path, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(e.room, e.type, e.author, e.client, ts, e.text, e.path, e.version);
+    this.db
+      .prepare("INSERT INTO people (room, name, client, last_seen) VALUES (?, ?, ?, ?) ON CONFLICT(room, name) DO UPDATE SET client = excluded.client, last_seen = excluded.last_seen")
+      .run(e.room, e.author, e.client, ts);
     return { ...e, ts, seq: Number(res.lastInsertRowid) };
   }
 
@@ -517,13 +592,11 @@ export class Store {
   }
 
   members(room: string): { name: string; client: string | null; lastSeen: string }[] {
-    return (
-      this.db
-        .prepare(
-          "SELECT author AS name, client, MAX(ts) AS lastSeen FROM events WHERE room = ? GROUP BY author ORDER BY lastSeen DESC",
-        )
-        .all(room) as any[]
-    ).map((r) => ({ name: r.name, client: r.client, lastSeen: r.lastSeen }));
+    return (this.db.prepare("SELECT name, client, last_seen FROM people WHERE room = ? ORDER BY last_seen DESC").all(room) as any[]).map((r) => ({
+      name: r.name,
+      client: r.client,
+      lastSeen: r.last_seen,
+    }));
   }
 
   getCursor(room: string, reader: string): number | null {
@@ -534,12 +607,38 @@ export class Store {
   setCursor(room: string, reader: string, seq: number) {
     this.db
       .prepare(
-        "INSERT INTO cursors (room, reader, seq) VALUES (?, ?, ?) ON CONFLICT(room, reader) DO UPDATE SET seq = excluded.seq",
+        "INSERT INTO cursors (room, reader, seq) VALUES (?, ?, ?) ON CONFLICT(room, reader) DO UPDATE SET seq = excluded.seq WHERE seq <> excluded.seq",
       )
       .run(room, reader, seq);
   }
 
   // ---- files ----------------------------------------------------------------
+
+  private counts = new Map<string, number>();
+
+  /** How many files the room has (remembered: it is asked for all the time). */
+  fileCount(room: string): number {
+    let n = this.counts.get(room);
+    if (n === undefined) {
+      n = Number((this.db.prepare("SELECT COUNT(*) AS n FROM files WHERE room = ? AND deleted = 0").get(room) as any).n);
+      this.counts.set(room, n);
+    }
+    return n;
+  }
+
+  /** Every file's state at `time` (an ISO date): its version then, or null when it wasn't there. */
+  filesAt(room: string, time: string): { path: string; version: number | null; now: number; deleted: boolean }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT f.path, f.version AS now, f.deleted,
+             (SELECT CASE WHEN v.content IS NULL THEN NULL ELSE v.version END FROM file_versions v
+              WHERE v.room = f.room AND v.path = f.path AND v.ts <= ? ORDER BY v.version DESC LIMIT 1) AS was
+           FROM files f WHERE f.room = ? ORDER BY f.path`,
+        )
+        .all(time, room) as any[]
+    ).map((r) => ({ path: r.path, version: r.was === null ? null : Number(r.was), now: Number(r.now), deleted: !!r.deleted }));
+  }
 
   listFiles(room: string): FileMeta[] {
     return (
@@ -603,6 +702,9 @@ export class Store {
     const version = (cur?.version ?? 0) + 1;
     const now = new Date().toISOString();
     const size = bytes.length;
+    if (!curVersion) this.counts.delete(room);
+    // the file and its history together, or neither
+    this.transaction(() => {
     this.db
       .prepare(
         `INSERT INTO files (room, path, version, sha, size, content, updated_by, updated_at, deleted, binary)
@@ -615,6 +717,7 @@ export class Store {
     this.db
       .prepare("INSERT INTO file_versions (room, path, version, content, author, ts, binary) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .run(room, path, version, content, author, now, binary ? 1 : 0);
+    });
     return { path, version, sha, size, updatedBy: author, updatedAt: now, ...(binary ? { binary: true } : {}) };
   }
 
@@ -649,6 +752,8 @@ export class Store {
     if (baseVersion !== undefined && baseVersion !== cur.version) throw new ConflictError(cur);
     const version = cur.version + 1;
     const now = new Date().toISOString();
+    this.counts.delete(room);
+    this.transaction(() => {
     this.db
       .prepare(
         "UPDATE files SET deleted = 1, binary = 0, version = ?, content = '', sha = '', size = 0, updated_by = ?, updated_at = ? WHERE room = ? AND path = ?",
@@ -657,6 +762,7 @@ export class Store {
     this.db
       .prepare("INSERT INTO file_versions (room, path, version, content, author, ts) VALUES (?, ?, ?, NULL, ?, ?)")
       .run(room, path, version, author, now);
+    });
     return { path, version, sha: "", size: 0, updatedBy: author, updatedAt: now };
   }
 }

@@ -2,7 +2,7 @@
 import { redactSecrets } from "./redact.js";
 import { findRoomAgain } from "./rendezvous.js";
 import { robustFetch } from "./net.js";
-import { ConflictError, HubError, type BatchWrite, type BatchWriteResult, type ChatEntry, type FileVersion, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Optimization, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI, type Proposal, type ProposalDetail, type ProposalFile } from "./api.js";
+import { ConflictError, HubError, type BatchWrite, type BatchWriteResult, type ChatEntry, type FileVersion, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Optimization, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI, type Proposal, type ProposalDetail, type ProposalFile, type Rollback } from "./api.js";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
 
 export interface Connection {
@@ -91,6 +91,11 @@ export class HubClient implements RoomApi {
     try {
       return await this.req1(method, path, query, body, signal);
     } catch (e) {
+      // the server is restarting (it says so itself): reading can simply be tried again
+      if (method === "GET" && e instanceof HubError && e.status === 503 && e.retryAfter && e.retryAfter <= 5 && !signal?.aborted) {
+        await new Promise((ok) => setTimeout(ok, e.retryAfter! * 1000));
+        return this.req1(method, path, query, body, signal);
+      }
       // the room's address stopped answering: if it moved, follow it and try once more
       if (!(e instanceof HubError && e.status === 0)) throw e;
       const moved = await findRoomAgain(this.c).catch(() => null);
@@ -122,9 +127,22 @@ export class HubClient implements RoomApi {
       if (signal?.aborted) throw e;
       throw new HubError(0, `the room's server at ${url.origin} stopped answering in the middle of a reply`);
     }
-    const data = text ? JSON.parse(text) : null;
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      // Cloudflare's own page when the free plan's requests for today are used up
+      if (res.status === 429 || /\b1027\b/.test(text)) {
+        throw new HubError(429, `the room's server at ${url.origin} has used up its free requests for today: it works again after 00:00 UTC. Files you change stay on disk and are shared then`);
+      }
+      throw new HubError(res.ok ? 0 : res.status, `something else answered instead of the room's server at ${url.origin} (HTTP ${res.status}): a provider's block page, a Wi-Fi sign-in page, or a problem at the hosting`);
+    }
     if (res.status === 409 && data?.error === "conflict") throw new ConflictError(data.current ?? null);
-    if (!res.ok) throw new HubError(res.status, data?.error ?? `HTTP ${res.status}`, data);
+    if (!res.ok) {
+      const err = new HubError(res.status, data?.error ?? `HTTP ${res.status}`, data);
+      err.retryAfter = Number(res.headers.get("retry-after")) || undefined;
+      throw err;
+    }
     return data;
   }
 
@@ -366,6 +384,19 @@ export class HubClient implements RoomApi {
   /** A link the hub made, moved onto the public address. */
   private relink(link: string, publicHub?: string): string {
     return makeInvite(publicHub ?? this.c.hub, this.c.room, link.split("#")[1] ?? "");
+  }
+
+  /** The whole project as it was at a time: what would change, or (owner, admins) done. */
+  rollback(to: string, opts: { apply?: boolean } = {}): Promise<Rollback> {
+    return this.req("POST", "/rollback", {}, { to, apply: !!opts.apply }).catch((e) => {
+      if (e instanceof HubError && e.status === 404 && e.message === "not found") throw new HubError(404, "the room's server is too old for this (it needs version 0.28)");
+      throw e;
+    });
+  }
+
+  /** Owner only: delete the room and everything in it, for good. `name`: the room's name, to be sure. */
+  async deleteRoom(name: string): Promise<void> {
+    await this.req("DELETE", "", {}, { name });
   }
 
   /** Owner only: replace the room key. Returns the new key; links with the old key stop working. */

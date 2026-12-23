@@ -22,6 +22,8 @@ Who can get in (room owner):
   collab-hub revoke <name>          cut off their access at once
   collab-hub members                who is in the room, and the personal invites
   collab-hub rotate-key             replace the shared room link (after a leak)
+  collab-hub rollback <time> [--yes]  the whole project as it was then, e.g. "2026-12-23 18:00" (first shows what changes)
+  collab-hub delete-room "<name>"   delete the room and all it holds from the server, for good
 
 Something doesn't work?
   collab-hub doctor                 check the room, the connection, the version and the sync, with fixes
@@ -102,6 +104,7 @@ async function main() {
       "sites-file": { type: "string" },
       plugin: { type: "boolean" },
       "no-setup": { type: "boolean" },
+      yes: { type: "boolean", short: "y" },
     },
   });
   const env = process.env;
@@ -246,6 +249,25 @@ async function main() {
         if (!inv.length) console.log(`  none yet (collab-hub invite <name>)`);
         for (const i of inv) console.log(`  ${i.name}: ${i.active ? `active (${i.active})` : `revoked ${i.revokedAt?.slice(0, 10)}`}`);
       }
+      return;
+    }
+
+    case "rollback": {
+      if (!args[0]) throw new Error('usage: collab-hub rollback "2026-12-23 18:00" [--yes]');
+      const at = new Date(args.join(" ")); // without a time zone: this computer's
+      if (Number.isNaN(at.getTime())) throw new Error(`"${args.join(" ")}" isn't a time; it looks like "2026-12-23 18:00"`);
+      const r = await new HubClient(loadConfig(o.dir)).rollback(at.toISOString(), { apply: !!o.yes });
+      for (const c of r.changes) console.log(`  ${c.path}: ${c.change}`);
+      if (!r.changes.length) console.log("Nothing to do: the shared files are as they were then.");
+      else console.log(r.applied ? `Done: ${r.changes.length} file(s), for everyone.` : `\n${r.changes.length} file(s) would change for everyone. To do it, add --yes`);
+      return;
+    }
+
+    case "delete-room": {
+      const cfg = loadConfig(o.dir);
+      if (!args[0]) throw new Error(`usage: collab-hub delete-room "<the room's name>" (deletes it for everyone, for good)`);
+      await new HubClient(cfg).deleteRoom(args.join(" "));
+      console.log(`The room was deleted from ${cfg.hub}. The files in this folder stay.`);
       return;
     }
 

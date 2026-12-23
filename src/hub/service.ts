@@ -1,6 +1,6 @@
 // In-process implementation of RoomApi on top of the Store, plus long-poll wakeups.
 import { EventEmitter } from "node:events";
-import { BATCH_FILES, ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type BatchWrite, type BatchWriteResult, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type Contribution, type NewTask, type Optimization, type OptimizeMove, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, MAX_PROPOSAL_BYTES, type Proposal, type ProposalDetail, type ProposalFile } from "../api.js";
+import { BATCH_FILES, ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type BatchWrite, type BatchWriteResult, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type Contribution, type NewTask, type Optimization, type OptimizeMove, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, MAX_PROPOSAL_BYTES, type Proposal, type ProposalDetail, type ProposalFile, type Rollback, type RollbackChange } from "../api.js";
 import { unifiedDiff, diffStats } from "../diff.js";
 import { merge3 } from "../merge.js";
 import { findSecretsInFile, redactSecrets } from "../redact.js";
@@ -39,9 +39,17 @@ export class RoomService {
     });
   }
 
-  api(room: string, me: string, client: string | null = null): RoomApi {
+  /** `manager`: the room's owner or an admin. */
+  api(room: string, me: string, client: string | null = null, manager = false): RoomApi {
     if (me && me !== "hub" && client !== "web") this.seen(room, me, client);
-    return new LocalRoomApi(this, room, me, client);
+    return new LocalRoomApi(this, room, me, client, manager);
+  }
+
+  /** Forget who was here (the room was deleted). */
+  forget(room: string) {
+    this.presence.delete(room);
+    this.optimized.delete(room);
+    this.bus.emit(room, null);
   }
 
   // who is connected right now: every request from someone's computer (their sync polls every half minute or so)
@@ -73,7 +81,7 @@ export class RoomService {
 }
 
 class LocalRoomApi implements RoomApi {
-  constructor(private svc: RoomService, private room: string, public readonly me: string, private client: string | null) {
+  constructor(private svc: RoomService, private room: string, public readonly me: string, private client: string | null, private manager = false) {
     if (!me || me.length > 64) throw new HubError(400, "a participant name (1-64 chars) is required");
   }
 
@@ -95,7 +103,7 @@ class LocalRoomApi implements RoomApi {
       me: this.me,
       members: this.store.members(this.room),
       online: this.svc.online(this.room),
-      fileCount: this.store.listFiles(this.room).length,
+      fileCount: this.store.fileCount(this.room),
       lastSeq: this.store.lastSeq(this.room),
     };
   }
@@ -268,6 +276,52 @@ class LocalRoomApi implements RoomApi {
     return this.writeFile(path, old.content, { binary: !!old.binary, summary: `restored v${version}` });
   }
 
+  /**
+   * Every shared file as it was at `to` (someone or their AI broke or deleted a lot): only what would change, or
+   * (`apply`, the owner and admins) done. Saved as new versions, so nothing is lost and it can be undone the same way.
+   * The project memory stays: it's the team's notes, with its own history.
+   */
+  async rollback(to: string, opts: { apply?: boolean } = {}): Promise<Rollback> {
+    const at = Date.parse(String(to));
+    if (!Number.isFinite(at)) throw new HubError(400, "to: a date and time, like 2026-12-23T18:00:00Z");
+    if (at > Date.now()) throw new HubError(400, "that time hasn't come yet");
+    const room = this.store.getRoom(this.room)!;
+    if (at < Date.parse(room.createdAt)) throw new HubError(400, `the room didn't exist then: it was made at ${room.createdAt}`);
+    if (opts.apply && !this.manager) throw new HubError(403, "only the room's owner or an admin can put the whole project back; one file: collab_restore");
+    const time = new Date(at).toISOString();
+    const look = () => {
+      const out: (RollbackChange & { was: number | null })[] = [];
+      for (const f of this.store.filesAt(this.room, time)) {
+        if (f.path === MEMORY_PATH || f.version === f.now || (f.version === null && f.deleted)) continue;
+        if (f.version === null) out.push({ path: f.path, change: "removed", was: null });
+        else if (f.deleted) out.push({ path: f.path, change: "brought back", was: f.version });
+        else if (this.store.getFile(this.room, f.path, f.version)?.sha !== this.store.fileMeta(this.room, f.path)?.sha) out.push({ path: f.path, change: "earlier version", was: f.version });
+      }
+      return out;
+    };
+    const changes = look();
+    if (opts.apply && changes.length) {
+      const summary = `the project as it was at ${time.slice(0, 16).replace("T", " ")} UTC`;
+      const said: HubEvent[] = [];
+      const note = (e: Pick<HubEvent, "type" | "path" | "version" | "text">) => said.push(this.store.addEvent({ ...e, room: this.room, author: this.me, client: this.client }));
+      this.store.transaction(() => {
+        for (const c of changes) {
+          if (c.was === null) {
+            const m = this.store.deleteFile(this.room, c.path, this.me);
+            if (m) note({ type: "file_delete", path: c.path, version: m.version, text: summary });
+          } else {
+            const old = this.store.getFile(this.room, c.path, c.was)!;
+            const m = this.store.putFile(this.room, c.path, old.content, this.me, undefined, !!old.binary);
+            note({ type: "file_put", path: c.path, version: m.version, text: `${summary} (v${c.was})` });
+          }
+        }
+        note({ type: "message", path: null, version: null, text: `[rollback] ${this.me} put the project back as it was at ${time.slice(0, 16).replace("T", " ")} UTC: ${changes.length} file(s)` });
+      });
+      for (const e of said) this.svc.emit(e);
+    }
+    return { to: time, changes: changes.map(({ path, change }) => ({ path, change })), applied: !!opts.apply };
+  }
+
   // ---- proposals: changes sent for review -----------------------------------
 
   async propose(title: string, files: ProposalFile[]): Promise<Proposal> {
@@ -302,17 +356,17 @@ class LocalRoomApi implements RoomApi {
       path: null,
       version: null,
     });
-    return this.strip(this.store.proposals(this.room, { id })[0]);
+    return this.store.proposals(this.room, { id })[0];
   }
 
   async proposals(opts: { all?: boolean } = {}): Promise<Proposal[]> {
-    return this.store.proposals(this.room, { all: !!opts.all }).map((p) => this.strip(p));
+    return this.store.proposals(this.room, { all: !!opts.all });
   }
 
   async proposal(id: number): Promise<ProposalDetail> {
     const p = this.store.proposals(this.room, { id: Number(id) })[0];
     if (!p) throw new HubError(404, `there is no proposal #${id}`);
-    const changes = p.content.map((f) => {
+    const changes = this.store.proposalFiles(this.room, p.id).map((f) => {
       const cur = this.store.fileMeta(this.room, f.path);
       const now = cur && !cur.deleted ? this.store.getFile(this.room, f.path) : null;
       if (f.binary || now?.binary) {
@@ -320,7 +374,7 @@ class LocalRoomApi implements RoomApi {
       }
       return { path: f.path, diff: unifiedDiff(now?.content ?? "", f.content ?? "", f.path) };
     });
-    return { ...this.strip(p), changes };
+    return { ...p, changes };
   }
 
   async decideProposal(id: number, action: "apply" | "reject" | "withdraw", note = ""): Promise<Proposal> {
@@ -341,7 +395,7 @@ class LocalRoomApi implements RoomApi {
       // decide every file first: nothing is written if one of them clashes with what changed since it was sent
       const plan: { f: ProposalFile; content: string | null; base: number }[] = [];
       const clashes: string[] = [];
-      for (const f of p.content) {
+      for (const f of this.store.proposalFiles(this.room, p.id)) {
         const cur = this.store.fileMeta(this.room, f.path);
         const curVersion = cur && !cur.deleted ? cur.version : 0;
         if (curVersion === f.baseVersion || (cur?.deleted && f.baseVersion === cur.version)) {
@@ -372,14 +426,9 @@ class LocalRoomApi implements RoomApi {
         else await this.writeFile(x.f.path, x.content, { baseVersion: x.base, summary, binary: !!x.f.binary });
       }
       this.store.setProposal(this.room, p.id, { status: "applied", by: this.me, note: "" });
-      say(`[proposal #${id}] ${this.me} applied ${p.author}'s "${p.title}" (${p.content.length === 1 ? "1 file" : `${p.content.length} files`})`);
+      say(`[proposal #${id}] ${this.me} applied ${p.author}'s "${p.title}" (${p.files.length === 1 ? "1 file" : `${p.files.length} files`})`);
     } else throw new HubError(400, "action: apply, reject or withdraw");
-    return this.strip(this.store.proposals(this.room, { id: p.id })[0]);
-  }
-
-  private strip(p: Proposal & { content?: ProposalFile[] }): Proposal {
-    const { content: _c, ...rest } = p;
-    return rest;
+    return this.store.proposals(this.room, { id: p.id })[0];
   }
 
   async deleteFile(path: string, opts: { baseVersion?: number; summary?: string } = {}) {

@@ -25,6 +25,7 @@ jobs:
           newest=$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -1)
           if [ "$new" = "$old" ] || [ "$newest" != "$new" ]; then echo "up to date"; exit 0; fi
           grep -q "\"$new\"" /tmp/worker.mjs || { echo "the download doesn't look complete"; exit 1; }
+          node --check /tmp/worker.mjs || { echo "the download is broken"; exit 1; }
           cp /tmp/worker.mjs worker.mjs
           echo "$new" > VERSION
           git config user.name "github-actions[bot]"

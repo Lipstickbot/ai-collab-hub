@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.28.0 — 2026-12-23
+
+**A steadier Cloudflare server.**
+- Looking at a room went through all its events every time: one room page left open in a room with 5,000 events read about 31
+  million rows a day, while Cloudflare's free plan allows 5 million, and then the server stopped until midnight UTC. Now
+  it's about 26 thousand. The page also follows the news instead of asking for everything every 15 seconds.
+- When Cloudflare restarts or moves the server, reading is tried again by itself. When the free allowance is used up, or
+  a provider's block page answers instead, you're told so in plain words, with when it works again.
+- The room's page and the health check are answered without waking the database. Programs of people who were removed no
+  longer use up the allowance by asking every 3 seconds. A project's archive is sent file by file, not held in memory.
+- A file and its history are saved together or not at all.
+
+**Your data.**
+- `collab_rollback` / `collab-hub rollback <time>`: the whole project as it was at some time, when someone's AI broke or
+  deleted a lot. It first shows what would change; the owner and admins can do it, and undo it the same way.
+- A folder that was emptied, moved or can't be read no longer deletes all the project's files for everyone.
+- `collab_delete_room` / `collab-hub delete-room`, also on the page's Team tab: the owner deletes a room and everything the
+  server keeps about it.
+
+**Security.** Update your server soon (Cloudflare does it by itself within a day).
+- With the team link someone could join under the room's own name `hub`, write notes in its name and not be seen in the team
+  list; or write under a teammate's name. Now a borrowed name gets "(link)" or a number added.
+- A specially made link to a room's page could run foreign code in it. Such links are refused, and the page now runs only its own script.
+- Ten wrong server passwords from one address: no more tries for ten minutes. A Cloudflare server without a password no longer lets
+  everybody create rooms. Unencrypted requests are sent on to https. Names stay out of the server's log, and so do details of
+  unexpected errors out of its answers.
+
 ## 0.27.0 — 2026-12-23
 
 **Gemini connects easily again.** In June 2026 Google replaced Gemini CLI with Antigravity for personal accounts.

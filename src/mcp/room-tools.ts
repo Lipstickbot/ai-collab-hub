@@ -501,6 +501,28 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
   );
 
   server.registerTool(
+    "collab_delete_room",
+    {
+      title: "Delete the room for good",
+      description:
+        "Delete this folder's room and everything its server keeps about it: files and their history, conversations, memory, " +
+        "tasks, links. For everyone, and it can't be undone (files in people's folders stay). Owner only. Use only when the " +
+        "user clearly asks to delete the room; tell them what it means and have them give the room's name first.",
+      inputSchema: { room_name: z.string().min(1).max(100).describe("The room's name, as the user confirmed it") },
+    },
+    async ({ room_name }) => {
+      const cfg = connected();
+      if (!cfg) return text("This folder isn't in a room.", true);
+      try {
+        await new HubClient(cfg).deleteRoom(room_name);
+        return text(`The room "${room_name}" and everything in it was deleted from ${cfg.hub}. The files in this folder stay. To start again: /collab:start.`);
+      } catch (e: any) {
+        return text(String(e?.message ?? e), true);
+      }
+    },
+  );
+
+  server.registerTool(
     "collab_revoke",
     {
       title: "Remove someone from the room",

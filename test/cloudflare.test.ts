@@ -147,6 +147,17 @@ test("the hub on Cloudflare: rooms, files, live updates, people, MCP, and the da
     const hist = await again.updates({ since: 0, limit: 500 });
     assert.ok(hist.events.some((e) => e.text === "hi from carol's ChatGPT"));
     assert.equal((await again.tasks()).tasks.length, 1);
+
+    // the whole project back as it was, and the room deleted for good, in Cloudflare's own database
+    const then = new Date().toISOString();
+    await new Promise((r) => setTimeout(r, 30));
+    await again.deleteFile("src/app.js");
+    await again.writeFile("many/f0.txt", "broken\n");
+    assert.equal((await again.rollback(then, { apply: true })).changes.length, 2);
+    assert.equal((await again.readFile("many/f0.txt"))!.content, "0\n");
+    assert.match((await again.readFile("src/app.js"))!.content, /console/);
+    await again.deleteRoom("cf room");
+    await assert.rejects(again.status(), (e) => e instanceof HubError && e.status === 404);
   } finally {
     await w.stop();
     await rm(persist, { recursive: true, force: true });

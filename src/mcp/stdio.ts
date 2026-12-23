@@ -117,6 +117,7 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
     readFiles: (p: string[]) => need().readFiles(p),
     writeFiles: (f) => need().writeFiles(f),
     restore: (p: string, v: number) => need().restore(p, v),
+    rollback: (t, o?) => need().rollback(t, o),
     propose: (t, f) => need().propose(t, f),
     proposals: (o?) => need().proposals(o),
     proposal: (id) => need().proposal(id),

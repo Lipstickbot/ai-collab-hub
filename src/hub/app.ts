@@ -7,11 +7,13 @@ import { projectBriefing, registerCollabTools, serverInstructions } from "../mcp
 import { joinPage } from "./page.js";
 import { MEMORY_PATH, MEMORY_TEMPLATE } from "../memory.js";
 import { RoomService } from "./service.js";
-import { ConflictError, Store } from "./store.js";
+import { ConflictError, sameText, sha256, Store, type Who } from "./store.js";
 import { VERSION } from "../version.js";
 import { buildContext } from "../context.js";
-import { zipFiles } from "../zip.js";
+import { zipChunks } from "../zip.js";
 import { signAddress } from "../rendezvous.js";
+import { randomBytes } from "node:crypto";
+import { Attempts, cleanName, hostingError, pageHeaders, reservedName, SAFE_HEADERS } from "./guard.js";
 import { oauthMetadata, oauthRoute, validAccess } from "./oauth.js";
 
 export interface HubAppOptions {
@@ -19,6 +21,10 @@ export interface HubAppOptions {
   svc: RoomService;
   /** If set, creating rooms requires `Authorization: Bearer <adminToken>`. */
   adminToken?: string;
+  /** This hub is on the open internet: without a password nobody creates rooms (rather than everybody). */
+  needsPassword?: boolean;
+  /** Who is asking (their address), to limit wrong passwords. */
+  from?: (req: Request) => string;
   /** The hub's public address, used in invite links. */
   baseUrl: (req: Request) => string;
   /** The browser extension's page selectors (extension/sites.json). */
@@ -33,49 +39,111 @@ const CORS: Record<string, string> = {
   "access-control-expose-headers": "mcp-session-id, www-authenticate",
 };
 
+/** The headers every answer has. */
+export function finish(res: Response): Response {
+  const all = (h: Headers) => {
+    for (const [k, v] of Object.entries({ ...CORS, ...SAFE_HEADERS })) h.set(k, v);
+    if (!h.has("cache-control")) h.set("cache-control", "no-store");
+  };
+  // the MCP transport's responses can't always be changed: copy them when needed
+  try {
+    all(res.headers);
+    return res;
+  } catch {
+    const h = new Headers(res.headers);
+    all(h);
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+  }
+}
+
+/** What to answer when something went wrong. Details of unexpected errors go to the hub's log, not to the caller. */
+export function failure(err: any, log: (m: string) => void): Response {
+  const known = err instanceof HubError ? err : hostingError(err);
+  if (!known) log(`error: ${err?.stack ?? err}`);
+  else if (known !== err) log(`hosting: ${err?.message ?? err}`);
+  const res = json(known?.status ?? 500, { error: known?.message ?? "something went wrong on the server (its log says what)" });
+  if (known?.retryAfter) res.headers.set("retry-after", String(known.retryAfter));
+  return finish(res);
+}
+
+/** The path's parts, or a 400 when it isn't a proper address. */
+export function pathParts(url: URL): string[] {
+  try {
+    return url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  } catch {
+    throw new HubError(400, "not a proper address");
+  }
+}
+
+/**
+ * What needs no room data: the health check, the room's page (its key is read from the link by the browser only) and the
+ * extension's selectors. On Cloudflare the Worker answers these itself, without waking the rooms' database.
+ */
+export async function openRoutes(req: Request, parts: string[], o: Pick<HubAppOptions, "baseUrl" | "sites">): Promise<Response | null> {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-max-age": "86400" } });
+
+  // GET /  -> health
+  if (parts.length === 0) return json(200, { name: "ai-collab-hub", version: VERSION, ok: true });
+
+  // GET /join/:room  -> human-friendly page (the key is read from the URL fragment client-side)
+  if (parts[0] === "join" && parts.length === 2 && req.method === "GET") {
+    if (!/^[\w-]{1,64}$/.test(parts[1])) throw new HubError(404, "not a room's link");
+    const nonce = randomBytes(16).toString("base64");
+    const baseUrl = o.baseUrl(req);
+    return new Response(joinPage(parts[1], baseUrl, nonce), { headers: pageHeaders(nonce, baseUrl) });
+  }
+
+  // GET /extension/sites.json  -> page selectors for the browser extension (lets a hub upgrade fix a
+  // site redesign for every extension user, without waiting for a new extension release)
+  if (parts[0] === "extension" && parts[1] === "sites.json" && parts.length === 2 && req.method === "GET") {
+    return new Response((await o.sites()) as BodyInit, { headers: { "content-type": "application/json", "cache-control": "max-age=3600" } });
+  }
+  if (!["api", "mcp", "gemini", ".well-known"].includes(parts[0])) throw new HubError(404, "not found");
+  return null;
+}
+
 export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
   const { store, svc } = o;
   const log = o.log ?? (() => {});
+  const attempts = new Attempts();
 
   return async (req) => {
-    let res: Response;
     try {
-      res = await handle(req);
+      return finish(await handle(req));
     } catch (err: any) {
-      const status = err instanceof HubError ? err.status : 500;
-      if (status === 500) log(`error: ${err?.stack ?? err}`);
-      res = json(status, { error: err?.message ?? "internal error" });
-    }
-    // the MCP transport's responses can't always be changed: copy them when needed
-    try {
-      for (const [k, v] of Object.entries(CORS)) res.headers.set(k, v);
-      return res;
-    } catch {
-      const h = new Headers(res.headers);
-      for (const [k, v] of Object.entries(CORS)) h.set(k, v);
-      return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+      return failure(err, log);
     }
   };
 
+  /** Whether the request has the server's password; a wrong one counts against the address it came from. */
+  function hasPassword(req: Request): boolean {
+    const given = bearer(req);
+    if (!o.adminToken) return !o.needsPassword;
+    if (!given) return false;
+    const from = o.from?.(req) ?? "";
+    attempts.check(from);
+    if (sameText(sha256(given), sha256(o.adminToken))) return true;
+    attempts.wrong(from);
+    return false;
+  }
+
+  /**
+   * The name someone acts under. Personal access: the name it was made for. The owner and holders of the team link say
+   * who they are, but nobody can pass for the hub, nor (with the team link, which anyone may have) for someone else.
+   */
+  function actingAs(roomId: string, who: Who, said: string): string {
+    const name = "name" in who ? who.name : cleanName(said);
+    if (/^hub$/i.test(name)) return `${name} (guest)`;
+    if (who.role !== "guest" || !name) return name;
+    return store.nameTaken(roomId, name) ? `${name.slice(0, 57)} (link)` : name;
+  }
+
   async function handle(req: Request): Promise<Response> {
     const url = new URL(req.url ?? "/", "http://localhost");
-    const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-    if (req.method === "OPTIONS") return new Response(null, { status: 204 });
+    const parts = pathParts(url);
+    const open = await openRoutes(req, parts, o);
+    if (open) return open;
     const baseUrl = o.baseUrl(req);
-
-    // GET /  -> health
-    if (parts.length === 0) return json(200, { name: "ai-collab-hub", version: VERSION, ok: true });
-
-    // GET /join/:room  -> human-friendly page (the key is read from the URL fragment client-side)
-    if (parts[0] === "join" && parts.length === 2 && req.method === "GET") {
-      return new Response(joinPage(parts[1], baseUrl), { headers: { "content-type": "text/html; charset=utf-8" } });
-    }
-
-    // GET /extension/sites.json  -> page selectors for the browser extension (lets a hub upgrade fix a
-    // site redesign for every extension user, without waiting for a new extension release)
-    if (parts[0] === "extension" && parts[1] === "sites.json" && parts.length === 2 && req.method === "GET") {
-      return new Response((await o.sites()) as BodyInit, { headers: { "content-type": "application/json", "cache-control": "max-age=3600" } });
-    }
 
     // /mcp/:room/:key  -> remote MCP endpoint (Streamable HTTP, stateless)
     if (parts[0] === "mcp") return handleMcp(req, url, parts);
@@ -85,20 +153,24 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
 
     // GET /api/server  -> whether rooms can be created here with this password (for /collab:server)
     if (parts[0] === "api" && parts[1] === "server" && parts.length === 2 && req.method === "GET") {
-      return json(200, { name: "ai-collab-hub", version: VERSION, needsPassword: !!o.adminToken, canCreate: !o.adminToken || bearer(req) === o.adminToken });
+      return json(200, { name: "ai-collab-hub", version: VERSION, needsPassword: !!o.adminToken || !!o.needsPassword, canCreate: hasPassword(req) });
     }
 
     if (parts[0] !== "api" || parts[1] !== "rooms") throw new HubError(404, "not found");
 
     // POST /api/rooms  -> create a room
     if (parts.length === 2 && req.method === "POST") {
-      if (o.adminToken && bearer(req) !== o.adminToken) throw new HubError(401, "admin token required to create rooms");
+      if (!hasPassword(req)) {
+        throw o.adminToken
+          ? new HubError(401, "admin token required to create rooms")
+          : new HubError(403, "this server has no password yet, so nobody can create rooms on it: set COLLAB_ADMIN_TOKEN in its settings (Cloudflare: Workers > this Worker > Settings > Variables and Secrets)");
+      }
       const body = await readJson(req);
       const name = String(body?.name ?? "").trim().slice(0, 100) || "untitled";
       const { id, key } = store.createRoom(name);
       // start every room with an empty memory file, so it shows up in everyone's folder
       await svc.api(id, "hub", "hub").writeFile(MEMORY_PATH, MEMORY_TEMPLATE, { summary: "project memory created" });
-      log(`room created: ${id} "${name}"`);
+      log(`room created: ${id}`);
       return json(201, { id, key, name, invite: `${baseUrl}/join/${id}#${key}` });
     }
 
@@ -126,7 +198,8 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
         throw new HubError(403, "only the room's owner or an admin can do this; ask them to make you an admin if you need to");
       }
     };
-    const myName = "name" in who ? who.name : decodeURIComponent(req.headers.get("x-collab-name") ?? "").trim();
+    const manager = who.role === "owner" || who.role === "admin";
+    const myName = actingAs(roomId, who, decoded(req.headers.get("x-collab-name") ?? ""));
     if (who.role === "owner" && myName && req.headers.get("x-collab-client") !== "web") store.noteOwner(roomId, myName);
     const teamInvite = (token: string) => `${baseUrl}/join/${roomId}#${token}`;
     const say = (m: string) => svc.api(roomId, "hub", "hub").send(m);
@@ -169,13 +242,14 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
       case "POST /join-self": {
         // a guest (holder of the team link) gets their own personal access, so the owner and admins can manage them
         if (who.role !== "guest") throw new HubError(400, "only needed when joining with the team link");
-        const wanted = String((await readJson(req))?.name ?? "").trim().slice(0, 64);
+        const wanted = cleanName((await readJson(req))?.name).slice(0, 60);
         if (!wanted) throw new HubError(400, "a name is required");
-        const taken = new Set(store.team(roomId).filter((p) => p.role !== "removed").map((p) => p.name.toLowerCase()));
+        const taken = new Set(["hub", "viewer"]);
+        for (const n of store.team(roomId).filter((p) => p.role !== "removed").map((p) => p.name.toLowerCase())) taken.add(n);
         let n = wanted;
         for (let i = 2; taken.has(n.toLowerCase()); i++) n = `${wanted} ${i}`;
         const token = store.addMember(roomId, n, "team");
-        log(`"${n}" joined ${roomId} with the team link`);
+        log(`someone joined ${roomId} with the team link`);
         return json(201, { name: n, token });
       }
       case "POST /admins": {
@@ -201,10 +275,11 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
       }
       case "POST /invites": {
         managerOnly();
-        const n = String((await readJson(req))?.name ?? "").trim();
+        const n = cleanName((await readJson(req))?.name);
         if (!n || n.length > 64) throw new HubError(400, "a name (1-64 chars) is required");
+        if (reservedName(n)) throw new HubError(400, `"${n}" is a name the room itself uses: pick another one`);
         const token = store.addMember(roomId, n);
-        log(`personal invite issued in ${roomId} for "${n}"`);
+        log(`personal invite issued in ${roomId}`);
         return json(201, { name: n, token, invite: `${baseUrl}/join/${roomId}#${token}` });
       }
       case "POST /revoke": {
@@ -219,14 +294,37 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
         const token = viaTeam ? store.resetTeamLink(roomId) : null;
         return json(200, { revoked, teamLink: token ? teamInvite(token) : null });
       }
+      case "DELETE /": {
+        ownerOnly();
+        // the name is asked for so that nothing deletes a room by mistake
+        if (cleanName((await readJson(req))?.name) !== cleanName(room.name)) throw new HubError(400, `to delete this room for good, give its name: "${room.name}"`);
+        store.deleteRoom(roomId);
+        svc.forget(roomId);
+        log(`room deleted: ${roomId}`);
+        return json(200, { deleted: true });
+      }
       case "POST /rotate-key":
         ownerOnly();
         log(`room key rotated for ${roomId}`);
         return json(200, { key: store.rotateKey(roomId) });
       case "GET /archive.zip": {
-        const files = store.listFiles(roomId).map((f) => store.getFile(roomId, f.path)!).filter(Boolean);
-        const zip = zipFiles(files.map((f) => ({ path: f.path, content: f.binary ? Buffer.from(f.content, "base64") : f.content, mtime: new Date(f.updatedAt) })));
-        return new Response(zip as unknown as BodyInit, {
+        // one file after the other: a big project doesn't have to fit in the server's memory
+        const entries = function* () {
+          for (const m of store.listFiles(roomId)) {
+            const f = store.getFile(roomId, m.path);
+            if (f) yield { path: f.path, content: f.binary ? Buffer.from(f.content, "base64") : f.content, mtime: new Date(f.updatedAt) };
+          }
+        };
+        const chunks = zipChunks(entries());
+        const zip = new ReadableStream<Uint8Array>({
+          pull(c) {
+            const next = chunks.next();
+            if (next.done) c.close();
+            else c.enqueue(new Uint8Array(next.value));
+          },
+          cancel: () => void chunks.return(undefined),
+        });
+        return new Response(zip, {
           headers: {
             "content-type": "application/zip",
             "content-disposition": `attachment; filename="${room.name.replace(/[^\w.-]+/g, "_") || "project"}.zip"`,
@@ -238,7 +336,7 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
     // members and admins always act under the name their invite was issued for; owners and guests say who they are
     const name = myName;
     const client = req.headers.get("x-collab-client") ? String(req.headers.get("x-collab-client")).slice(0, 40) : null;
-    const api = svc.api(roomId, name, client);
+    const api = svc.api(roomId, name, client, manager);
 
     switch (route) {
       case "GET /status":
@@ -287,6 +385,10 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
       case "POST /restore": {
         const b = await readJson(req);
         return json(200, await api.restore(b?.path ?? "", Number(b?.version)));
+      }
+      case "POST /rollback": {
+        const b = (await readJson(req)) ?? {};
+        return json(200, await api.rollback!(b.to, { apply: b.apply === true }));
       }
       case "DELETE /file":
         try {
@@ -344,7 +446,7 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
         return json(200, await api.setAutopilot(!!(await readJson(req))?.on));
       case "POST /optimize": {
         const b = (await readJson(req)) ?? {};
-        return json(200, await api.optimize!({ apply: b.apply === true, tasks: b.tasks, auto: typeof b.auto === "boolean" ? b.auto : undefined, manager: who.role === "owner" || who.role === "admin" }));
+        return json(200, await api.optimize!({ apply: b.apply === true, tasks: b.tasks, auto: typeof b.auto === "boolean" ? b.auto : undefined, manager }));
       }
       case "GET /contributions":
         return json(200, await api.contributions());
@@ -389,11 +491,10 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
     if (req.method !== "POST") {
       return new Response(null, { status: 405, headers: { allow: "POST" } });
     }
-    const name =
-      "name" in who ? who.name : (url.searchParams.get("name") ?? req.headers.get("x-collab-name") ?? "").trim();
+    const name = actingAs(roomId, who, url.searchParams.get("name") ?? decoded(req.headers.get("x-collab-name") ?? ""));
     if (!name) throw new HubError(400, "add ?name=YourName to the MCP URL so teammates know who you are");
     const client = url.searchParams.get("client") ?? "remote-mcp";
-    const api = svc.api(roomId, name, client);
+    const api = svc.api(roomId, name, client, who.role === "owner" || who.role === "admin");
     const toolOpts = { reader: `${name}:mcp`, autoChat: () => url.searchParams.get("chat") === "auto" };
 
     const mcp = new McpServer({ name: "ai-collab-hub", version: VERSION }, { instructions: serverInstructions(api, toolOpts) });
@@ -408,6 +509,15 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
     }
   }
 
+}
+
+/** A header's value that may be percent-encoded (names in any language). */
+function decoded(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 
 function bearer(req: Request): string | undefined {

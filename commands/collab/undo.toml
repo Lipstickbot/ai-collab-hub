@@ -7,4 +7,7 @@ prompt = """
    version changed, use `collab_diff`.
 3. Tell them it's back (and that this can be undone the same way), and tell the team with `collab_send` in one line:
    what was restored and why.
+4. If a lot broke or was deleted at once ("put the project back to how it was yesterday"), use `collab_rollback` with the time
+   (in the user's time zone): first without apply, show what would change in a few words, and with apply: true once they agree.
+   Only the room's owner and admins can apply it.
 """

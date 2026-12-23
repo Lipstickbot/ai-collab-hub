@@ -128,7 +128,7 @@ test("handoff: out of limits, the friend's AI carries on from a full note, and t
 
 test("the room's page can add files and bring back earlier versions", async () => {
   const page = await (await fetch(`${hub.url}/join/${room.id}`)).text();
-  const script = page.split("<script>")[1].split("</script>")[0];
+  const script = page.split(/<script[^>]*>/)[1].split("</script>")[0];
   new Function(script); // parses
   for (const s of ['id="addFiles"', 'id="pick"', "ondrop", '"/blob"', '"/restore"', '"/history?path="', "Bring back"]) assert.ok(page.includes(s), s);
 });
@@ -143,7 +143,7 @@ test("any AI chat, even without connectors: the page copies the whole project an
   assert.equal(bad.status, 401);
 
   const page = await (await fetch(`${hub.url}/join/${room.id}`)).text();
-  const script = page.split("<script>")[1].split("</script>")[0];
+  const script = page.split(/<script[^>]*>/)[1].split("</script>")[0];
   for (const s of ['data-tab="aichat"', 'id="copyAll"', 'id="answer"', 'id="sendAnswer"', 'id="copyFile"', "Любой ИИ-чат", "FILE:"]) assert.ok(page.includes(s), s);
   // the answer reader, taken from the page itself
   const re = new Function("return " + script.match(/const FILE_RE = (\/.*\/gm);/)![1])() as RegExp;

@@ -11,5 +11,6 @@
   },
   // SQLite-backed Durable Objects are on the free plan
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
-  "observability": { "enabled": true }
+  // the log keeps errors, not the address of every request (a ChatGPT connector's address holds its key)
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }
 }

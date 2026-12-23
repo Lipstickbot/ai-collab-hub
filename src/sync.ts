@@ -268,8 +268,27 @@ export class FolderSync {
   }
 
   private async exists(rel: string) {
-    return stat(this.abs(rel)).then(() => true, () => false);
+    // only "there is no such file" counts as gone: one that is locked or can't be read right now wasn't deleted
+    return stat(this.abs(rel)).then(() => true, (e) => e?.code !== "ENOENT" && e?.code !== "ENOTDIR");
   }
+
+  /**
+   * All the room's files gone from here at once (the folder emptied, moved, or on a disk that isn't connected) is far
+   * more often an accident than a wish to delete the whole project for everybody: that isn't passed on.
+   */
+  private async emptied(): Promise<boolean> {
+    const known = Object.keys(this.state.files).filter((f) => !this.ignore.ignores(f));
+    if (known.length < 3) return false;
+    for (const f of known) if (await this.exists(f)) return false;
+    if (!this.saidEmptied) {
+      this.saidEmptied = true;
+      const m = `all ${known.length} shared files disappeared from this folder at once, so nothing was deleted in the room: teammates still have them, and they come back here when the AI is restarted in this folder. To really delete files for everyone, delete them in the room (collab_delete_file).`;
+      this.log(m);
+      this.notices.push(m);
+    }
+    return true;
+  }
+  private saidEmptied = false;
 
   private async walk(dir = ""): Promise<string[]> {
     const out: string[] = [];
@@ -494,7 +513,9 @@ export class FolderSync {
         }
       }
     }
-    for (const rel of removes) await this.removeRemote(rel);
+    // (a folder that couldn't be read looks empty: only what really isn't there was deleted)
+    if (removes.length && (await this.emptied())) downloads.push(...removes.splice(0).map((rel): [string, null] => [rel, null]));
+    for (const rel of removes) if (!(await this.exists(rel))) await this.removeRemote(rel);
     await this.prefetch(downloads.map(([rel]) => rel));
     for (const [rel, local] of downloads) await this.download(rel, local);
     await this.uploadMany(uploads);
@@ -586,6 +607,9 @@ export class FolderSync {
       if (settled.has(rel)) this.stamps.set(rel, stamp);
       else this.stamps.delete(rel);
     }
+    const gone = Object.keys(this.state.files).some((rel) => !localPaths.has(rel) && !this.ignore.ignores(rel));
+    if (gone && (await this.emptied())) return;
+    this.saidEmptied = false;
     for (const rel of Object.keys(this.state.files)) {
       if (!localPaths.has(rel) && !this.ignore.ignores(rel) && !(await this.exists(rel))) await this.removeRemote(rel);
     }
@@ -613,11 +637,12 @@ export class FolderSync {
     const settled = new Set<string>();
     if (this.stopped) return settled;
     const changed: [string, Local][] = [];
+    let emptied: boolean | undefined;
     for (const rel of rels) {
       if (rel.endsWith(".collab-tmp")) continue;
       if (!(await this.exists(rel))) {
         this.stamps.delete(rel);
-        if (this.state.files[rel]) await this.removeRemote(rel);
+        if (this.state.files[rel] && !(emptied ??= await this.emptied())) await this.removeRemote(rel);
         settled.add(rel);
         continue;
       }
@@ -633,10 +658,25 @@ export class FolderSync {
     return settled;
   }
 
+  /** Wait, but not after stop(). */
+  private sleep(ms: number) {
+    return new Promise<void>((ok) => {
+      const done = () => {
+        clearTimeout(t);
+        this.abort.signal.removeEventListener("abort", done);
+        ok();
+      };
+      const t = setTimeout(done, ms);
+      this.abort.signal.addEventListener("abort", done);
+      if (this.abort.signal.aborted) done();
+    });
+  }
+
   // ---- remote events ----------------------------------------------------------
 
   private async pollLoop() {
     let cut = false;
+    let failed = 0;
     while (!this.stopped) {
       try {
         const r = await this.api.updates({ since: this.state.cursor, includeOwn: true, wait: 25 }, this.abort.signal);
@@ -662,13 +702,18 @@ export class FolderSync {
           this.again = undefined;
           void this.attempt(() => this.rescan());
         }
+        failed = 0;
         this.state.cursor = r.cursor;
         if (r.events.length) await this.serial(() => this.save());
       } catch (e: any) {
         if (this.stopped) break;
-        this.log(`hub unreachable (${e?.message ?? e}), retrying...`);
-        // a single cut connection: again right away; still nothing: every 3 seconds
-        await new Promise((ok) => setTimeout(ok, cut ? 3000 : 300));
+        failed++;
+        // removed from the room, or the server says when to come back: asking every few seconds would only use up its
+        // free allowance. Otherwise a single cut connection: again right away; then every 3 seconds, after a minute 10.
+        const out = e instanceof HubError && [401, 403, 404].includes(e.status);
+        const wait = out ? Math.min(30_000 * failed, 300_000) : e instanceof HubError && e.status >= 429 ? Math.min((e.retryAfter ?? 15) * 1000, 300_000) : !cut ? 300 : failed < 20 ? 3000 : 10_000;
+        if (failed < 5 || failed % 20 === 0) this.log(`hub unreachable (${e?.message ?? e}), retrying...`);
+        await this.sleep(wait);
         cut = true;
       }
     }
