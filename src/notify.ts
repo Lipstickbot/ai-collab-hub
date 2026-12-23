@@ -47,7 +47,8 @@ export async function desktopNotify(title: string, body: string): Promise<boolea
   }
   const env = { COLLAB_NOTE_TITLE: title, COLLAB_NOTE_BODY: body };
   if (process.platform === "darwin") {
-    return run("osascript", ["-e", "display notification (system attribute \"COLLAB_NOTE_BODY\") with title (system attribute \"COLLAB_NOTE_TITLE\")"], env);
+    // as arguments, not in the script or the environment: nothing in them is read as a command, and any alphabet arrives intact
+    return run("osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", "--", title, body]);
   }
   if (process.platform === "win32") return run("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS], env);
   return run("notify-send", ["-a", "collab hub", title, body]);

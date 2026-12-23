@@ -101,6 +101,10 @@ test("rejecting says why; only the author withdraws; secrets are refused when se
     bob.propose("config", [{ path: "config.js", content: `const key = "sk-ant-api03-${"a".repeat(80)}";\n`, baseVersion: 0 }]),
     (e) => e instanceof HubError && e.status === 422,
   );
+  await assert.rejects(
+    bob.propose("huge picture", [{ path: "big.png", content: Buffer.alloc(1024 * 1024 + 1).toString("base64"), binary: true, baseVersion: 0 }]),
+    (e) => e instanceof HubError && e.status === 413,
+  );
 });
 
 test("applying merges with changes made since in other places, and refuses (writing nothing) when they clash", async () => {

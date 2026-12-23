@@ -277,6 +277,7 @@ class LocalRoomApi implements RoomApi {
       const content = f?.content === null || f?.content === undefined ? null : String(f.content);
       if (content !== null) bytes += content.length;
       // what would stop it from being applied, said now rather than halfway through applying it
+      if (content !== null && f?.binary && Buffer.from(content, "base64").length > MAX_FILE_BYTES) throw new HubError(413, `${path} is too large (max 1 MiB)`);
       if (content !== null && !f?.binary) {
         if (Buffer.byteLength(content) > MAX_FILE_BYTES) throw new HubError(413, `${path} is too large (max 1 MiB)`);
         const secrets = findSecretsInFile(content);

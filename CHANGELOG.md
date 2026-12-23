@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.24.2 — 2026-12-23
+
+- Notifications on macOS: Cyrillic and other non-English text is passed in a way that keeps it readable.
+- A picture or other binary file over 1 MB is refused when changes are sent for review, not halfway through applying them.
+
 ## 0.24.1 — 2026-12-23
 
 - The room's page in Russian all the way: the title, "you are", the task board's notes, the contribution table and
