@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.24.1 — 2026-12-23
+
+- The room's page in Russian all the way: the title, "you are", the task board's notes, the contribution table and
+  "online" were still in English.
+
 ## 0.24.0 — 2026-12-23
 
 **Send changes for review, notifications, and the team's tasks by person.**
