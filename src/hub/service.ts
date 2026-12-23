@@ -1,7 +1,8 @@
 // In-process implementation of RoomApi on top of the Store, plus long-poll wakeups.
 import { EventEmitter } from "node:events";
-import { BATCH_FILES, ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type BatchWrite, type BatchWriteResult, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult } from "../api.js";
+import { BATCH_FILES, ConflictError, HubError, MAX_CHAT_CHARS, MAX_FILE_BYTES, type BatchWrite, type BatchWriteResult, type ChatEntry, MAX_MESSAGE_CHARS, normalizePath, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, MAX_PROPOSAL_BYTES, type Proposal, type ProposalDetail, type ProposalFile } from "../api.js";
 import { unifiedDiff, diffStats } from "../diff.js";
+import { merge3 } from "../merge.js";
 import { findSecretsInFile, redactSecrets } from "../redact.js";
 import { MAX_MEMORY_BYTES, MEMORY_PATH, MEMORY_TEMPLATE, applyMemoryUpdate, memoryIsEmpty } from "../memory.js";
 import { Store, type HubEvent } from "./store.js";
@@ -259,6 +260,119 @@ class LocalRoomApi implements RoomApi {
     const cur = this.store.fileMeta(this.room, path);
     if (cur && !cur.deleted && cur.sha === old.sha) return cur; // already like that
     return this.writeFile(path, old.content, { binary: !!old.binary, summary: `restored v${version}` });
+  }
+
+  // ---- proposals: changes sent for review -----------------------------------
+
+  async propose(title: string, files: ProposalFile[]): Promise<Proposal> {
+    title = String(title ?? "").trim().slice(0, 200) || "changes";
+    if (!Array.isArray(files) || !files.length || files.length > BATCH_FILES) throw new HubError(400, `files: 1 to ${BATCH_FILES} files`);
+    let bytes = 0;
+    const clean: ProposalFile[] = [];
+    const seen = new Set<string>();
+    for (const f of files) {
+      const path = normalizePath(String(f?.path ?? ""));
+      if (seen.has(path)) throw new HubError(400, `${path} is in the proposal twice`);
+      seen.add(path);
+      const content = f?.content === null || f?.content === undefined ? null : String(f.content);
+      if (content !== null) bytes += content.length;
+      // what would stop it from being applied, said now rather than halfway through applying it
+      if (content !== null && !f?.binary) {
+        if (Buffer.byteLength(content) > MAX_FILE_BYTES) throw new HubError(413, `${path} is too large (max 1 MiB)`);
+        const secrets = findSecretsInFile(content);
+        if (secrets.length) throw new HubError(422, `${path} looks like it contains a secret (${secrets.join(", ")}): move it to .env (never shared) and send again`);
+      }
+      clean.push({ path, content, binary: !!f?.binary, baseVersion: Math.max(0, Number(f?.baseVersion) || 0) });
+    }
+    if (bytes > MAX_PROPOSAL_BYTES) throw new HubError(413, `the proposal is too big (more than ${MAX_PROPOSAL_BYTES / 1024 / 1024} MB)`);
+    const id = this.store.addProposal(this.room, this.me, redactSecrets(title), clean);
+    const names = clean.map((f) => f.path);
+    this.event({
+      type: "message",
+      text:
+        `[proposal #${id}] ${this.me} sent ${clean.length === 1 ? "1 file" : `${clean.length} files`} for review: "${title}" ` +
+        `(${names.slice(0, 6).join(", ")}${names.length > 6 ? ", …" : ""}). Apply it or reject it: collab_review, or the Proposals tab on the room's page.`,
+      path: null,
+      version: null,
+    });
+    return this.strip(this.store.proposals(this.room, { id })[0]);
+  }
+
+  async proposals(opts: { all?: boolean } = {}): Promise<Proposal[]> {
+    return this.store.proposals(this.room, { all: !!opts.all }).map((p) => this.strip(p));
+  }
+
+  async proposal(id: number): Promise<ProposalDetail> {
+    const p = this.store.proposals(this.room, { id: Number(id) })[0];
+    if (!p) throw new HubError(404, `there is no proposal #${id}`);
+    const changes = p.content.map((f) => {
+      const cur = this.store.fileMeta(this.room, f.path);
+      const now = cur && !cur.deleted ? this.store.getFile(this.room, f.path) : null;
+      if (f.binary || now?.binary) {
+        return { path: f.path, diff: f.content === null ? `${f.path}: deleted (binary file)` : `${f.path}: binary file, ${kb(Buffer.from(f.content, "base64").length)}` };
+      }
+      return { path: f.path, diff: unifiedDiff(now?.content ?? "", f.content ?? "", f.path) };
+    });
+    return { ...this.strip(p), changes };
+  }
+
+  async decideProposal(id: number, action: "apply" | "reject" | "withdraw", note = ""): Promise<Proposal> {
+    const p = this.store.proposals(this.room, { id: Number(id) })[0];
+    if (!p) throw new HubError(404, `there is no proposal #${id}`);
+    if (p.status !== "open") throw new HubError(409, `proposal #${id} is already ${p.status}${p.decidedBy ? ` (by ${p.decidedBy})` : ""}`);
+    note = redactSecrets(String(note ?? "").trim().slice(0, 2000));
+    const say = (text: string) => this.event({ type: "message", text, path: null, version: null });
+    if (action === "withdraw") {
+      if (p.author !== this.me) throw new HubError(403, `only ${p.author} can withdraw proposal #${id}; reject it instead`);
+      this.store.setProposal(this.room, p.id, { status: "withdrawn", by: this.me, note });
+      say(`[proposal #${id}] ${this.me} withdrew "${p.title}"`);
+    } else if (action === "reject") {
+      this.store.setProposal(this.room, p.id, { status: "rejected", by: this.me, note });
+      say(`[proposal #${id}] ${this.me} rejected ${p.author}'s "${p.title}"${note ? `: ${note}` : ""}`);
+    } else if (action === "apply") {
+      if (p.author === this.me) throw new HubError(403, `a proposal is applied by someone else, so a second pair of eyes sees it: ask a teammate, or withdraw it`);
+      // decide every file first: nothing is written if one of them clashes with what changed since it was sent
+      const plan: { f: ProposalFile; content: string | null; base: number }[] = [];
+      const clashes: string[] = [];
+      for (const f of p.content) {
+        const cur = this.store.fileMeta(this.room, f.path);
+        const curVersion = cur && !cur.deleted ? cur.version : 0;
+        if (curVersion === f.baseVersion || (cur?.deleted && f.baseVersion === cur.version)) {
+          plan.push({ f, content: f.content, base: cur?.version ?? 0 });
+          continue;
+        }
+        if (f.content === null && curVersion === 0) continue; // already gone
+        const now = curVersion ? this.store.getFile(this.room, f.path) : null;
+        const was = f.baseVersion ? this.store.getFile(this.room, f.path, f.baseVersion) : null;
+        if (f.content !== null && now && !f.binary && !now.binary && was && !was.binary) {
+          const merged = merge3(was.content, now.content, f.content);
+          if (merged !== null) {
+            plan.push({ f, content: merged, base: curVersion });
+            continue;
+          }
+        }
+        if (now && f.content !== null && now.content === f.content) continue; // the room has it already
+        clashes.push(f.path);
+      }
+      if (clashes.length) {
+        const why = `changed in the room since it was sent, in the same places: ${clashes.join(", ")}`;
+        this.store.setProposal(this.room, p.id, { note: why });
+        throw new HubError(409, `proposal #${id} can't be applied: ${why}. Ask ${p.author} to send it again from the current files, or reject it.`);
+      }
+      const summary = `proposal #${id} by ${p.author}: ${p.title}`;
+      for (const x of plan) {
+        if (x.content === null) await this.deleteFile(x.f.path, { baseVersion: x.base || undefined, summary });
+        else await this.writeFile(x.f.path, x.content, { baseVersion: x.base, summary, binary: !!x.f.binary });
+      }
+      this.store.setProposal(this.room, p.id, { status: "applied", by: this.me, note: "" });
+      say(`[proposal #${id}] ${this.me} applied ${p.author}'s "${p.title}" (${p.content.length === 1 ? "1 file" : `${p.content.length} files`})`);
+    } else throw new HubError(400, "action: apply, reject or withdraw");
+    return this.strip(this.store.proposals(this.room, { id: p.id })[0]);
+  }
+
+  private strip(p: Proposal & { content?: ProposalFile[] }): Proposal {
+    const { content: _c, ...rest } = p;
+    return rest;
   }
 
   async deleteFile(path: string, opts: { baseVersion?: number; summary?: string } = {}) {

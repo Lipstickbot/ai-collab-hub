@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.24.0 — 2026-12-23
+
+**Send changes for review, notifications, and the team's tasks by person.**
+- Send instead of sharing live: say "send my changes for review" (`/collab:review`, `collab-hub propose`). Everyone
+  in the room is told; a teammate looks at what it changes and applies or rejects it, in their AI chat or in the new
+  Proposals tab of the room's page. Applying merges with changes made since when they touch other places, and writes
+  nothing when they clash. The author can withdraw it. AIs without a folder (ChatGPT, claude.ai) can send files too.
+- Send mode for a folder ("turn on send mode", `collab-hub send-mode on`): its changes wait until they are sent for
+  review; teammates' changes still arrive. Turning it off shares what was left.
+- Notifications on the screen (macOS, Windows, Linux) when teammates change files, write to the room or send changes
+  for review, gathered into one every few seconds and shown once even with several AI windows open. Also when an
+  update was installed ("restart the app to use it"). `collab-hub notify off` or "turn off notifications" stops them.
+  The room's page has a "Notify me" button for the browser.
+- The Tasks tab can show the board by person: what each one does now, what's next, what waits for review.
+
 ## 0.23.0 — 2026-12-20
 
 **Rooms from countries that block tunnels, and AI tools that start outside the project.**

@@ -50,7 +50,21 @@ export async function checkForUpdate(force = false): Promise<string | null> {
   if (installedUpdate()) installed = installedUpdate()!.version;
   // the commands and skills come with the app's copy of the plugin: update that too, so nothing is left to do by hand
   if (v && selfUpdateOn() && hosts === null) hosts = await updateHostPlugins(v).catch(() => []);
+  if (installed && isNewer(installed, VERSION)) await announce(installed);
   return v;
+}
+
+/** Once per version, on the screen: the update is in, a restart of the app uses it. */
+async function announce(version: string) {
+  const file = join(process.env.COLLAB_HOME || join(homedir(), ".collab-hub"), "update-announced");
+  try {
+    if ((await readFile(file, "utf8")).trim() === version) return;
+  } catch {}
+  await writeFile(file, version).catch(() => {});
+  try {
+    const { desktopNotify, notificationsOn } = await import("./notify.js");
+    if (notificationsOn()) await desktopNotify("collab hub updated", `Version ${version} is installed. Close the AI app and open it again to use it.`);
+  } catch {}
 }
 
 /** The Claude plugin's own files (commands, skills) are older than the code and couldn't be updated by themselves. */

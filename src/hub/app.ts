@@ -318,6 +318,18 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
       case "GET /briefing":
         // everything about the project in one text, for an AI that can't connect (pasted into any chat, see the page)
         return json(200, { text: await projectBriefing(api) });
+      case "GET /proposals":
+        return json(200, await api.proposals!({ all: q.get("all") === "1" }));
+      case "POST /proposals": {
+        const b = (await readJson(req)) ?? {};
+        return json(201, await api.propose!(b.title, b.files));
+      }
+      case "GET /proposal":
+        return json(200, await api.proposal!(Number(q.get("id"))));
+      case "POST /proposal": {
+        const b = (await readJson(req)) ?? {};
+        return json(200, await api.decideProposal!(Number(b.id), b.action, b.note));
+      }
       case "GET /tasks":
         return json(200, await api.tasks());
       case "POST /tasks": {

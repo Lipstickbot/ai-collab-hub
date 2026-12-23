@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import { join, resolve } from "node:path";
 import { HubClient, makeInvite, parseInvite } from "./client.js";
-import { loadConfig, saveConfig } from "./config.js";
+import { loadConfig, saveConfig, sendModeOn } from "./config.js";
 import { joinFolder, setup } from "./setup.js";
 import { formatEvent, renderMemory } from "./mcp/tools.js";
 import { RUN, VERSION } from "./version.js";
@@ -29,6 +29,9 @@ Something doesn't work?
 Your team's own server (permanent address; rooms work while your computer is off):
   collab-hub server <address> <password>   create new rooms there from now on (free on Cloudflare or Render: see the README)
   collab-hub server move                   move this folder's room to that server (files, memory, open tasks)
+  collab-hub notify on|off                 notifications on the screen when teammates change something
+  collab-hub send-mode on|off              changes wait to be sent for review instead of going out live
+  collab-hub propose "what it does"        send this folder's changes for review (send mode)
   collab-hub server off                    host new rooms on this computer again
 
 Host a hub (once, anywhere reachable by your team):
@@ -276,9 +279,11 @@ async function main() {
       const { FolderSync } = await import("./sync.js");
       const { GuardedSync } = await import("./sync-guard.js");
       const log = (m: string) => console.log(`[${new Date().toTimeString().slice(0, 8)}] ${m}`);
+      const { notifierFor } = await import("./notify.js");
+      const note = notifierFor(cfg);
       const s = new GuardedSync(
         () => cfg.root,
-        () => new FolderSync(new HubClient({ ...cfg, client: "sync" }), cfg.room, cfg.root, { secrets: cfg.secrets, log }),
+        () => new FolderSync(new HubClient({ ...cfg, client: "sync" }), cfg.room, cfg.root, { secrets: cfg.secrets, log, sendMode: () => sendModeOn(cfg.root), onEvent: (e) => note?.push(e) }),
         log,
       );
       await s.start();
@@ -309,6 +314,55 @@ async function main() {
       console.log(`Room "${s.room.name}" (${s.room.id}) on ${cfg.hub}; you are ${s.me}; folder ${cfg.root}`);
       console.log(`${s.fileCount} shared files, ${s.lastSeq} events. Members:`);
       for (const m of s.members) console.log(`  ${m.name}${m.client ? ` (${m.client})` : ""} — last active ${m.lastSeen}`);
+      return;
+    }
+
+    case "notify": {
+      // notifications on the screen when teammates change something (every room on this computer)
+      const { userSettingsFile, updateJson } = await import("./config.js");
+      const sub = args[0] ?? "status";
+      if (sub === "on" || sub === "off") {
+        await updateJson(userSettingsFile(), (d) => void (sub === "off" ? (d.notify = false) : delete d.notify));
+        console.log(sub === "on" ? "Notifications are on: teammates' changes and messages show up on your screen." : "Notifications are off.");
+        if (sub === "on") {
+          const { desktopNotify } = await import("./notify.js");
+          if (!(await desktopNotify("collab hub", "Notifications are on"))) console.log("(This computer couldn't show one: on Linux, install notify-send.)");
+        }
+        return;
+      }
+      const { notificationsOn } = await import("./notify.js");
+      console.log(`Notifications are ${notificationsOn() ? "on" : "off"}. Change: collab-hub notify on|off`);
+      return;
+    }
+
+    case "send-mode": {
+      // send mode: this folder's changes wait to be sent for review instead of going out live
+      const cfg = loadConfig(o.dir);
+      const { updateJson } = await import("./config.js");
+      const sub = args[0] ?? "status";
+      if (sub === "on" || sub === "off") {
+        await updateJson(join(cfg.root, ".collab", "config.json"), (d) => void (sub === "on" ? (d.sendMode = true) : delete d.sendMode));
+        console.log(sub === "on" ? "Send mode is on: changes stay here until you send them (collab-hub propose \"what it does\")." : "Live mode: changes are shared right away again.");
+        return;
+      }
+      console.log(`${sendModeOn(cfg.root) ? "Send mode" : "Live mode"} for ${cfg.root}. Change: collab-hub send-mode on|off`);
+      return;
+    }
+
+    case "propose": {
+      // send this folder's changes for review
+      const cfg = loadConfig(o.dir);
+      const title = args.join(" ").trim();
+      if (!title) throw new Error('usage: collab-hub propose "what the changes do"');
+      const { pendingChanges } = await import("./sync.js");
+      const { files, skipped } = await pendingChanges(cfg.root, cfg.secrets);
+      if (skipped.length) console.log(`Left out: ${skipped.join("; ")}`);
+      if (!files.length) {
+        console.log(sendModeOn(cfg.root) ? "Nothing to send: no changes that aren't in the room yet." : "Nothing to send: this folder is live-synced. Turn on send mode first: collab-hub send-mode on");
+        return;
+      }
+      const p = await new HubClient(cfg).propose(title, files);
+      console.log(`Sent for review as proposal #${p.id} (${p.files.length} files). The team is told.`);
       return;
     }
 

@@ -68,7 +68,11 @@ link that never changes, make your own free server (3 minutes, no card):
 | invite one person | `/collab:invite Anna` |
 | see the team, remove someone | `/collab:team` |
 | fix something that doesn't work | `/collab:doctor` |
-| update | "update collab" (usually happens by itself) |
+| send changes for review instead of to everyone | "send my changes for review" or `/collab:review` |
+| always hold my changes until I send them | "turn on send mode" (back: "turn off send mode") |
+| see what was sent, apply or reject it | "what was sent?", or the Proposals tab on the room's page |
+| stop the notifications | "turn off notifications" |
+| update | "update collab" (usually happens by itself, with a notification) |
 
 ## If something is wrong
 

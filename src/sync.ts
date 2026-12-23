@@ -10,7 +10,7 @@ import { watch, type FSWatcher } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type { HubEvent, RoomApi } from "./api.js";
-import { BATCH_BYTES, BATCH_FILES, ConflictError, HubError, MAX_FILE_BYTES, isBinary, sha256, type BatchWriteResult, type FileRecord } from "./api.js";
+import { BATCH_BYTES, BATCH_FILES, ConflictError, HubError, MAX_FILE_BYTES, isBinary, sha256, type BatchWriteResult, type FileRecord, type ProposalFile } from "./api.js";
 import { findSecretsInFile } from "./redact.js";
 import { Ignore } from "./ignore.js";
 import { merge3 } from "./merge.js";
@@ -41,6 +41,65 @@ export interface SyncOptions {
   debounceMs?: number;
   /** Secret values from the user's .env: files containing them are never uploaded. */
   secrets?: string[];
+  /**
+   * Send mode: local changes stay here until they are sent for review (`pendingChanges`, collab_send); teammates'
+   * changes still arrive. Asked each time, so it can be switched while the sync runs.
+   */
+  sendMode?: () => boolean;
+  /** Every event of the room as it arrives (notifications). */
+  onEvent?: (e: HubEvent) => void;
+}
+
+const isConflictCopy = (rel: string) => /\.conflict-[^/]*-\d{8}T\d{6}$/.test(rel);
+
+/**
+ * Local changes not in the room yet (send mode): new, changed and deleted files against what this folder last had
+ * from the room (.collab/sync-state.json). Files with a secret, too large, and conflict copies are left out (`skipped`).
+ */
+export async function pendingChanges(root: string, secrets?: string[]): Promise<{ files: ProposalFile[]; skipped: string[] }> {
+  let state: StateFile = { room: "", cursor: 0, files: {} };
+  try {
+    state = JSON.parse(await readFile(join(root, ".collab", "sync-state.json"), "utf8"));
+  } catch { /* nothing synced yet: every file is new */ }
+  const ignore = Ignore.forFolder(root);
+  const walk = async (dir: string): Promise<string[]> => {
+    const out: string[] = [];
+    const entries = await readdir(join(root, dir), { withFileTypes: true }).catch(() => []);
+    for (const e of entries) {
+      const rel = dir ? `${dir}/${e.name}` : e.name;
+      if (ignore.ignores(rel)) continue;
+      if (e.isDirectory()) out.push(...(await walk(rel)));
+      else if (e.isFile()) out.push(rel);
+    }
+    return out;
+  };
+  const files: ProposalFile[] = [];
+  const skipped: string[] = [];
+  const here = new Set(await walk(""));
+  for (const rel of [...here].sort()) {
+    if (isConflictCopy(rel) || rel.endsWith(".collab-tmp")) continue;
+    const st = await stat(join(root, rel)).catch(() => null);
+    if (!st) continue;
+    if (st.size > MAX_FILE_BYTES) {
+      skipped.push(`${rel} (larger than 1 MiB)`);
+      continue;
+    }
+    const buf = await readFile(join(root, rel));
+    const known = state.files[rel];
+    if (known && known.sha === sha256(buf)) continue;
+    const binary = isBinary(buf);
+    const content = binary ? buf.toString("base64") : buf.toString("utf8");
+    const found = binary ? [] : findSecretsInFile(content, secrets);
+    if (found.length) {
+      skipped.push(`${rel} (looks like it contains a secret: ${found.join(", ")})`);
+      continue;
+    }
+    files.push({ path: rel, content, ...(binary ? { binary: true } : {}), baseVersion: known?.version ?? 0 });
+  }
+  for (const [rel, known] of Object.entries(state.files)) {
+    if (!here.has(rel) && !ignore.ignores(rel)) files.push({ path: rel, content: null, baseVersion: known.version });
+  }
+  return { files, skipped };
 }
 
 /** The subset of RoomApi the sync agent needs, with long-poll cancellation. */
@@ -271,7 +330,13 @@ export class FolderSync {
     this.log(why);
   }
 
+  /** Send mode is on: local changes wait to be sent for review. */
+  private holding(): boolean {
+    return !!this.opts.sendMode?.();
+  }
+
   private async upload(rel: string, local: Local, depth = 0) {
+    if (this.holding()) return;
     const found = local.binary ? [] : findSecretsInFile(local.content, this.opts.secrets);
     if (found.length) {
       return this.holdBack(
@@ -302,6 +367,7 @@ export class FolderSync {
   }
 
   private async removeRemote(rel: string) {
+    if (this.holding()) return; // the deletion is sent with the other changes
     const known = this.state.files[rel];
     delete this.state.files[rel];
     if (!known) return;
@@ -385,6 +451,7 @@ export class FolderSync {
 
   /** Upload many files with as few requests as the hub allows (one by one with a hub before 0.19). */
   private async uploadMany(list: [string, Local][]) {
+    if (this.holding()) return;
     const ready: [string, Local][] = [];
     for (const [rel, local] of list) {
       const found = local.binary ? [] : findSecretsInFile(local.content, this.opts.secrets);
@@ -508,6 +575,9 @@ export class FolderSync {
         const puts = [...new Set(r.events.filter((e) => e.type === "file_put" && e.path && (this.state.files[e.path]?.version ?? 0) < (e.version ?? 0)).map((e) => e.path!))];
         if (puts.length > 1) await this.serial(() => this.prefetch(puts.filter((p) => !this.ignore.ignores(p))));
         for (const e of r.events) {
+          try {
+            this.opts.onEvent?.(e);
+          } catch {}
           const ok = await this.serial(() => this.onRemoteEvent(e).then(() => true));
           // couldn't apply it (the file is locked, the room didn't answer): try that file again on the next rescan
           if (ok !== true && e.path) this.retry.add(e.path);

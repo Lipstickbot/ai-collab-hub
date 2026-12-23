@@ -292,10 +292,17 @@ The easiest way in: everything happens in your AI chat, nothing to configure per
 | Your own free server | `/collab:server` | `/collab:server` |
 | Out of limits? A friend carries on | `/collab:handoff` | `/collab:handoff` |
 | Undo: bring back an earlier version | `/collab:undo` | `/collab:undo` |
+| Send changes for review, apply / reject | `/collab:review` | `/collab:review` |
 | Something doesn't work? Check-up | `/collab:doctor` | `/collab:doctor` |
 | Next task by itself | `/collab:autopilot` | `/collab:autopilot` |
 | Who did how much | `/collab:stats` | `/collab:stats` |
 | Connect ChatGPT, claude.ai, Codex | `/collab:connect` | `/collab:connect` |
+
+**Send instead of sharing live.** Say *"send my changes for review"*: the team is told, and a teammate (or their AI)
+applies or rejects them, also from the room page's Proposals tab. With send mode on (*"turn on send mode"*), your
+folder's changes wait until you send them; teammates' changes still arrive. **Notifications**: when teammates change
+something, write or send changes, your computer shows it on the screen (`collab-hub notify off` to stop), and the room
+page can too (the "Notify me" button).
 
 Or just say it: *"let's work on this with my friend"*, *"join this: <link>"*. Behind the commands are MCP tools
 (`collab_start_room`, `collab_join_room`, `collab_invite`, `collab_revoke`), so any MCP client can do the same.

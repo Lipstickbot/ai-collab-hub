@@ -191,6 +191,51 @@ export function registerRoomTools(server: McpServer, ctx: RoomToolsContext) {
   );
 
   server.registerTool(
+    "collab_notifications",
+    {
+      title: "Notifications on the screen",
+      description:
+        "Turn on or off the notifications this computer shows when teammates change files, write to the room or send " +
+        "changes for review (on by default, for every room on this computer). Use when the user asks for them or finds them annoying.",
+      inputSchema: { on: z.boolean() },
+    },
+    async ({ on }) => {
+      const { userSettingsFile } = await import("../config.js");
+      await updateJson(userSettingsFile(), (d) => void (on ? delete d.notify : (d.notify = false)));
+      if (!on) return text("Notifications are off. Teammates' news still comes in your chat (collab_updates).");
+      const { desktopNotify } = await import("../notify.js");
+      const shown = await desktopNotify("collab hub", "Notifications are on");
+      return text(
+        shown
+          ? "Notifications are on: a test one was just shown. Teammates' changes and messages show up on the screen while the AI tool is open."
+          : "Notifications are on, but this computer couldn't show one (on Linux, install notify-send).",
+      );
+    },
+  );
+
+  server.registerTool(
+    "collab_send_mode",
+    {
+      title: "Send changes for review, or share them live",
+      description:
+        "Switch how this folder's changes reach the room. on (send mode): they stay here until the user sends them for review " +
+        "(collab_send_changes) and a teammate applies them; teammates' changes still arrive. off (live, the default): every " +
+        "change is shared within a second. Use when the user wants to review or send changes before others get them, or back.",
+      inputSchema: { on: z.boolean() },
+    },
+    async ({ on }) => {
+      const cfg = connected();
+      if (!cfg) return text("This folder isn't in a room yet.", true);
+      await updateJson(join(cfg.root, ".collab", "config.json"), (d) => void (on ? (d.sendMode = true) : delete d.sendMode));
+      return text(
+        on
+          ? `Send mode is on: changes in this folder now stay here until you send them for review (collab_send_changes). Teammates' changes still arrive.`
+          : `Live mode: changes are shared within a second again. Changes made in send mode that weren't sent go out now.`,
+      );
+    },
+  );
+
+  server.registerTool(
     "collab_chat_sharing",
     {
       title: "Turn sharing this conversation on or off",

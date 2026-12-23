@@ -2,7 +2,7 @@
 import { redactSecrets } from "./redact.js";
 import { findRoomAgain } from "./rendezvous.js";
 import { robustFetch } from "./net.js";
-import { ConflictError, HubError, type BatchWrite, type BatchWriteResult, type ChatEntry, type FileVersion, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI } from "./api.js";
+import { ConflictError, HubError, type BatchWrite, type BatchWriteResult, type ChatEntry, type FileVersion, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI, type Proposal, type ProposalDetail, type ProposalFile } from "./api.js";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
 
 export interface Connection {
@@ -201,6 +201,34 @@ export class HubClient implements RoomApi {
 
   /** null: the hub is older than 0.19 and has no such address (then one request per file, as before). */
   private batch = true;
+
+  // proposals: a hub before 0.24 answers 404 "not found"
+  private async newer<T>(f: () => Promise<T>): Promise<T> {
+    try {
+      return await f();
+    } catch (e) {
+      if (e instanceof HubError && e.status === 404 && /^not found/.test(e.message)) {
+        throw new HubError(426, "the room's server is an older version without proposals (sending changes for review): it updates itself within a day, or the room's owner updates it");
+      }
+      throw e;
+    }
+  }
+
+  propose(title: string, files: ProposalFile[]): Promise<Proposal> {
+    return this.newer(() => this.req("POST", "/proposals", {}, { title, files }));
+  }
+
+  proposals(opts: { all?: boolean } = {}): Promise<Proposal[]> {
+    return this.newer(() => this.req("GET", "/proposals", opts.all ? { all: "1" } : {}));
+  }
+
+  proposal(id: number): Promise<ProposalDetail> {
+    return this.newer(() => this.req("GET", "/proposal", { id: String(id) }));
+  }
+
+  decideProposal(id: number, action: "apply" | "reject" | "withdraw", note?: string): Promise<Proposal> {
+    return this.newer(() => this.req("POST", "/proposal", {}, { id, action, note }));
+  }
 
   async readFiles(paths: string[]): Promise<any[]> {
     if (!this.batch) throw new HubError(426, "no batch reads on this hub");

@@ -121,6 +121,38 @@ export type BatchWriteResult =
 
 /** One request carries at most this much file content (the hub reads requests up to 2 MB). */
 export const BATCH_BYTES = 1_500_000;
+
+/** One file in a proposal: its new content (null: delete it), and the room's version it was changed from (0: new). */
+export interface ProposalFile {
+  path: string;
+  content: string | null;
+  binary?: boolean;
+  baseVersion: number;
+}
+
+/**
+ * Changes sent for review ("send mode"): they reach the room's files only when a teammate applies them. Everyone is
+ * told when one is sent, applied, rejected or withdrawn.
+ */
+export interface Proposal {
+  id: number;
+  author: string;
+  title: string;
+  status: "open" | "applied" | "rejected" | "withdrawn";
+  files: { path: string; deleted: boolean; binary: boolean; baseVersion: number; size: number }[];
+  createdAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  /** Why it was rejected, or what kept it from applying. */
+  note: string;
+}
+
+/** A proposal with what each file would change, against the room's files as they are now. */
+export interface ProposalDetail extends Proposal {
+  changes: { path: string; diff: string }[];
+}
+
+export const MAX_PROPOSAL_BYTES = 8 * 1024 * 1024;
 export const BATCH_FILES = 200;
 
 /** One saved version of a file (see RoomApi.history). */
@@ -224,6 +256,13 @@ export interface RoomApi {
   readFiles?(paths: string[]): Promise<(FileRecord | { path: string; later: true } | { path: string; missing: true })[]>;
   /** Many writes in one go, each with its own outcome (as writeFile would have ended). Optional like readFiles. */
   writeFiles?(files: BatchWrite[]): Promise<BatchWriteResult[]>;
+  /** Send changes for review instead of writing them (see Proposal). Optional: hubs before 0.24 have no proposals. */
+  propose?(title: string, files: ProposalFile[]): Promise<Proposal>;
+  /** Open proposals (all: the decided ones too, newest first). */
+  proposals?(opts?: { all?: boolean }): Promise<Proposal[]>;
+  proposal?(id: number): Promise<ProposalDetail>;
+  /** apply: write its files into the room (merged with changes made since, when they don't clash); reject; withdraw (its author). */
+  decideProposal?(id: number, action: "apply" | "reject" | "withdraw", note?: string): Promise<Proposal>;
   diff(path: string, fromVersion: number, toVersion?: number): Promise<string>;
   /** A file's saved versions, newest first: who, when, what (the change's summary). */
   history(path: string, limit?: number): Promise<FileVersion[]>;

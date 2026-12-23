@@ -11,7 +11,7 @@ import { HubClient, makeInvite, TEMP_TUNNEL_HOST as TUNNEL_HOSTS } from "./clien
 import type { Task } from "./api.js";
 import { postAddress } from "./rendezvous.js";
 import { dnsFailed, robustFetch } from "./net.js";
-import { findProjectRoot, loadConfig, updateJson, userSettings } from "./config.js";
+import { findProjectRoot, loadConfig, sendModeOn, updateJson, userSettings } from "./config.js";
 import { joinFolder, setup } from "./setup.js";
 import { ensureCloudflared } from "./cloudflared.js";
 import { RUN } from "./version.js";
@@ -195,9 +195,11 @@ export async function start(o: StartOptions) {
   const { FolderSync } = await import("./sync.js");
   const { GuardedSync } = await import("./sync-guard.js");
   const log = (m: string) => say(`[${ts()}] ${m}`);
+  const { notifierFor } = await import("./notify.js");
+  const note = notifierFor(cfg);
   const sync = new GuardedSync(
     () => cfg.root,
-    () => new FolderSync(new HubClient({ ...cfg, client: "sync" }), cfg.room, cfg.root, { secrets: cfg.secrets, log }),
+    () => new FolderSync(new HubClient({ ...cfg, client: "sync" }), cfg.room, cfg.root, { secrets: cfg.secrets, log, sendMode: () => sendModeOn(cfg.root), onEvent: (e) => note?.push(e) }),
     log,
   );
   await sync.start();

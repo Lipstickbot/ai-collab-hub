@@ -1,6 +1,6 @@
 // Persistent storage for the hub, built on Node's built-in SQLite (node >= 22.13).
 import { randomBytes } from "node:crypto";
-import { ConflictError, sha256, type FileVersion, type Task } from "../api.js";
+import { ConflictError, sha256, type FileVersion, type Proposal, type ProposalFile, type Task } from "../api.js";
 import { newRoomKeys } from "../rendezvous.js";
 
 export { ConflictError, sha256 };
@@ -112,6 +112,11 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS room_settings (
         room TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (room, key)
+      );
+      CREATE TABLE IF NOT EXISTS proposals (
+        room TEXT NOT NULL, id INTEGER NOT NULL, author TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
+        files TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, decided_by TEXT, decided_at TEXT,
+        PRIMARY KEY (room, id)
       );
     `);
     // members who came in through the team link (rather than a personal invite) are marked, so removing one also
@@ -400,6 +405,64 @@ export class Store {
       this.db.exec("ROLLBACK");
       throw e;
     }
+  }
+
+  // ---- proposals (changes sent for review) ----------------------------------
+
+  addProposal(room: string, author: string, title: string, files: ProposalFile[]): number {
+    const id = Number((this.db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM proposals WHERE room = ?").get(room) as any).id);
+    this.db
+      .prepare("INSERT INTO proposals (room, id, author, title, status, files, note, created_at) VALUES (?, ?, ?, ?, 'open', ?, '', ?)")
+      .run(room, id, author, title, JSON.stringify(files), new Date().toISOString());
+    return id;
+  }
+
+  /** With the files' content (`full`), or only what each file is. */
+  proposals(room: string, opts: { all?: boolean; id?: number } = {}): (Proposal & { content: ProposalFile[] })[] {
+    const rows = (
+      opts.id !== undefined
+        ? this.db.prepare("SELECT * FROM proposals WHERE room = ? AND id = ?").all(room, opts.id)
+        : opts.all
+          ? this.db.prepare("SELECT * FROM proposals WHERE room = ? ORDER BY id DESC LIMIT 100").all(room)
+          : this.db.prepare("SELECT * FROM proposals WHERE room = ? AND status = 'open' ORDER BY id").all(room)
+    ) as any[];
+    return rows.map((r) => {
+      const content = JSON.parse(r.files) as ProposalFile[];
+      return {
+        id: Number(r.id),
+        author: r.author,
+        title: r.title,
+        status: r.status,
+        files: content.map((f) => ({
+          path: f.path,
+          deleted: f.content === null,
+          binary: !!f.binary,
+          baseVersion: f.baseVersion,
+          size: f.content === null ? 0 : bytesOf(f.content, !!f.binary).length,
+        })),
+        createdAt: r.created_at,
+        decidedBy: r.decided_by ?? null,
+        decidedAt: r.decided_at ?? null,
+        note: r.note ?? "",
+        content,
+      };
+    });
+  }
+
+  setProposal(room: string, id: number, change: { status?: Proposal["status"]; note?: string; by?: string }) {
+    const cur = this.proposals(room, { id })[0];
+    if (!cur) return;
+    const decided = change.status && change.status !== "open";
+    this.db
+      .prepare("UPDATE proposals SET status = ?, note = ?, decided_by = ?, decided_at = ? WHERE room = ? AND id = ?")
+      .run(
+        change.status ?? cur.status,
+        change.note ?? cur.note,
+        decided ? (change.by ?? null) : cur.decidedBy,
+        decided ? new Date().toISOString() : cur.decidedAt,
+        room,
+        id,
+      );
   }
 
   // ---- events ---------------------------------------------------------------

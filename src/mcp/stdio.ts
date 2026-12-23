@@ -11,7 +11,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { ChatEntry, MemoryUpdate, RoomApi, UpdatesOptions } from "../api.js";
 import { HubClient } from "../client.js";
-import { findProjectRoot, loadConfig, rememberRendezvous, type ProjectConfig } from "../config.js";
+import { findProjectRoot, loadConfig, rememberRendezvous, sendModeOn, type ProjectConfig } from "../config.js";
+import { notifierFor, type Notifier } from "../notify.js";
 import { FolderSync } from "../sync.js";
 import { GuardedSync } from "../sync-guard.js";
 import { VERSION } from "../version.js";
@@ -71,11 +72,19 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
     }
   }
 
+  // teammates' news on the screen (one notifier per room this server is in)
+  let note: { room: string; n?: Notifier } | null = null;
+  const notifier = () => {
+    if (!cfg) return undefined;
+    if (note?.room !== cfg.room) note = { room: cfg.room, n: notifierFor(cfg) };
+    return note.n;
+  };
+
   connect();
   const guard = opts.sync
     ? new GuardedSync(
         () => (connect() ? cfg!.root : null),
-        () => new FolderSync(api!, cfg!.room, cfg!.root, { log, secrets: cfg!.secrets }),
+        () => new FolderSync(api!, cfg!.room, cfg!.root, { log, secrets: cfg!.secrets, sendMode: () => sendModeOn(cfg!.root), onEvent: (e) => notifier()?.push(e) }),
         log,
       )
     : null;
@@ -98,6 +107,10 @@ export async function runStdioServer(opts: { dir?: string; sync: boolean }) {
     readFiles: (p: string[]) => need().readFiles(p),
     writeFiles: (f) => need().writeFiles(f),
     restore: (p: string, v: number) => need().restore(p, v),
+    propose: (t, f) => need().propose(t, f),
+    proposals: (o?) => need().proposals(o),
+    proposal: (id) => need().proposal(id),
+    decideProposal: (id, a, n?) => need().decideProposal(id, a, n),
     logChat: (e: ChatEntry[]) => need().logChat(e),
     chatHistory: (o?) => need().chatHistory(o),
     retract: (s: number[]) => need().retract(s),

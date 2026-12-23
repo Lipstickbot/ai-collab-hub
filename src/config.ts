@@ -1,6 +1,6 @@
 // Where connection details live: <project>/.collab/config.json (written by `collab-hub join`),
 // overridable with environment variables. The file contains the room key: never commit it.
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -60,6 +60,25 @@ export function findProjectRoot(start: string): string | null {
     const up = dirname(dir);
     if (up === dir) return null;
     dir = up;
+  }
+}
+
+/**
+ * Whether this folder is in send mode: its changes go to the room only when sent for review (collab_send), not live.
+ * Read from .collab/config.json ("sendMode": true), again only when the file changed.
+ */
+const sendModeCache = new Map<string, { mtime: number; on: boolean }>();
+export function sendModeOn(root: string): boolean {
+  const file = join(root, ".collab", "config.json");
+  try {
+    const mtime = statSync(file).mtimeMs;
+    const hit = sendModeCache.get(root);
+    if (hit && hit.mtime === mtime) return hit.on;
+    const on = JSON.parse(readFileSync(file, "utf8")).sendMode === true;
+    sendModeCache.set(root, { mtime, on });
+    return on;
+  } catch {
+    return false;
   }
 }
 
@@ -126,6 +145,8 @@ export interface UserSettings {
   server?: string;
   /** Its password (the server's COLLAB_ADMIN_TOKEN). */
   serverPassword?: string;
+  /** false: no notifications on the screen when teammates change something (on by default). */
+  notify?: boolean;
 }
 
 export function userSettingsFile(): string {

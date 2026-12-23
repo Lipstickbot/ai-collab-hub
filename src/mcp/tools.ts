@@ -55,8 +55,12 @@ export function serverInstructions(api: RoomApi, opts: ToolOptions): string {
       ? `- The local folder ${opts.syncedFolder} is live-synced with the room: edit files there normally and they are shared automatically.\n` +
         `  Edits by two people to different parts of a file are merged automatically. If both changed the same lines, the\n` +
         `  other version is kept as "<file>.conflict-<name>-<time>": then call collab_conflicts and merge the two into one\n` +
-        `  version that keeps the best of both, before other work.`
-      : `- Use collab_read_file / collab_write_file to work on the shared project files.`,
+        `  version that keeps the best of both, before other work.\n` +
+        `  In send mode (collab_send_mode) changes stay here until the user sends them for review: collab_send_changes.`
+      : `- Use collab_read_file / collab_write_file to work on the shared project files, or collab_send_changes to send\n` +
+        `  files for review instead of writing them.`,
+    `- When the news shows "[proposal #N]" (changes a teammate sent for review), tell your user and offer to look at it\n` +
+      `  (collab_proposals) and apply or reject it (collab_review). Never apply one without your user's go-ahead.`,
     `- When writing a file you read earlier, pass base_version so you never overwrite a teammate's newer edit.`,
     `- The room has a task board (collab_tasks). When the work is split into tasks, take yours before starting`,
     `  (collab_task take), leave files that others' tasks are changing alone, and mark it done with a short note when`,
@@ -552,6 +556,133 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
       const p = path || MEMORY_PATH;
       const m = await api.restore(p, version);
       return text(`${p} is back as it was in v${version} (saved as v${m.version}; teammates' folders get it right away). To undo this, restore v${m.version - 1}.`);
+    },
+  );
+
+  // ---- proposals: changes sent for review ----
+
+  server.registerTool(
+    "collab_send_changes",
+    {
+      title: "Send changes for review",
+      description:
+        "Send changed files to the room for review instead of writing them straight in: every teammate is told, and one of " +
+        "them applies or rejects them (collab_review). In a synced folder in send mode (collab_send_mode), this sends the " +
+        "folder's changes that aren't in the room yet (all of them, or the paths given). Without a synced folder (ChatGPT, " +
+        "claude.ai...), give the files with their whole new content. Use when the user says send, propose, submit for review.",
+      inputSchema: {
+        title: z.string().min(1).max(200).describe("What the changes do, in the user's language, e.g. 'Menu page with prices'"),
+        paths: z.array(z.string()).max(200).optional().describe("Only these of the folder's changes (default: all)"),
+        files: z
+          .array(z.object({ path: z.string(), content: z.string().nullable().describe("The whole new content; null deletes the file") }))
+          .max(200)
+          .optional()
+          .describe("Files to send, when there is no synced folder (web AIs)"),
+      },
+    },
+    async ({ title, paths, files }) => {
+      if (!api.propose) return text("This room's server is too old for proposals.", true);
+      let list: { path: string; content: string | null; binary?: boolean; baseVersion: number }[] = [];
+      let skipped: string[] = [];
+      if (files?.length) {
+        const now = new Map((await api.listFiles({ binary: true })).map((f) => [f.path, f.version]));
+        list = files.map((f) => ({ path: f.path, content: f.content, baseVersion: now.get(f.path) ?? 0 }));
+      } else if (opts.syncedFolder) {
+        const { pendingChanges } = await import("../sync.js");
+        const { loadLocalSecrets, sendModeOn } = await import("../config.js");
+        const got = await pendingChanges(opts.syncedFolder, loadLocalSecrets(opts.syncedFolder));
+        list = got.files;
+        skipped = got.skipped;
+        if (paths?.length) {
+          const want = new Set(paths.map((p) => p.replace(/\\/g, "/").replace(/^\.\//, "")));
+          list = list.filter((f) => want.has(f.path));
+        }
+        if (!list.length) {
+          return text(
+            sendModeOn(opts.syncedFolder)
+              ? `Nothing to send: the folder has no changes that aren't in the room yet.${skipped.length ? ` Left out: ${skipped.join("; ")}.` : ""}`
+              : `Nothing to send: this folder is live-synced, so its changes are already in the room. To send changes for review ` +
+                  `instead, turn on send mode first (collab_send_mode).`,
+          );
+        }
+      } else return text("Give the files to send (files: path and whole new content).", true);
+      try {
+        const p = await api.propose(title, list);
+        return text(
+          `Sent for review as proposal #${p.id}: "${p.title}", ${p.files.map((f) => (f.deleted ? `${f.path} (deleted)` : f.path)).join(", ")}. ` +
+            `Every teammate is told; one of them applies or rejects it, and you hear back in the news.` +
+            (skipped.length ? `\nLeft out: ${skipped.join("; ")}.` : "") +
+            `\nThe changes stay in this folder meanwhile. To take it back: collab_review with action withdraw.`,
+        );
+      } catch (e: any) {
+        return text(`Not sent: ${e?.message ?? e}`, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "collab_proposals",
+    {
+      title: "Changes sent for review",
+      description:
+        "List the proposals waiting for review (changes teammates sent with collab_send_changes), or show one with what " +
+        "each file would change. Use when the news mentions a proposal, or the user asks what's waiting for review.",
+      inputSchema: {
+        id: z.number().int().min(1).optional().describe("Show this proposal with its changes"),
+        all: z.boolean().optional().describe("Also the ones already applied, rejected or withdrawn"),
+      },
+    },
+    async ({ id, all }) => {
+      if (!api.proposals || !api.proposal) return text("This room's server is too old for proposals.", true);
+      try {
+        if (id) {
+          const p = await api.proposal(id);
+          let budget = MAX_DIFF_CHARS;
+          const parts = p.changes.map((c) => {
+            const d = c.diff.length > budget ? c.diff.slice(0, Math.max(0, budget)) + "\n… (cut)" : c.diff;
+            budget -= d.length;
+            return d;
+          });
+          return text(
+            `Proposal #${p.id} "${p.title}" by ${p.author}, ${p.status}${p.decidedBy ? ` by ${p.decidedBy}` : ""}${p.note ? ` (${p.note})` : ""}:\n\n` +
+              parts.join("\n\n") +
+              (p.status === "open" ? `\n\nTo apply or reject it: collab_review (ask your user first).` : ""),
+          );
+        }
+        const list = await api.proposals({ all: !!all });
+        if (!list.length) return text(all ? "No proposals in this room yet." : "Nothing is waiting for review.");
+        return text(
+          list
+            .map((p) => `#${p.id} [${p.status}] "${p.title}" by ${p.author}, ${p.createdAt.slice(0, 16).replace("T", " ")}: ${p.files.map((f) => f.path).join(", ")}${p.note ? ` — ${p.note}` : ""}`)
+            .join("\n"),
+        );
+      } catch (e: any) {
+        return text(String(e?.message ?? e), true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "collab_review",
+    {
+      title: "Apply or reject changes sent for review",
+      description:
+        "Decide on a proposal: apply (its files go into the room and everyone's folder; changes made since are merged when " +
+        "they don't clash), reject (say why in note), or withdraw your own. Only after your user said so. Everyone is told.",
+      inputSchema: {
+        id: z.number().int().min(1),
+        action: z.enum(["apply", "reject", "withdraw"]),
+        note: z.string().max(2000).optional().describe("Why (for reject), in the user's language"),
+      },
+    },
+    async ({ id, action, note }) => {
+      if (!api.decideProposal) return text("This room's server is too old for proposals.", true);
+      try {
+        const p = await api.decideProposal(id, action, note);
+        return text(`Proposal #${p.id} "${p.title}" is ${p.status}. Everyone in the room is told.`);
+      } catch (e: any) {
+        return text(String(e?.message ?? e), true);
+      }
     },
   );
 

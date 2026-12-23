@@ -61,7 +61,7 @@ export function joinPage(room: string, baseUrl: string): string {
 </style></head>
 <body>
 <div class="brand">${markSvg(26)}<a href="https://github.com/Lipstickbot/ai-collab-hub">collab hub</a></div>
-<header><h1>Room <span id="roomName"><code>${esc(room)}</code></span></h1><div class="muted" id="me"></div></header>
+<header><h1>Room <span id="roomName"><code>${esc(room)}</code></span></h1><div class="muted" id="me"></div><button class="act" id="notifyBtn" hidden>Notify me</button></header>
 <p id="nokey" hidden>This link has no room key (the part after <code>#</code>). Ask the room owner for the full invite link.</p>
 <p id="bad" hidden>This link doesn't work (anymore). Ask the room owner for a new one.</p>
 <div id="main" hidden>
@@ -72,6 +72,7 @@ export function joinPage(room: string, baseUrl: string): string {
   <button role="tab" data-tab="memory">Project memory</button>
   <button role="tab" data-tab="files">Files</button>
   <button role="tab" data-tab="tasks">Tasks</button>
+  <button role="tab" data-tab="proposals">Proposals</button>
   <button role="tab" data-tab="team">Team</button>
   <button role="tab" data-tab="aichat">Any AI chat</button>
   <button role="tab" data-tab="connect">Connect your AI</button>
@@ -88,8 +89,13 @@ export function joinPage(room: string, baseUrl: string): string {
   <p class="muted">Files in the answer (the AI writes them as "### FILE: path" and the full content) are saved to the project; the answer appears in Conversations.</p>
 </section>
 
+<section class="panel" id="proposals" hidden>
+  <p class="muted">Changes sent for review: they reach the project only when someone applies them. Ask your AI to "send the changes for review" to make one.</p>
+  <div id="propList"><p class="muted">Loading…</p></div>
+</section>
+
 <section class="panel" id="tasks" hidden>
-  <p id="tasksHead" class="muted"></p>
+  <p><span id="tasksHead" class="muted"></span> <button class="act" id="byPerson">By person</button></p>
   <div class="board" id="board"></div>
   <h2>Contribution</h2>
   <p class="muted">Tasks differ in size: this is a picture of who did what, not a grade.</p>
@@ -159,7 +165,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const when = (ts) => ts.replace("T", " ").slice(0, 16);
 
 // Russian when the browser is (the rest stays in English)
-const RU = {"Activity": "Лента", "Conversations": "Переписка", "Project memory": "Память проекта", "Files": "Файлы", "Tasks": "Задачи", "Team": "Команда", "Any AI chat": "Любой ИИ-чат", "Connect your AI": "Подключить ИИ", "For an AI that can't connect to the room: ChatGPT (also free), Gemini, DeepSeek, any chat, on a phone too.": "Для ИИ, который не подключается к комнате: ChatGPT (и бесплатный), Gemini, DeepSeek, любой чат, и на телефоне тоже.", "1. Give your AI the project": "1. Дайте ИИ проект", "Copy the project for your AI": "Скопировать проект для ИИ", "Paste it into a new chat, then ask what you need. To work on a file, open it in Files and press \\"Copy for AI\\".": "Вставьте в новый чат и попросите, что нужно. Чтобы работать с файлом, откройте его во вкладке «Файлы» и нажмите «Копировать для ИИ».", "2. Bring the answer back to the team": "2. Верните ответ команде", "Paste your AI's answer here": "Вставьте сюда ответ ИИ", "Save to the room": "Сохранить в комнату", "Files in the answer (the AI writes them as \\"### FILE: path\\" and the full content) are saved to the project; the answer appears in Conversations.": "Файлы из ответа (ИИ пишет их как «### FILE: путь» и полный текст) сохраняются в проект, а сам ответ появляется в «Переписке».", "Copy for AI": "Копировать для ИИ", "Here is the file": "Вот файл", "from our shared project": "из нашего общего проекта", "If you change it, give me the whole new file, starting with the line": "Если меняешь его, дай весь новый файл целиком, начиная со строки", "Copied. Paste it into your AI chat.": "Скопировано. Вставьте в чат с ИИ.", "Getting the project…": "Собираю проект…", "You are helping": "Ты помогаешь", "with a shared project. Other people work on it too, each with their own AI. Below is everything about it, from the team's room. Read it, then help me. Answer in my language.": "с общим проектом. Над ним работают и другие люди, каждый со своим ИИ. Ниже всё о проекте из комнаты команды. Прочитай и помоги мне. Отвечай на русском.", "When you create or change a file, write the WHOLE file like this, so it can be saved to the project:": "Когда создаёшь или меняешь файл, пиши его ЦЕЛИКОМ вот так, чтобы его можно было сохранить в проект:", "(the full content)": "(весь текст файла)", "from an AI chat": "из чата с ИИ", "Saved files:": "Сохранены файлы:", "The answer is in Conversations.": "Ответ сохранён в «Переписке».", "Not saved:": "Не сохранено:", "Download the project (.zip)": "Скачать проект (.zip)", "Add files": "Добавить файлы", "Drop files here to share them with the team (up to 1 MB each). Click a file to see it, its history, and to bring back an earlier version.": "Перетащите сюда файлы, чтобы поделиться с командой (до 1 МБ каждый). Нажмите на файл, чтобы открыть его, посмотреть историю и вернуть прежнюю версию.", "File": "Файл", "Version": "Версия", "Last change": "Последнее изменение", "History": "История", "Bring back": "Вернуть", "Send": "Отправить", "message to the room": "сообщение команде", "your name": "ваше имя", "Contribution": "Вклад", "People": "Люди", "Team link": "Ссылка для команды", "Copy": "Копировать", "What each person asked their AI and what it answered, in order, like a notebook.": "Что каждый спрашивал у своего ИИ и что тот отвечал, по порядку, как в тетради.", "Your name (the team sees who added what):": "Ваше имя (команда видит, кто что добавил):", "History: who wrote what, and bring back an earlier version": "История: кто что записал, и возврат прежней версии"};
+const RU = {"Activity": "Лента", "Conversations": "Переписка", "Project memory": "Память проекта", "Files": "Файлы", "Tasks": "Задачи", "Team": "Команда", "Any AI chat": "Любой ИИ-чат", "Connect your AI": "Подключить ИИ", "For an AI that can't connect to the room: ChatGPT (also free), Gemini, DeepSeek, any chat, on a phone too.": "Для ИИ, который не подключается к комнате: ChatGPT (и бесплатный), Gemini, DeepSeek, любой чат, и на телефоне тоже.", "1. Give your AI the project": "1. Дайте ИИ проект", "Copy the project for your AI": "Скопировать проект для ИИ", "Paste it into a new chat, then ask what you need. To work on a file, open it in Files and press \\"Copy for AI\\".": "Вставьте в новый чат и попросите, что нужно. Чтобы работать с файлом, откройте его во вкладке «Файлы» и нажмите «Копировать для ИИ».", "2. Bring the answer back to the team": "2. Верните ответ команде", "Paste your AI's answer here": "Вставьте сюда ответ ИИ", "Save to the room": "Сохранить в комнату", "Files in the answer (the AI writes them as \\"### FILE: path\\" and the full content) are saved to the project; the answer appears in Conversations.": "Файлы из ответа (ИИ пишет их как «### FILE: путь» и полный текст) сохраняются в проект, а сам ответ появляется в «Переписке».", "Copy for AI": "Копировать для ИИ", "Here is the file": "Вот файл", "from our shared project": "из нашего общего проекта", "If you change it, give me the whole new file, starting with the line": "Если меняешь его, дай весь новый файл целиком, начиная со строки", "Copied. Paste it into your AI chat.": "Скопировано. Вставьте в чат с ИИ.", "Getting the project…": "Собираю проект…", "You are helping": "Ты помогаешь", "with a shared project. Other people work on it too, each with their own AI. Below is everything about it, from the team's room. Read it, then help me. Answer in my language.": "с общим проектом. Над ним работают и другие люди, каждый со своим ИИ. Ниже всё о проекте из комнаты команды. Прочитай и помоги мне. Отвечай на русском.", "When you create or change a file, write the WHOLE file like this, so it can be saved to the project:": "Когда создаёшь или меняешь файл, пиши его ЦЕЛИКОМ вот так, чтобы его можно было сохранить в проект:", "(the full content)": "(весь текст файла)", "from an AI chat": "из чата с ИИ", "Saved files:": "Сохранены файлы:", "The answer is in Conversations.": "Ответ сохранён в «Переписке».", "Not saved:": "Не сохранено:", "Download the project (.zip)": "Скачать проект (.zip)", "Add files": "Добавить файлы", "Drop files here to share them with the team (up to 1 MB each). Click a file to see it, its history, and to bring back an earlier version.": "Перетащите сюда файлы, чтобы поделиться с командой (до 1 МБ каждый). Нажмите на файл, чтобы открыть его, посмотреть историю и вернуть прежнюю версию.", "File": "Файл", "Version": "Версия", "Last change": "Последнее изменение", "History": "История", "Bring back": "Вернуть", "Send": "Отправить", "message to the room": "сообщение команде", "your name": "ваше имя", "Contribution": "Вклад", "People": "Люди", "Team link": "Ссылка для команды", "Copy": "Копировать", "What each person asked their AI and what it answered, in order, like a notebook.": "Что каждый спрашивал у своего ИИ и что тот отвечал, по порядку, как в тетради.", "Your name (the team sees who added what):": "Ваше имя (команда видит, кто что добавил):", "History: who wrote what, and bring back an earlier version": "История: кто что записал, и возврат прежней версии", "Proposals": "Предложения", "Changes sent for review: they reach the project only when someone applies them. Ask your AI to \\"send the changes for review\\" to make one.": "Изменения, отправленные на проверку: в проект они попадают, только когда кто-то их применит. Чтобы отправить, скажите своему ИИ «отправь изменения на проверку».", "Notify me": "Уведомлять меня", "Notifications: on": "Уведомления: вкл", "updated": "изменил(а)", "deleted": "удалил(а)", "joined the room": "вошёл(ла) в комнату", "By person": "По людям", "By status": "По статусу", "Anyone": "Кто угодно", "Everything is done.": "Всё сделано.", "To do": "Сделать", "In progress": "В работе", "Waiting for review": "Ждёт проверки", "Blocked": "Заблокировано", "Done": "Готово", "Nothing is waiting for review.": "Ничего не ждёт проверки.", "waiting for review": "ждёт проверки", "applied": "применено", "rejected": "отклонено", "withdrawn": "отозвано", "Show changes": "Показать изменения", "Withdraw": "Отозвать", "Apply": "Применить", "Reject": "Отклонить", "Apply these changes to the project?": "Применить эти изменения в проекте?", "Why? (the author sees it)": "Почему? (автор увидит)", "Proposals need the room's server to be updated.": "Для предложений нужно обновить сервер комнаты.", "Loading…": "Загрузка…"};
 const isRu = /^ru(-|$)/i.test(navigator.language || "");
 const tr = (t) => (isRu && RU[t]) || t;
 if (isRu) {
@@ -207,6 +213,8 @@ async function start() {
   if (params.get("tab")) show(params.get("tab"));
   people();
   setInterval(people, 30000);
+  if (canNotify) notifyLabel();
+  countProposals();
   poll();
 }
 
@@ -218,6 +226,7 @@ function show(tab) {
   if (tab === "files") loadFiles();
   if (tab === "team") loadTeam();
   if (tab === "tasks") loadTasks();
+  if (tab === "proposals") loadProposals();
 }
 
 async function people() {
@@ -266,6 +275,29 @@ function add(e) {
   feed.append(d);
   if (atEnd) feed.scrollTop = feed.scrollHeight;
 }
+// ---- notifications: teammates' news shows up on the screen while the page is in the background ----
+let started = false;
+const canNotify = typeof Notification !== "undefined";
+function notifyOn() { return canNotify && Notification.permission === "granted" && localStorage.getItem("collab-notify") !== "off"; }
+function notifyLabel() { $("notifyBtn").textContent = notifyOn() ? tr("Notifications: on") : tr("Notify me"); }
+function notify(e) {
+  if (!notifyOn() || !document.hidden) return;
+  if (e.author === me.name || e.author === "viewer" || e.type === "chat_user" || e.type === "chat_ai") return;
+  const what = e.type === "message" ? e.text : e.type === "file_put" ? tr("updated") + " " + e.path : e.type === "file_delete" ? tr("deleted") + " " + e.path : tr("joined the room");
+  try {
+    const n = new Notification(e.author + " · " + me.room.name, { body: String(what).slice(0, 200), tag: "collab-" + room, renotify: true });
+    n.onclick = () => { window.focus(); if (/^\\[proposal #/.test(e.text || "")) show("proposals"); n.close(); };
+  } catch {}
+}
+if (canNotify) {
+  $("notifyBtn").hidden = false;
+  $("notifyBtn").onclick = async () => {
+    if (notifyOn()) localStorage.setItem("collab-notify", "off");
+    else { localStorage.removeItem("collab-notify"); if (Notification.permission !== "granted") await Notification.requestPermission(); }
+    notifyLabel();
+  };
+}
+
 async function poll() {
   const s = await (await api("/status")).json().catch(() => ({ lastSeq: 0 }));
   let since = Math.max(0, (s.lastSeq || 0) - 200);
@@ -273,6 +305,8 @@ async function poll() {
     try {
       const j = await (await api("/events?includeOwn=1&wait=25&limit=500&since=" + since)).json();
       j.events.forEach(add); since = j.cursor;
+      if (started) j.events.forEach(notify); started = true;
+      if (j.events.some((e) => /^\\[proposal #/.test(e.text || ""))) countProposals();
     } catch { await new Promise((ok) => setTimeout(ok, 3000)); }
   }
 }
@@ -510,10 +544,12 @@ async function loadTasks() {
     ? (b.coordinator ? "Coordinator: " + b.coordinator + ". " : "") + (b.autopilot ? "Autopilot on: accepted work brings the next task. " : "") + "Each AI takes its task, marks it done, and the coordinator reviews it."
     : "No tasks yet. In your AI chat: /collab:plan (or ask it to split the work among the team).";
   const board = $("board"); board.replaceChildren();
+  $("byPerson").textContent = byPerson ? tr("By status") : tr("By person");
   if (!b.tasks.length) return;
+  if (byPerson) { personBoard(b, board); loadContrib(); return; }
   for (const [st, label] of COLS) {
     const list = b.tasks.filter((t) => t.status === st);
-    const col = el("div", "col"); col.append(el("h3", "", label + " (" + list.length + ")"));
+    const col = el("div", "col"); col.append(el("h3", "", tr(label) + " (" + list.length + ")"));
     for (const t of (st === "done" ? list.slice(-20).reverse() : list)) {
       const c = el("div", "task");
       c.append(el("div", "", "#" + t.id + " " + t.title));
@@ -530,6 +566,75 @@ async function loadTasks() {
   }
   loadContrib();
 }
+// each person's column: what they do now, what's next, what waits for review (the team's split of the work)
+let byPerson = localStorage.getItem("collab-tasks-by") === "person";
+$("byPerson").onclick = () => { byPerson = !byPerson; localStorage.setItem("collab-tasks-by", byPerson ? "person" : "status"); loadTasks(); };
+function personBoard(b, board) {
+  const open = b.tasks.filter((t) => t.status !== "done" && t.status !== "cancelled");
+  const names = [...new Set(open.map((t) => t.assignee || ""))].sort((x, y) => (x === "" ? 1 : y === "" ? -1 : x.localeCompare(y)));
+  const order = { doing: 0, review: 1, blocked: 2, todo: 3 };
+  const label = Object.fromEntries(COLS);
+  for (const n of names) {
+    const list = open.filter((t) => (t.assignee || "") === n).sort((x, y) => order[x.status] - order[y.status] || x.id - y.id);
+    const col = el("div", "col"); col.append(el("h3", "", (n || tr("Anyone")) + " (" + list.length + ")"));
+    for (const t of list) {
+      const c = el("div", "task");
+      c.append(el("div", "", "#" + t.id + " " + t.title));
+      c.append(el("div", "meta", tr(label[t.status] || t.status) + (t.files.length ? " · " + t.files.join(", ") : "")));
+      if (t.details) c.title = t.details;
+      col.append(c);
+    }
+    board.append(col);
+  }
+  if (!names.length) board.append(el("p", "muted", tr("Everything is done.")));
+}
+
+// ---- proposals: changes sent for review, applied or rejected here or by an AI (collab_review) ----
+async function countProposals() {
+  try {
+    const list = await (await api("/proposals")).json();
+    const tab = document.querySelector('nav button[data-tab="proposals"]');
+    tab.textContent = tr("Proposals") + (list.length ? " (" + list.length + ")" : "");
+    if (!$("proposals").hidden) renderProposals(list);
+  } catch {}
+}
+async function loadProposals() {
+  try { renderProposals(await (await api("/proposals?all=1")).json()); }
+  catch (e) { $("propList").textContent = tr("Proposals need the room's server to be updated.") + " (" + e.message + ")"; }
+}
+function renderProposals(list) {
+  const box = $("propList"); box.replaceChildren();
+  if (!list.length) { box.append(el("p", "muted", tr("Nothing is waiting for review."))); return; }
+  for (const p of list) {
+    const d = el("div", "task");
+    d.append(el("div", "", "#" + p.id + " " + p.title));
+    const st = { open: tr("waiting for review"), applied: tr("applied"), rejected: tr("rejected"), withdrawn: tr("withdrawn") }[p.status] || p.status;
+    d.append(el("div", "meta", p.author + " · " + when(p.createdAt) + " · " + st + (p.decidedBy ? " (" + p.decidedBy + ")" : "") + (p.note ? " · " + p.note : "")));
+    d.append(el("div", "meta", p.files.map((f) => f.path + (f.deleted ? " ✕" : "")).join(", ")));
+    const out = el("pre"); out.hidden = true;
+    const btn = (label, fn) => { const b = el("button", "act", label); b.onclick = fn; d.append(b, " "); return b; };
+    btn(tr("Show changes"), async () => {
+      if (!out.hidden) { out.hidden = true; return; }
+      try { const x = await (await api("/proposal?id=" + p.id)).json(); out.textContent = x.changes.map((c) => c.diff).join("\\n\\n"); out.hidden = false; }
+      catch (e) { alert(e.message); }
+    });
+    const decide = async (action, note) => {
+      try { await post("/proposal", { id: p.id, action, note }); loadProposals(); countProposals(); }
+      catch (e) { alert(e.message); }
+    };
+    if (p.status === "open") {
+      const mine = me.name && p.author === me.name;
+      if (mine) btn(tr("Withdraw"), () => decide("withdraw"));
+      else {
+        btn(tr("Apply"), () => { if (confirm(tr("Apply these changes to the project?"))) decide("apply"); });
+        btn(tr("Reject"), () => { const why = prompt(tr("Why? (the author sees it)"), ""); if (why !== null) decide("reject", why); });
+      }
+    }
+    d.append(out);
+    box.append(d);
+  }
+}
+
 async function loadContrib() {
   let list;
   try { list = await (await api("/contributions")).json(); } catch { return; }
