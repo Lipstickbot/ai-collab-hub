@@ -48,6 +48,8 @@ It's also in the [official MCP registry](https://registry.modelcontextprotocol.i
 
 ## What's new
 
+- **Optimizer** (0.25): say *"speed the project up"*. It finds what holds the team up and hands the tasks out so everything
+  is done in fewer steps. [More](#work-as-a-team)
 - **One file for Claude Desktop** (0.24.4): download `ai-collab-hub.mcpb` from the
   [latest release](https://github.com/Lipstickbot/ai-collab-hub/releases/latest), open it with Claude, pick your project folder.
 - **Send changes for review** (0.24): say *"send my changes for review"*, and a teammate applies or rejects them, in
@@ -99,6 +101,7 @@ In **Claude Code**, install the plugin and do everything from the chat:
 /collab:handoff          → out of limits? a friend's AI carries on from exactly where you stopped
 /collab:undo             → bring back an earlier version of any file
 /collab:autopilot        → accepted work brings each person their next task; your Claude goes on by itself
+/collab:optimize         → what slows the team down, and a better hand-out of the tasks
 /collab:stats            → who did how much: tasks, file changes, conversation
 ```
 
@@ -172,6 +175,18 @@ also on the room page's **Tasks** tab.
   day, and stops when you said to wait or a task needs your decision. Turn it off with `/collab:autopilot off`.
   Other AIs (Codex, Gemini CLI, Cursor) don't continue on their own: they get the chat message and see their next task
   in their context.
+
+**Optimizer** (`/collab:optimize`, *"speed the project up"*, or **Speed up** on the Tasks tab). It plays the open tasks
+through: who is around, what waits for what, which files each task changes. Then it tells you:
+
+- **what holds the team up**: work waiting for review, blocked tasks, tasks whose person hasn't been seen for two days,
+  people with nothing to do, one task everyone waits for;
+- **a better hand-out**, and how many steps it saves (a step is everyone doing one task at the same time). People keep
+  their tasks unless moving one gets everything done sooner, and tasks with the same files are never planned side by side.
+
+Nothing changes until the coordinator, or the room's owner or an admin, agrees. It counts every task as equally big, so
+small, even tasks give the best result. With the autopilot on, whoever runs out of work gets a waiting task from somebody
+who has too many. The next task offered is always the one most others wait for.
 
 **Who did how much** (`/collab:stats`, and the **Contribution** table on the Tasks tab): for each person, tasks done
 and their share, how many were approved the first time, sent back for fixes, in progress, in review or blocked, file
@@ -328,6 +343,7 @@ The easiest way in: everything happens in your AI chat, nothing to configure per
 | Send changes for review, apply / reject | `/collab:review` | `/collab:review` |
 | Something doesn't work? Check-up | `/collab:doctor` | `/collab:doctor` |
 | Next task by itself | `/collab:autopilot` | `/collab:autopilot` |
+| Speed the project up | `/collab:optimize` | `/collab:optimize` |
 | Who did how much | `/collab:stats` | `/collab:stats` |
 | Connect ChatGPT, claude.ai, Codex | `/collab:connect` | `/collab:connect` |
 
@@ -513,6 +529,7 @@ Set `COLLAB_ADMIN_TOKEN` so only people with it can create rooms (`collab-hub cr
 | `collab_briefing` | The whole project at a glance: people, memory, files, tasks, recent activity |
 | `collab_plan` / `collab_tasks` / `collab_task` | Split a goal into tasks; see the board; take, finish, approve, reopen, block or assign a task |
 | `collab_autopilot` | Turn the autopilot on or off (room and this computer) |
+| `collab_optimize` | What slows the team down, and a better hand-out of the tasks (shown first, applied when you agree) |
 | `collab_contributions` | Who did how much |
 | `collab_team` / `collab_make_admin` / `collab_team_link` | Who's in and their roles; make or unmake an admin; the team link (or a new one) |
 | `collab_conflicts` | Find and merge edits that collided |
@@ -620,6 +637,7 @@ Environment variables: `COLLAB_INVITE`, `COLLAB_NAME`, `COLLAB_DIR` (client); `P
 - [ ] End-to-end encryption of file contents
 - [x] Pictures, fonts, PDFs and other binary files
 - [ ] Git bridge: export the room as a branch/commit, import a repo into a room
+- [x] Optimizer: finds bottlenecks and hands the tasks out better
 - [ ] Autopilot for Codex and Gemini CLI (continue on their own, like Claude Code)
 - [x] Your own free server: Cloudflare, or Render with encrypted backups on GitHub
 - [ ] A shared public server, so nobody needs to set one up

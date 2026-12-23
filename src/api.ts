@@ -69,6 +69,43 @@ export interface TaskBoard {
   /** The room's autopilot: when a task is accepted, its person gets the next free task and a message, and people whose tasks were waiting for it are told they can start. */
   autopilot: boolean;
   tasks: Task[];
+  /** For the coordinator: the optimizer found a better hand-out (tasks to move, steps left now and after; null: never done). */
+  speedup?: { moves: number; now: number | null; after: number | null };
+}
+
+/** Something that slows the team down (see src/optimize.ts). */
+export interface OptimizeFinding {
+  kind: "loop" | "blocked" | "review" | "stalled" | "away" | "same_files" | "idle" | "nobody";
+  tasks: number[];
+  /** The person (or people) it's about. */
+  who?: string;
+  /** How long it has been so. */
+  hours?: number;
+  /** How many open tasks wait for it. */
+  unlocks?: number;
+}
+
+export interface OptimizeMove {
+  task: number;
+  title: string;
+  from: string | null;
+  to: string;
+  /** free: nobody had it; away: its person is away; faster: its person has other work, so the project is done sooner. */
+  why: "free" | "away" | "faster";
+}
+
+/** What the optimizer found: steps left (one step = everyone does one task; null: some tasks would never get done). */
+export interface Optimization {
+  open: number;
+  now: number | null;
+  after: number | null;
+  findings: OptimizeFinding[];
+  /** The better hand-out. */
+  moves: OptimizeMove[];
+  /** Tasks to do (or review) first, with how many others wait for each. */
+  first: { task: number; unlocks: number }[];
+  /** Moves carried out now (with `apply`). */
+  applied: OptimizeMove[];
 }
 
 /** What one person contributed to the room. */
@@ -286,6 +323,11 @@ export interface RoomApi {
   updateTask(id: number, change: TaskChange): Promise<Task>;
   /** Turn the room's autopilot on or off (the coordinator, or anyone while nobody coordinates). */
   setAutopilot(on: boolean): Promise<TaskBoard>;
+  /**
+   * Find what slows the team down and a better hand-out of the tasks. `apply`: carry it out (the coordinator, a room
+   * manager, or anyone while nobody coordinates); `tasks`: only the moves of these tasks. (`manager` is set by the hub itself.)
+   */
+  optimize?(opts?: { apply?: boolean; tasks?: number[]; manager?: boolean }): Promise<Optimization>;
   /** Who did how much: tasks, file changes, conversation. */
   contributions(): Promise<Contribution[]>;
 }

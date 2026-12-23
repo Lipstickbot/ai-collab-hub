@@ -1,6 +1,7 @@
 // The room's task board, as text for the AIs: the whole board, what to do next, and the short reminder that goes
 // into each AI's context (its own task, files others are working on, and for the coordinator what waits for review).
 import type { Contribution, Task, TaskBoard } from "./api.js";
+import { sameFiles, unlocks } from "./optimize.js";
 
 const OPEN = new Set(["todo", "doing", "review", "blocked"]);
 const LABEL: Record<string, string> = { todo: "To do", doing: "In progress", review: "Waiting for review", blocked: "Blocked", done: "Done", cancelled: "Cancelled" };
@@ -39,15 +40,20 @@ export function renderBoard(b: TaskBoard, me: string): string {
   return out.join("\n");
 }
 
-/** What `me` should do next: their own task in progress, else theirs to do, else an unassigned one that's ready. */
+/**
+ * What `me` should do next: their own task in progress, else theirs to do, else an unassigned one that's ready. Of
+ * several, one whose files nobody is changing right now, and the one most other tasks wait for.
+ */
 export function nextFor(b: TaskBoard, me: string): Task | null {
-  const ready = (t: Task) => t.status === "todo" && !waitingFor(b, t).length;
-  return (
-    b.tasks.find((t) => t.status === "doing" && t.assignee === me) ??
-    b.tasks.find((t) => ready(t) && t.assignee === me) ??
-    b.tasks.find((t) => ready(t) && !t.assignee) ??
-    null
-  );
+  const mine = b.tasks.find((t) => t.status === "doing" && t.assignee === me);
+  if (mine) return mine;
+  const ready = b.tasks.filter((t) => t.status === "todo" && (!t.assignee || t.assignee === me) && !waitingFor(b, t).length);
+  if (ready.length < 2) return ready[0] ?? null;
+  const opens = unlocks(b.tasks);
+  const others = b.tasks.filter((t) => t.status === "doing" && t.files.length);
+  const taken = new Set(ready.filter((t) => others.some((o) => sameFiles(t, o))));
+  const rank = (t: Task) => (t.assignee ? 0 : 1);
+  return ready.sort((x, y) => rank(x) - rank(y) || Number(taken.has(x)) - Number(taken.has(y)) || opens.get(y.id)! - opens.get(x.id)! || x.id - y.id)[0];
 }
 
 /** Other people's tasks in progress that touch `path` (the file itself or a folder above it). */
@@ -76,12 +82,18 @@ export function tasksReminder(b: TaskBoard, me: string): string {
     );
   }
   if (b.coordinator === me) {
-    const review = open.filter((t) => t.status === "review");
+    const opens = unlocks(b.tasks);
+    // the ones other tasks wait for first
+    const review = open.filter((t) => t.status === "review").sort((x, y) => opens.get(y.id)! - opens.get(x.id)! || x.id - y.id);
     const blocked = open.filter((t) => t.status === "blocked");
-    if (review.length) out.push(`As coordinator, review: ${review.map((t) => `#${t.id} ${t.title} (by ${t.assignee})`).join("; ")}. Check the work, then collab_task approve, or reopen with what to fix.`);
+    if (review.length) out.push(`As coordinator, review: ${review.map((t) => `#${t.id} ${t.title} (by ${t.assignee}${opens.get(t.id) ? `; ${opens.get(t.id)} waiting for it` : ""})`).join("; ")}. Check the work, then collab_task approve, or reopen with what to fix.`);
     if (blocked.length) out.push(`Blocked, needs you: ${blocked.map((t) => `#${t.id} ${t.title} (${t.assignee}: ${t.note.slice(0, 120)})`).join("; ")}.`);
+    if (b.speedup) {
+      const n = (x: number | null) => (x === null ? "can't be finished" : `${x} step(s)`);
+      out.push(`The team could be faster: the optimizer would hand out ${b.speedup.moves} task(s) differently (${n(b.speedup.now)} now, ${n(b.speedup.after)} after). Offer it to the user when it fits: collab_optimize.`);
+    }
     const unassigned = open.filter((t) => t.status === "todo" && !t.assignee);
-    if (unassigned.length >= 3) out.push(`${unassigned.length} tasks have nobody yet: assign them (collab_task assign) if people are free.`);
+    if (unassigned.length >= 3 && !b.speedup) out.push(`${unassigned.length} tasks have nobody yet: assign them (collab_task assign) if people are free.`);
   }
   if (!out.length) return "";
   return out.join("\n");

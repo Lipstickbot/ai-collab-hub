@@ -6,6 +6,7 @@ import type { RoomApi, HubEvent } from "../api.js";
 import { ConflictError, type Memory } from "../api.js";
 import { MEMORY_PATH, MEMORY_SECTIONS } from "../memory.js";
 import { isPrivate } from "../redact.js";
+import { renderOptimization } from "../optimize.js";
 import { briefingTasks, claimedBy, nextFor, renderBoard, renderContributions, tasksReminder, waitingFor } from "../tasks.js";
 
 export interface ToolOptions {
@@ -425,6 +426,41 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
       );
     },
   );
+
+  if (api.optimize) {
+    server.registerTool(
+      "collab_optimize",
+      {
+        title: "Find what slows the team down and hand out the tasks better",
+        description:
+          "The orchestrator's optimizer: plays the open tasks through (who is around, what waits for what, which files " +
+          "each task changes) and shows what holds the team up (work waiting for review, blocked or abandoned tasks, " +
+          "people with nothing to do) and which tasks to give to whom so everything is finished in fewer steps. Without " +
+          "'apply' it only shows; with it the tasks are handed out (the coordinator or a room manager). Use when the user " +
+          "wants to speed things up, asks why it is slow or what to do first, or when you are told the team could be faster.",
+        inputSchema: {
+          apply: z.boolean().optional().describe("Carry it out: only after the user saw the changes and agreed, or asked you to just do it"),
+          tasks: z.array(z.number().int()).max(200).optional().describe("With apply: only the moves of these tasks (default: all)"),
+        },
+      },
+      async ({ apply, tasks }) => {
+        try {
+          const o = await api.optimize!({ apply, tasks });
+          const board = await api.tasks();
+          return text(
+            fence(renderOptimization(o, board.tasks)) +
+              (apply
+                ? `\n\n${o.applied.length ? "Their AIs are told." : "Nothing was changed."} Tell the user in a few lines what changed and what still needs a person.`
+                : `\n\nTell the user in a few plain lines what holds the team up and what you suggest.` +
+                  (o.moves.length ? ` If they agree, call collab_optimize with apply: true.` : "") +
+                  ` What moving tasks can't fix (reviews, blocked tasks, one task everyone waits for), offer to do yourself: review it, unblock it, or split it with collab_plan.`),
+          );
+        } catch (e: any) {
+          return text(String(e?.message ?? e), true);
+        }
+      },
+    );
+  }
 
   server.registerTool(
     "collab_contributions",

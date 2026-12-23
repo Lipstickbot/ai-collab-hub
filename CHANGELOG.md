@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.25.0 — 2026-12-23
+
+- The orchestrator's optimizer: say *"speed the project up"* (`/collab:optimize`), or press **Speed up** on the room page's Tasks tab. It plays the open tasks through (who is around, what waits for what, which files each task changes), says what holds the team up (reviews, blocked or abandoned tasks, people with nothing to do, one task everyone waits for) and shows a better hand-out. Nothing changes until the coordinator or a room manager agrees.
+- People keep their tasks unless moving one gets everything done sooner. Work in progress is only handed on when its person hasn't been seen for two days. Tasks with the same files are never planned side by side.
+- The next task is now the one most others wait for, not simply the first on the list, and avoids files someone is changing. Reviews are listed in that order too.
+- Autopilot: whoever runs out of work gets a waiting task from somebody who has too many, if that helps.
+
 ## 0.24.4 — 2026-12-23
 
 - One file for Claude Desktop: each release carries `ai-collab-hub.mcpb`. Open it with Claude, pick your project folder, done.

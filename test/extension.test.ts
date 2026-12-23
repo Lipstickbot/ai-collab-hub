@@ -268,6 +268,9 @@ test("the room page works in a real browser: feed, memory, connect instructions,
     await page.waitForSelector("#contrib td");
     await page.click("#byPerson");
     await page.waitForSelector("#board .task");
+    await page.click("#optimize");
+    await page.waitForSelector("#optBox:not([hidden])");
+    assert.match(await page.textContent("#optBox"), /Steps left: 1/);
     await page.click('nav button[data-tab="proposals"]');
     await page.waitForSelector("#propList .task");
     for (const tab of ["files", "team", "chats", "aichat", "activity"]) {

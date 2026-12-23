@@ -2,7 +2,7 @@
 import { redactSecrets } from "./redact.js";
 import { findRoomAgain } from "./rendezvous.js";
 import { robustFetch } from "./net.js";
-import { ConflictError, HubError, type BatchWrite, type BatchWriteResult, type ChatEntry, type FileVersion, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI, type Proposal, type ProposalDetail, type ProposalFile } from "./api.js";
+import { ConflictError, HubError, type BatchWrite, type BatchWriteResult, type ChatEntry, type FileVersion, type Memory, type MemoryUpdate, type RoomApi, type RoomStatus, type TeamPerson, type Contribution, type NewTask, type Optimization, type Task, type TaskBoard, type TaskChange, type UpdatesOptions, type UpdatesResult, type WhoAmI, type Proposal, type ProposalDetail, type ProposalFile } from "./api.js";
 import type { FileMeta, FileRecord, HubEvent } from "./hub/store.js";
 
 export interface Connection {
@@ -299,6 +299,17 @@ export class HubClient implements RoomApi {
 
   setAutopilot(on: boolean): Promise<TaskBoard> {
     return this.req("POST", "/autopilot", {}, { on });
+  }
+
+  async optimize(opts: { apply?: boolean; tasks?: number[] } = {}): Promise<Optimization> {
+    try {
+      return await this.req("POST", "/optimize", {}, opts);
+    } catch (e) {
+      if (e instanceof HubError && e.status === 404) {
+        throw new HubError(426, "the room's server is an older version without the optimizer: it updates itself within a day, or the room's owner updates it");
+      }
+      throw e;
+    }
   }
 
   contributions(): Promise<Contribution[]> {
