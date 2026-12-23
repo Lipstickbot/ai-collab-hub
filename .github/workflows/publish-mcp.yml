@@ -1,0 +1,39 @@
+# Lists the latest release in the official MCP registry (registry.modelcontextprotocol.io), from which other catalogs
+# take their servers. Started by hand: Actions > "Publish to the MCP registry" > Run workflow. No keys needed: the
+# registry recognises this repository by GitHub's own signature.
+name: Publish to the MCP registry
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The bundle of this version, from its release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$(node -p "require('./package.json').version")" --pattern ai-collab-hub.mcpb --dir bundle
+          node scripts/registry-entry.mjs bundle/ai-collab-hub.mcpb
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl -fsSL -o "$archive" "$base/$archive"
+          curl -fsSL -o "$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$archive"
+          tar xzf "$archive" mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish

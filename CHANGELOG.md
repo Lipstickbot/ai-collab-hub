@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.24.4 — 2026-12-23
+
+- One file for Claude Desktop: each release carries `ai-collab-hub.mcpb`. Open it with Claude, pick your project folder, done.
+- Ready for the MCP catalogs: the official registry (one button in GitHub Actions), Glama and Smithery.
+
 ## 0.24.3 — 2026-12-23
 
 **A steadier connection.**

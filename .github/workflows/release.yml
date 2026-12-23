@@ -27,7 +27,7 @@ jobs:
         with:
           node-version: 22
       - if: steps.v.outputs.new == 'true'
-        run: npm ci && npm run build && node scripts/pack-extension.mjs && node scripts/pack-gemini.mjs
+        run: npm ci && npm run build && node scripts/pack-extension.mjs && node scripts/pack-gemini.mjs && node scripts/pack-mcpb.mjs
       - name: Release notes from CHANGELOG.md
         if: steps.v.outputs.new == 'true'
         env:
@@ -40,10 +40,11 @@ jobs:
           ---
           **Install:** https://lipstickbot.github.io/ai-collab-hub/ · In Claude Code: `/plugin marketplace add Lipstickbot/ai-collab-hub`, then `/plugin install collab@ai-collab-hub`.
           **Browser extension (ChatGPT, claude.ai, Gemini):** download `ai-collab-hub-extension.zip` below, unzip it, open `chrome://extensions`, turn on Developer mode, Load unpacked, pick the folder.
+          **Claude Desktop, one file:** download `ai-collab-hub.mcpb` below, open it with Claude and pick your project folder.
           NOTES
       - name: Publish
         if: steps.v.outputs.new == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.v.outputs.tag }}
-        run: gh release create "$TAG" dist-release/ai-collab-hub-extension.zip dist-release/*.ai-collab-hub.tar.gz --title "$TAG" --notes-file notes.md --target "$GITHUB_SHA"
+        run: gh release create "$TAG" dist-release/ai-collab-hub-extension.zip dist-release/*.ai-collab-hub.tar.gz dist-release/ai-collab-hub.mcpb --title "$TAG" --notes-file notes.md --target "$GITHUB_SHA"

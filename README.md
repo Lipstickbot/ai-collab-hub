@@ -44,6 +44,8 @@
 
 ## What's new
 
+- **One file for Claude Desktop** (0.24.4): download `ai-collab-hub.mcpb` from the
+  [latest release](https://github.com/Lipstickbot/ai-collab-hub/releases/latest), open it with Claude, pick your project folder.
 - **Send changes for review** (0.24): say *"send my changes for review"*, and a teammate applies or rejects them, in
   their AI chat or on the room's page. [More](#claude-code-plugin-and-gemini-cli-extension)
 - **Notifications** (0.24): your screen shows when teammates change files, write or send changes.
