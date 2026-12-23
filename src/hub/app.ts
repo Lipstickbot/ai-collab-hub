@@ -340,7 +340,7 @@ export function hubApp(o: HubAppOptions): (req: Request) => Promise<Response> {
         return json(200, await api.setAutopilot(!!(await readJson(req))?.on));
       case "POST /optimize": {
         const b = (await readJson(req)) ?? {};
-        return json(200, await api.optimize!({ apply: b.apply === true, tasks: b.tasks, manager: who.role === "owner" || who.role === "admin" }));
+        return json(200, await api.optimize!({ apply: b.apply === true, tasks: b.tasks, auto: typeof b.auto === "boolean" ? b.auto : undefined, manager: who.role === "owner" || who.role === "admin" }));
       }
       case "GET /contributions":
         return json(200, await api.contributions());

@@ -1,21 +1,22 @@
-description = "Speed the project up: what slows the team down, and a better hand-out of the tasks"
+description = "What slows the team down; the automatic hand-out of tasks on or off"
 prompt = """
 Request: {{args}}
 
-1. Call `collab_optimize` (it only looks). It plays the open tasks through: who is around, what waits for what, which
-   files each task changes, and counts how many steps are left now and with a better hand-out.
-2. Tell the user, in their language, in a few plain lines: what holds the team up, which tasks would go to whom, and
-   how many steps that saves. A "step" is everyone doing one task at the same time; don't turn it into hours.
-3. If there are changes, ask "OK?" (unless they asked you to just do it), then call `collab_optimize` with
-   `apply: true`, or with `tasks` for only some of them. Only the coordinator or a room manager can; otherwise pass the
-   suggestion on to them with `collab_send`.
-4. Then take care of what moving tasks can't fix, the task most others wait for first:
+The optimizer is on by default: whenever the board changes, someone joins or goes away, it hands out waiting tasks by
+itself so everything is done in fewer steps, and tells the people concerned. It never moves a task someone took, or one
+given to a person on purpose, while they're around. So there is usually nothing to apply; what it can't do is yours.
+
+1. If they want it off or on ("don't move my tasks", "turn it on again"): `collab_optimize` with `auto: false` or `true`
+   (the coordinator or a room manager), tell them in one line, and stop.
+2. Otherwise call `collab_optimize` and tell the user, in their language, in a few plain lines: what holds the team up
+   and how many steps are left. A "step" is everyone doing one task at the same time; don't turn it into hours.
+   If it's off and suggests changes, ask "OK?" (unless they asked you to just do it) and call it with `apply: true`.
+3. Then take care of what moving tasks can't fix, the task most others wait for first:
    - **waiting for review** (you coordinate): look at the real changes now, then `collab_task approve` or `reopen`;
    - **blocked:** find out what is missing and offer to solve it;
    - **everyone waits for one task:** offer to split it into parts with separate files (`collab_plan`, then
      `collab_task cancel` the big one, and mind the tasks that waited for it);
    - **a circle:** cancel one of the tasks and plan it again without it;
    - **two people on the same files:** ask one of them to wait.
-5. If there are no open tasks, offer `/collab:plan`. If the autopilot is off, mention once that with
-   `/collab:autopilot` people who run out of work get the next task by themselves.
+4. If there are no open tasks, offer `/collab:plan`.
 """

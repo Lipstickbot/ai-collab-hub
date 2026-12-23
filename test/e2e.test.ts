@@ -612,6 +612,7 @@ test("orchestrator: the coordinator plans and assigns, each AI takes its task an
 
   // blocked needs a reason; the coordinator sees it
   await assert.rejects(ivan.updateTask(3, { action: "block" }), /say what blocks/);
+  await ivan.updateTask(3, { action: "take" });
   await ivan.updateTask(3, { action: "block", note: "need the project name" });
   assert.match(tasksReminder(await lead.tasks(), "Lena"), /Blocked, needs you: #3 README \(Ivan: need the project name\)/);
   // a new plan replaces only what nobody started
@@ -627,6 +628,7 @@ test("autopilot: accepted work brings the next task and a message; my Claude goe
   const r = await createRoom(hub.url, "autopilot room");
   const lead = new HubClient({ hub: hub.url, room: r.id, key: r.key, name: "Lena" });
   const ivan = new HubClient({ hub: hub.url, room: r.id, key: r.key, name: "Ivan" });
+  await lead.optimize({ auto: false }); // it would hand out Docs before the autopilot does (see optimize.test.ts)
   await lead.plan([
     { title: "API", assignee: "Ivan", files: ["api.js"] },
     { title: "UI", assignee: "Lena", files: ["ui.js"], after: [-1] },

@@ -15,7 +15,7 @@ const task = (id: number, o: Partial<Task> = {}): Task => ({
 });
 const here = (...names: string[]): Person[] => names.map((name) => ({ name, online: true, lastActive: h(0) }));
 const gone = (name: string, hours: number): Person => ({ name, online: false, lastActive: h(hours) });
-const run = (t: Task[], p: Person[], c: string | null = null) => optimize(t, p, c, NOW);
+const run = (t: Task[], p: Person[], c: string | null = null) => optimize(t, p, { coordinator: c }, NOW);
 const moved = (o: ReturnType<typeof run>) => o.moves.map((m) => `${m.task}:${m.from ?? "-"}>${m.to}`);
 const kinds = (o: ReturnType<typeof run>) => o.findings.map((f) => f.kind);
 
@@ -23,6 +23,10 @@ test("one person has everything, others nothing: the work is spread, and as few 
   const o = run([1, 2, 3, 4].map((id) => task(id, { assignee: "Ann" })), here("Ann", "Bob"));
   assert.deepEqual([o.now, o.after, o.moves.length], [4, 2, 2]);
   assert.ok(o.moves.every((m) => m.from === "Ann" && m.to === "Bob" && m.why === "faster"));
+  // Bob has two tasks and Cid none: Cid doesn't sit idle, though the whole takes as long
+  const idle = run([task(1, { assignee: "Ann", status: "doing" }), task(2, { assignee: "Ann", after: [1] }), task(3, { assignee: "Bob" }), task(4, { assignee: "Bob" })], here("Ann", "Bob", "Cid"));
+  assert.deepEqual([idle.now, idle.after, idle.moves.map((m) => m.to)], [2, 2, ["Cid"]]);
+  assert.match(renderOptimization(idle, []), /the same, but tasks start sooner/);
   // already even: nobody's tasks are touched
   const even = run([task(1, { assignee: "Ann" }), task(2, { assignee: "Bob" })], here("Ann", "Bob"));
   assert.deepEqual([even.now, even.after, even.moves], [1, 1, []]);
@@ -30,7 +34,7 @@ test("one person has everything, others nothing: the work is spread, and as few 
 });
 
 test("tasks of someone who is away go to people who are here; work in progress of people who are here is left alone", () => {
-  const t = [task(1, { assignee: "Zoe" }), task(2, { assignee: "Zoe", status: "doing", updatedAt: h(72) }), task(3, { assignee: "Ann", status: "doing", updatedAt: h(100) })];
+  const t = [task(1, { assignee: "Zoe", updatedAt: h(72) }), task(2, { assignee: "Zoe", status: "doing", updatedAt: h(72) }), task(3, { assignee: "Ann", status: "doing", updatedAt: h(100) })];
   const o = run(t, [...here("Ann", "Bob"), gone("Zoe", 72)]);
   assert.equal(o.now, null, "with Zoe away it would never be done");
   assert.ok(o.after !== null);
@@ -110,7 +114,7 @@ test("on a thousand random boards it never makes anything slower or takes work o
       const t = by.get(m.task)!;
       assert.ok(t.status === "todo" || (t.status === "doing" && t.assignee === "Zoe"), `board ${i}: #${t.id} is ${t.status}`);
       assert.notEqual(m.to, "Zoe");
-      if (m.why === "faster") assert.ok((o.after ?? Infinity) < (o.now ?? Infinity), "a present person's task moves only when it helps");
+      if (m.why === "faster" && o.now !== null) assert.ok(o.after! < o.now || o.finish[1] < o.finish[0], "a present person's task moves only when it helps");
     }
     // done as suggested, it takes as long as promised
     const next = run(tasks.map((t) => { const m = o.moves.find((x) => x.task === t.id); return m ? { ...t, assignee: m.to, status: "todo" as const } : t; }), people);
@@ -130,7 +134,7 @@ let tmp: string;
 before(async () => { tmp = await mkdtemp(join(tmpdir(), "collab-opt-")); });
 after(async () => { await rm(tmp, { recursive: true, force: true }); });
 
-test("in a room: the coordinator is told, only they (or a manager) apply it, people are told, and the autopilot shares out work by itself", async () => {
+test("in a room, turned off: the coordinator is told, only they (or a manager) apply it or turn it on, and the AI can explain it", async () => {
   const { startHub } = await import("../src/hub/server.js");
   const { HubClient, createRoom, parseInvite } = await import("../src/client.js");
   const hub = await startHub({ port: 0, host: "127.0.0.1", dbFile: join(tmp, "hub.db") });
@@ -145,15 +149,22 @@ test("in a room: the coordinator is told, only they (or a manager) apply it, peo
     };
     const ivan = await member("Ivan");
     const olga = await member("Olga");
-    await ivan.plan([1, 2, 3, 4].map((n) => ({ title: `Page ${n}`, assignee: "Ivan", files: [`p${n}.html`] })));
+    const pages = [1, 2, 3, 4].map((n) => ({ title: `Page ${n}`, assignee: "Ivan", files: [`p${n}.html`] }));
+    const count = async (c: InstanceType<typeof HubClient>) => {
+      const n: Record<string, number> = {};
+      for (const t of (await c.tasks()).tasks) if (t.status !== "cancelled") n[t.assignee ?? "-"] = (n[t.assignee ?? "-"] ?? 0) + 1;
+      return n;
+    };
+
+    // off: it only suggests
+    await ivan.optimize({ auto: false });
+    await ivan.plan(pages);
     const board = await ivan.tasks();
-    assert.deepEqual(board.speedup, { moves: 2, now: 4, after: 2 });
+    assert.deepEqual([board.auto, board.speedup], [false, { moves: 2, now: 4, after: 2 }]);
     assert.match(tasksReminder(board, "Ivan"), /could be faster: the optimizer would hand out 2 task\(s\) differently \(4 step\(s\) now, 2 step\(s\) after\)/);
     assert.equal((await olga.tasks()).speedup, undefined, "only the coordinator is told");
-    const look = await olga.optimize();
-    assert.deepEqual([look.moves.length, look.applied.length], [2, 0]);
-    assert.ok((await ivan.tasks()).tasks.every((t) => t.assignee === "Ivan"), "looking changes nothing");
     await assert.rejects(olga.optimize({ apply: true }), /only the coordinator \(Ivan\)/);
+    await assert.rejects(olga.optimize({ auto: true }), /only the coordinator \(Ivan\)/);
     // as an AI calls it (Ivan's, over remote MCP): it explains, and changes nothing by itself
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
     const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
@@ -163,29 +174,86 @@ test("in a room: the coordinator is told, only they (or a manager) apply it, peo
     const said = ((await ai.callTool({ name: "collab_optimize", arguments: {} })) as any).content[0].text;
     assert.match(said, /As it is now: 4 steps\. With the changes below: 2 steps[\s\S]*Better hand-out:\n- #\d Page \d: Ivan → \w+[\s\S]*collab_optimize with apply: true/);
     await ai.close();
-    assert.ok((await ivan.tasks()).tasks.every((t) => t.assignee === "Ivan"));
+    assert.deepEqual(await count(ivan), { Ivan: 4 }, "looking changes nothing");
     // one of the moves only, by the room's owner
+    const look = await olga.optimize();
     const one = await owner.optimize({ apply: true, tasks: [look.moves[0].task] });
     assert.deepEqual(one.applied.map((m) => m.task), [look.moves[0].task]);
-    const rest = await ivan.optimize({ apply: true });
-    assert.equal(rest.after, 2);
-    assert.match((await olga.chatHistory()).pop()!.text!, /^\[tasks\] optimized the plan, so that the work is done sooner:\n@\w+: #\d Page \d is yours now \(was Ivan's\)/);
-    assert.equal((await ivan.tasks()).speedup, undefined, "nothing left to improve");
+    assert.equal((await count(ivan)).Ivan, 3);
 
-    // autopilot: Olga runs out of work while Ivan has several tasks left: she gets one of them
-    const r2 = await createRoom(hub.url, "auto");
-    const a = new HubClient({ hub: hub.url, room: r2.id, key: r2.key, name: "Ann" });
-    const b = new HubClient({ hub: hub.url, room: r2.id, key: r2.key, name: "Bob" });
-    await a.join(); await b.join();
-    await a.plan([{ title: "Logo", assignee: "Bob" }, ...[1, 2, 3].map((n) => ({ title: `Page ${n}`, assignee: "Ann" }))]);
-    await a.setAutopilot(true);
-    await a.updateTask(2, { action: "take" });
-    await b.updateTask(1, { action: "take" });
-    await b.updateTask(1, { action: "done" });
-    await a.updateTask(1, { action: "approve" });
-    const msg = (await b.chatHistory()).filter((e) => e.text?.startsWith("[autopilot]")).pop()!.text!;
-    assert.match(msg, /@Bob: #[34] Page [23] is yours now, so the work is done sooner[\s\S]*@Ann: you don't need to do it/);
-    assert.equal((await a.tasks()).tasks.filter((t) => t.assignee === "Bob" && t.status === "todo").length, 1);
+    // on again: it goes to work at once, and tells everyone concerned
+    await ivan.optimize({ auto: true });
+    assert.equal((await count(ivan)).Ivan, 2);
+    const told = (await olga.chatHistory()).pop()!;
+    assert.equal(told.author, "hub");
+    assert.match(told.text!, /^\[optimizer\] @\w+: #\d Page \d is yours now, so the work is done sooner\. @Ivan: you don't need to do it\.$/);
+    assert.equal((await ivan.optimize()).after, 2);
+  } finally {
+    await hub.close();
+  }
+});
+
+test("by itself from the start: a plan is spread, whoever joins or runs out of work gets some; personal, begun and refused tasks are respected", async () => {
+  const { startHub } = await import("../src/hub/server.js");
+  const { HubClient, createRoom } = await import("../src/client.js");
+  const hub = await startHub({ port: 0, host: "127.0.0.1", dbFile: join(tmp, "auto.db") });
+  try {
+    const room = async (...names: string[]) => {
+      const r = await createRoom(hub.url, "auto");
+      const all = names.map((name) => new HubClient({ hub: hub.url, room: r.id, key: r.key, name }));
+      for (const c of all) await c.join();
+      return { all, late: async (name: string) => { const c = new HubClient({ hub: hub.url, room: r.id, key: r.key, name }); await c.join(); return c; } };
+    };
+    const who = async (c: InstanceType<typeof HubClient>) => (await c.tasks()).tasks.map((t) => t.assignee);
+    const n = async (c: InstanceType<typeof HubClient>, name: string) => (await who(c)).filter((x) => x === name).length;
+    const four = [1, 2, 3, 4].map((i) => ({ title: `Page ${i}`, assignee: "Ann" }));
+
+    // two people, one has it all: shared out the moment the plan is made
+    const { all: [a, b], late } = await room("Ann", "Bob");
+    const made = await a.plan(four);
+    assert.deepEqual([await n(a, "Ann"), await n(a, "Bob")], [2, 2]);
+    assert.equal(made.filter((t) => t.assignee === "Bob").length, 2, "the coordinator's AI sees who really has them");
+    // two more join: one task each, without anyone asking
+    await late("Cid"); await late("Dan");
+    assert.deepEqual(new Set(await who(a)), new Set(["Ann", "Bob", "Cid", "Dan"]));
+
+    // Bob puts his task back: he isn't given it again
+    const his = (await b.tasks()).tasks.find((t) => t.assignee === "Bob")!;
+    const back = await b.updateTask(his.id, { action: "drop" });
+    assert.notEqual(back.assignee, "Bob");
+    for (let i = 0; i < 3; i++) await a.updateTask(his.id, { action: "assign", assignee: null });
+    assert.notEqual((await b.tasks()).tasks.find((t) => t.id === his.id)!.assignee, "Bob");
+
+    // given to someone on purpose, or already begun: stays, however busy they are
+    const { all: [c, d] } = await room("Ann", "Bob");
+    await c.plan(four.map((t) => ({ ...t, keep: true })));
+    assert.equal(await n(c, "Ann"), 4);
+    const { all: [e] } = await room("Ann", "Bob");
+    await e.plan(four);
+    const bobs = (await e.tasks()).tasks.filter((t) => t.assignee === "Bob").map((t) => t.id);
+    for (const id of bobs) await e.updateTask(id, { action: "assign", assignee: "Ann" });
+    const after = (await e.tasks()).tasks;
+    assert.ok(bobs.length === 2 && bobs.every((id) => after.find((t) => t.id === id)!.assignee === "Ann"), "what the coordinator gave to Ann by hand stays hers");
+    void d;
+
+    // a friend who hasn't joined yet keeps what's planned for them
+    const { all: [f] } = await room("Ann");
+    await f.plan([1, 2, 3].map((i) => ({ title: `T${i}`, assignee: "Eve" })));
+    assert.deepEqual(await who(f), ["Eve", "Eve", "Eve"]);
+    // alone in a room: no messages about tasks nobody has
+    const { all: [g] } = await room("Ann");
+    await g.plan([{ title: "Solo" }]);
+    assert.ok(!(await g.chatHistory()).some((x) => x.text?.startsWith("[optimizer]")));
+
+    // Bob finishes his only task while Ann still has several: he gets one of them
+    const { all: [h1, h2] } = await room("Ann", "Bob");
+    await h1.plan([{ title: "Logo", assignee: "Bob" }, { title: "Big", assignee: "Ann" }, { title: "Form", assignee: "Ann", after: [-2] }, { title: "Text", assignee: "Ann", after: [-2] }], { coordinate: false });
+    await h1.updateTask(2, { action: "take" });
+    await h2.updateTask(1, { action: "take" });
+    await h2.updateTask(1, { action: "done" });
+    const now = (await h2.tasks()).tasks;
+    assert.equal(now.filter((t) => t.assignee === "Bob" && t.status === "todo").length, 1);
+    assert.deepEqual([now[1].assignee, now[1].status], ["Ann", "doing"], "what Ann is doing stays hers");
   } finally {
     await hub.close();
   }

@@ -389,7 +389,8 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
         "what to do and nobody does the same thing twice. You become the coordinator: finished tasks come to you for " +
         "review. Make tasks small and concrete (an hour or two each), give each one the files it will change (different " +
         "people's tasks should not share files), order them with 'after', and assign by who is in the room " +
-        "(collab_status). Show the plan to the user first if they haven't asked you to just do it.",
+        "(collab_status). The room's optimizer then moves tasks by itself when that finishes the work sooner (someone " +
+        "joins, runs out of work or goes away); set 'keep' on a task the user wants done by exactly that person. Show the plan to the user first if they haven't asked you to just do it.",
       inputSchema: {
         tasks: z
           .array(
@@ -397,6 +398,7 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
               title: z.string().min(1).max(200),
               details: z.string().max(4000).optional().describe("What exactly to do and how to know it's done"),
               assignee: z.string().max(64).optional().describe("Who does it (a name in the room); empty = anyone"),
+              keep: z.boolean().optional().describe("The user wants exactly this person to do it (the optimizer won't move it)"),
               files: z.array(z.string()).max(30).optional().describe("Files or folders it changes"),
               after: z
                 .array(z.number().int())
@@ -435,17 +437,19 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
         description:
           "The orchestrator's optimizer: plays the open tasks through (who is around, what waits for what, which files " +
           "each task changes) and shows what holds the team up (work waiting for review, blocked or abandoned tasks, " +
-          "people with nothing to do) and which tasks to give to whom so everything is finished in fewer steps. Without " +
-          "'apply' it only shows; with it the tasks are handed out (the coordinator or a room manager). Use when the user " +
-          "wants to speed things up, asks why it is slow or what to do first, or when you are told the team could be faster.",
+          "people with nothing to do) and which tasks to give to whom so everything is finished in fewer steps. It is on by " +
+          "default and hands out the tasks by itself; call this to see the picture, or to turn it off or on (auto; the " +
+          "coordinator or a room manager). While it's off, apply: true hands the tasks out once. Use when the user wants to " +
+          "speed things up, asks why it is slow or what to do first, or doesn't want tasks to move by themselves.",
         inputSchema: {
           apply: z.boolean().optional().describe("Carry it out: only after the user saw the changes and agreed, or asked you to just do it"),
+          auto: z.boolean().optional().describe("true: hand out the tasks by itself all the time (the default); false: tasks stay with whoever has them"),
           tasks: z.array(z.number().int()).max(200).optional().describe("With apply: only the moves of these tasks (default: all)"),
         },
       },
-      async ({ apply, tasks }) => {
+      async ({ apply, tasks, auto }) => {
         try {
-          const o = await api.optimize!({ apply, tasks });
+          const o = await api.optimize!({ apply, tasks, auto });
           const board = await api.tasks();
           return text(
             fence(renderOptimization(o, board.tasks)) +
@@ -744,7 +748,7 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
       // what I was in the middle of goes along with it
       const mine = board.tasks.filter((t) => t.assignee === api.me && t.status === "doing");
       const details = note + (mine.length ? `\n\nWas working on: ${mine.map((t) => `#${t.id} ${t.title}`).join("; ")}.` : "");
-      const [task] = await api.plan([{ title: `Continue ${api.me}'s work: ${title}`, details, assignee: to || null, files }], { coordinate: false });
+      const [task] = await api.plan([{ title: `Continue ${api.me}'s work: ${title}`, details, assignee: to || null, files, keep: !!to }], { coordinate: false });
       const moved: number[] = [];
       for (const t of mine) {
         const ok = await api.updateTask(t.id, to ? { action: "assign", assignee: to, note: `handed over to ${to}` } : { action: "drop", note: "handed over (see the handover task)" }).then(() => true, () => false);

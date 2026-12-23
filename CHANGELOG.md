@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.26.0 — 2026-12-23
+
+- The optimizer now works by itself, from the first task on: when a plan is made, someone joins, finishes, gets stuck, puts a task back or goes away, it hands out the waiting tasks so that everything is done in fewer steps, and tells the people concerned in the chat. Nothing to press.
+- It leaves alone: tasks someone took, tasks given to a person on purpose (`/collab:tasks assign`, handoffs, "only Ann should do this"), and what's planned for a friend who hasn't joined yet (for two days). Whoever puts a task back doesn't get it again.
+- *"Don't move tasks by yourself"* turns it off for the room (the coordinator, the owner or an admin), also on the room page's Tasks tab, where **What slows us down** shows reviews, stuck tasks and people with nothing to do.
+- A task that can't be finished no longer keeps the optimizer from speeding up the rest.
+
 ## 0.25.0 — 2026-12-23
 
 - The orchestrator's optimizer: say *"speed the project up"* (`/collab:optimize`), or press **Speed up** on the room page's Tasks tab. It plays the open tasks through (who is around, what waits for what, which files each task changes), says what holds the team up (reviews, blocked or abandoned tasks, people with nothing to do, one task everyone waits for) and shows a better hand-out. Nothing changes until the coordinator or a room manager agrees.

@@ -28,7 +28,7 @@ const line = (b: TaskBoard, t: Task, me: string) => {
 /** The whole board, open tasks first; done tasks listed briefly. */
 export function renderBoard(b: TaskBoard, me: string): string {
   if (!b.tasks.length) return "The room has no tasks yet. Make a plan with collab_plan (it splits the goal into tasks and assigns them).";
-  const out = [`Task board${b.coordinator ? ` (coordinator: ${b.coordinator === me ? "you" : b.coordinator})` : ""}${b.autopilot ? ", autopilot on" : ""}:`];
+  const out = [`Task board${b.coordinator ? ` (coordinator: ${b.coordinator === me ? "you" : b.coordinator})` : ""}${b.autopilot ? ", autopilot on" : ""}${b.auto ? ", optimizer on" : ""}:`];
   for (const s of ["doing", "review", "blocked", "todo"]) {
     const ts = b.tasks.filter((t) => t.status === s);
     if (ts.length) out.push("", `${LABEL[s]}:`, ...ts.map((t) => "  " + line(b, t, me)));
@@ -90,7 +90,7 @@ export function tasksReminder(b: TaskBoard, me: string): string {
     if (blocked.length) out.push(`Blocked, needs you: ${blocked.map((t) => `#${t.id} ${t.title} (${t.assignee}: ${t.note.slice(0, 120)})`).join("; ")}.`);
     if (b.speedup) {
       const n = (x: number | null) => (x === null ? "can't be finished" : `${x} step(s)`);
-      out.push(`The team could be faster: the optimizer would hand out ${b.speedup.moves} task(s) differently (${n(b.speedup.now)} now, ${n(b.speedup.after)} after). Offer it to the user when it fits: collab_optimize.`);
+      out.push(`The team could be faster: the optimizer would hand out ${b.speedup.moves} task(s) differently (${b.speedup.now === b.speedup.after ? "tasks would start sooner" : `${n(b.speedup.now)} now, ${n(b.speedup.after)} after`}). Offer it to the user when it fits: collab_optimize.`);
     }
     const unassigned = open.filter((t) => t.status === "todo" && !t.assignee);
     if (unassigned.length >= 3 && !b.speedup) out.push(`${unassigned.length} tasks have nobody yet: assign them (collab_task assign) if people are free.`);

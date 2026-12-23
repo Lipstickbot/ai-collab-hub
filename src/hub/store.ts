@@ -385,7 +385,7 @@ export class Store {
              SUM(type = 'file_put') AS edits,
              COUNT(DISTINCT CASE WHEN type = 'file_put' THEN path END) AS files,
              SUM(type = 'chat_user') AS turns,
-             SUM(type = 'message' AND text NOT LIKE '[tasks]%' AND text NOT LIKE '[autopilot]%') AS msgs,
+             SUM(type = 'message' AND text NOT LIKE '[tasks]%' AND text NOT LIKE '[autopilot]%' AND text NOT LIKE '[optimizer]%') AS msgs,
              MAX(ts) AS last
            FROM events WHERE room = ? AND author <> 'hub' GROUP BY author`,
         )

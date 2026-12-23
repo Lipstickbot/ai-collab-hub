@@ -5,7 +5,7 @@ import { unifiedDiff, diffStats } from "../diff.js";
 import { merge3 } from "../merge.js";
 import { findSecretsInFile, redactSecrets } from "../redact.js";
 import { MAX_MEMORY_BYTES, MEMORY_PATH, MEMORY_TEMPLATE, applyMemoryUpdate, memoryIsEmpty } from "../memory.js";
-import { optimize, type Person } from "../optimize.js";
+import { AWAY_MS, optimize, type Person } from "../optimize.js";
 import { nextFor } from "../tasks.js";
 import { Store, type HubEvent } from "./store.js";
 
@@ -13,6 +13,8 @@ const NEW_READER_BACKLOG = 50;
 
 export class RoomService {
   private bus = new EventEmitter();
+  /** When the optimizer last went over each room's board. */
+  readonly optimized = new Map<string, number>();
 
   constructor(public store: Store) {
     this.bus.setMaxListeners(0);
@@ -160,7 +162,9 @@ class LocalRoomApi implements RoomApi {
   }
 
   async join(): Promise<HubEvent> {
-    return this.event({ type: "join", text: null, path: null, version: null });
+    const e = this.event({ type: "join", text: null, path: null, version: null });
+    this.autoOptimize();
+    return e;
   }
 
   async listFiles(opts: { includeDeleted?: boolean; binary?: boolean } = {}) {
@@ -432,15 +436,67 @@ class LocalRoomApi implements RoomApi {
   // ---- task board ----------------------------------------------------------
 
   async tasks(): Promise<TaskBoard> {
+    this.autoOptimize(5 * 60_000); // people come and go without anything happening on the board
     const coordinator = this.store.setting(this.room, "coordinator");
     const tasks = this.store.tasks(this.room);
-    const board: TaskBoard = { coordinator, autopilot: this.store.setting(this.room, "autopilot") === "1", tasks };
-    if (coordinator === this.me && tasks.some((t) => t.status === "todo" || t.status === "doing")) {
+    const auto = this.auto();
+    const board: TaskBoard = { coordinator, autopilot: this.store.setting(this.room, "autopilot") === "1", auto, tasks };
+    if (!auto && coordinator === this.me && tasks.some((t) => t.status === "todo" || t.status === "doing")) {
       // only what really helps: people pick up tasks that nobody has by themselves
-      const o = optimize(tasks, this.people(), coordinator);
+      const o = this.plan0(tasks);
       if (o.moves.some((m) => m.why !== "free")) board.speedup = { moves: o.moves.length, now: o.now, after: o.after };
     }
     return board;
+  }
+
+  /** The optimizer hands out the tasks by itself, unless the room turned that off. */
+  private auto() {
+    return this.store.setting(this.room, "optimizer") !== "off";
+  }
+
+  private rules(): { keep: number[]; refused: Record<string, string[]> } {
+    try {
+      return { keep: [], refused: {}, ...JSON.parse(this.store.setting(this.room, "task_rules") ?? "{}") };
+    } catch {
+      return { keep: [], refused: {} };
+    }
+  }
+
+  /** `keep`: the task stays with its person (or no longer does). `refusedBy`: they put it back. */
+  private rule(id: number, o: { keep?: boolean; refusedBy?: string }) {
+    const r = this.rules();
+    if (o.keep !== undefined) r.keep = [...r.keep.filter((x) => x !== id), ...(o.keep ? [id] : [])];
+    if (o.refusedBy) r.refused[id] = [...new Set([...(r.refused[id] ?? []), o.refusedBy])];
+    this.store.setSetting(this.room, "task_rules", JSON.stringify(r));
+  }
+
+  private plan0(tasks: Task[]): Optimization {
+    return optimize(tasks, this.people(), { coordinator: this.store.setting(this.room, "coordinator"), ...this.rules() });
+  }
+
+  /**
+   * The orchestrator at work: whenever the board changes, someone joins, or (at most every `every` ms) someone looks at
+   * the board, hand out what gets everything done sooner, and tell the people it concerns. Never fails its caller.
+   */
+  private autoOptimize(every = 0) {
+    try {
+      if (!this.auto() || (every && Date.now() - (this.svc.optimized.get(this.room) ?? 0) < every)) return;
+      this.svc.optimized.set(this.room, Date.now());
+      const tasks = this.store.tasks(this.room);
+      if (!tasks.some((t) => t.status === "todo" || t.status === "doing")) return;
+      // someone alone doesn't need telling that a task nobody has is theirs
+      const several = this.people().filter((p) => p.online || Date.now() - Date.parse(p.lastActive!) < AWAY_MS).length > 1;
+      const done = this.move(this.plan0(tasks).moves.filter((m) => several || m.why !== "free"));
+      if (!done.length) return;
+      const lines = done.map((m) => {
+        const was = m.from && m.from !== m.to ? (m.why === "away" ? ` (${m.from} is away)` : `, so the work is done sooner. @${m.from}: you don't need to do it`) : "";
+        return `@${m.to}: #${m.task} ${m.title} is yours now${was}.`;
+      });
+      const ev = this.store.addEvent({ type: "message", room: this.room, author: "hub", client: "autopilot", text: clip(`[optimizer] ${lines.join("\n")}`, 3000), path: null, version: null });
+      this.svc.emit(ev);
+    } catch (e) {
+      console.error(`optimizer: ${(e as Error)?.message ?? e}`);
+    }
   }
 
   /** Who the optimizer can count on: everyone with access who has ever done something here, and who is connected now. */
@@ -451,19 +507,25 @@ class LocalRoomApi implements RoomApi {
   }
 
   /** `manager`: an owner or admin of the room may apply it too, like the coordinator. */
-  async optimize(opts: { apply?: boolean; tasks?: number[]; manager?: boolean } = {}): Promise<Optimization> {
+  async optimize(opts: { apply?: boolean; tasks?: number[]; auto?: boolean; manager?: boolean } = {}): Promise<Optimization> {
     const coordinator = this.store.setting(this.room, "coordinator");
-    const o = optimize(this.store.tasks(this.room), this.people(), coordinator);
-    if (!opts.apply) return o;
+    const look = () => ({ ...this.plan0(this.store.tasks(this.room)), auto: this.auto() });
+    if (!opts.apply && opts.auto === undefined) return look();
     if (coordinator && coordinator !== this.me && !opts.manager) throw new HubError(403, `only the coordinator (${coordinator}) hands out the tasks; ask them to run the optimizer`);
+    if (opts.auto !== undefined && opts.auto !== this.auto()) {
+      this.store.setSetting(this.room, "optimizer", opts.auto ? null : "off");
+      this.event({ type: "message", text: `[tasks] turned the optimizer ${opts.auto ? "on: it hands out the tasks so that the work is done sooner" : "off: tasks stay with whoever has them"}`, path: null, version: null });
+      if (opts.auto) this.autoOptimize();
+    }
+    if (!opts.apply) return look();
+    const o = look();
     const only = Array.isArray(opts.tasks) ? new Set(opts.tasks.map(Number)) : null;
     const done = this.move(o.moves.filter((m) => !only || only.has(m.task)));
     if (done.length) {
       const lines = done.map((m) => `@${m.to}: #${m.task} ${m.title} is yours now${m.from && m.from !== m.to ? ` (was ${m.from}'s)` : ""}`);
       this.event({ type: "message", text: clip(`[tasks] optimized the plan, so that the work is done sooner:\n${lines.join("\n")}`, 3000), path: null, version: null });
     }
-    const left = optimize(this.store.tasks(this.room), this.people(), coordinator);
-    return { ...left, applied: done };
+    return { ...look(), applied: done };
   }
 
   /** Give the tasks to their new people; a task that changed in the meantime is left alone. Returns what was done. */
@@ -522,7 +584,7 @@ class LocalRoomApi implements RoomApi {
 
   /**
    * The room's autopilot, after a task was accepted: its person gets their next task (theirs if they have one ready,
-   * else a free one, else one from somebody who has more than enough), people whose tasks waited for it are told they can start, and when nothing is left the
+   * else a free one), people whose tasks waited for it are told they can start, and when nothing is left the
    * coordinator is told to check the result and plan what's next. Posted as one message that mentions each person.
    */
   private async autopilot(t: Task) {
@@ -542,14 +604,6 @@ class LocalRoomApi implements RoomApi {
         const free = next;
         if (this.store.saveTask(this.room, { ...free, assignee: who }, { status: free.status, assignee: null })) {
           lines.push(`@${who}: #${free.id} ${free.title} is yours now (collab_task take ${free.id}).`);
-          told.add(who);
-        }
-      } else if (!next) {
-        // nothing left for them: a waiting task of someone who has other work, if that gets everything done sooner
-        const o = optimize(all, this.people(), this.store.setting(this.room, "coordinator"));
-        const byNow = o.moves.find((m) => m.to === who && m.why !== "free" && ready(byId.get(m.task)!));
-        for (const m of byNow ? this.move([byNow]) : []) {
-          lines.push(`@${who}: #${m.task} ${m.title} is yours now, so the work is done sooner (collab_task take ${m.task}). @${m.from}: you don't need to do it.`);
           told.add(who);
         }
       }
@@ -581,7 +635,7 @@ class LocalRoomApi implements RoomApi {
       const assignee = t?.assignee ? String(t.assignee).trim().slice(0, 64) || null : null;
       const after = (Array.isArray(t?.after) ? t.after : []).map(Number).filter((n: number) => Number.isInteger(n) && n !== 0);
       for (const n of after) if (n < 0 && -n > i) throw new HubError(400, `task ${i + 1}: "after" ${n} must point to an earlier task of this plan`);
-      return { title: redactSecrets(title), details: redactSecrets(details), files, assignee, after };
+      return { title: redactSecrets(title), details: redactSecrets(details), files, assignee, after, keep: !!assignee && t?.keep === true };
     });
     const made = this.store.transaction(() => {
       if (opts.replace) {
@@ -595,6 +649,7 @@ class LocalRoomApi implements RoomApi {
         const after = t.after.map((n) => (n < 0 ? ids[-n - 1] : n));
         const task = this.store.addTask(this.room, { ...t, after, status: "todo", createdBy: this.me, note: "" });
         ids.push(task.id);
+        if (t.keep) this.rule(task.id, { keep: true });
         out.push(task);
       }
       if (opts.coordinate !== false) this.store.setSetting(this.room, "coordinator", this.me);
@@ -607,7 +662,8 @@ class LocalRoomApi implements RoomApi {
       path: null,
       version: null,
     });
-    return made;
+    this.autoOptimize();
+    return made.map((t) => this.store.task(this.room, t.id)!);
   }
 
   async updateTask(id: number, change: TaskChange): Promise<Task> {
@@ -678,8 +734,13 @@ class LocalRoomApi implements RoomApi {
     const saved = this.store.saveTask(this.room, next, { status: t.status, assignee: t.assignee });
     if (!saved) throw new HubError(409, `task #${t.id} changed just now; look at it again (collab_tasks)`);
     this.event({ type: "message", text: clip(`[tasks] ${says}${note ? `: ${note}` : ""}`, 1500), path: null, version: null });
+    // whoever was given it on purpose, or began it, keeps it; whoever puts it back doesn't get it again
+    if (change.action === "take") this.rule(t.id, { keep: true });
+    if (change.action === "assign") this.rule(t.id, { keep: !!saved.assignee });
+    if (change.action === "drop") this.rule(t.id, { keep: false, refusedBy: t.assignee ?? this.me });
     if (saved.status === "done" && t.status !== "done") await this.autopilot(saved).catch(() => {});
-    return saved;
+    if (change.action !== "note") this.autoOptimize();
+    return this.store.task(this.room, t.id)!;
   }
 }
 

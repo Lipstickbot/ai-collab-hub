@@ -52,6 +52,8 @@ export interface NewTask {
   files?: string[];
   /** Earlier tasks this one waits for: ids, or 1-based positions in the same plan as negative numbers (-1 = first). */
   after?: number[];
+  /** The assignee was chosen on purpose: the optimizer doesn't give it to someone else while they're around. */
+  keep?: boolean;
 }
 
 /** take: assign to me and start; done: finished (goes to review if someone else coordinates); approve: coordinator accepts. */
@@ -69,7 +71,9 @@ export interface TaskBoard {
   /** The room's autopilot: when a task is accepted, its person gets the next free task and a message, and people whose tasks were waiting for it are told they can start. */
   autopilot: boolean;
   tasks: Task[];
-  /** For the coordinator: the optimizer found a better hand-out (tasks to move, steps left now and after; null: never done). */
+  /** The optimizer hands out the tasks by itself (default). */
+  auto?: boolean;
+  /** For the coordinator while it doesn't: the optimizer found a better hand-out (tasks to move, steps left now and after; null: never done). */
   speedup?: { moves: number; now: number | null; after: number | null };
 }
 
@@ -99,11 +103,15 @@ export interface Optimization {
   open: number;
   now: number | null;
   after: number | null;
+  /** The steps at which the tasks get done, added up, now and after: less means tasks are done earlier. */
+  finish: [number, number];
   findings: OptimizeFinding[];
   /** The better hand-out. */
   moves: OptimizeMove[];
   /** Tasks to do (or review) first, with how many others wait for each. */
   first: { task: number; unlocks: number }[];
+  /** The optimizer works by itself in this room. */
+  auto?: boolean;
   /** Moves carried out now (with `apply`). */
   applied: OptimizeMove[];
 }
@@ -325,9 +333,10 @@ export interface RoomApi {
   setAutopilot(on: boolean): Promise<TaskBoard>;
   /**
    * Find what slows the team down and a better hand-out of the tasks. `apply`: carry it out (the coordinator, a room
-   * manager, or anyone while nobody coordinates); `tasks`: only the moves of these tasks. (`manager` is set by the hub itself.)
+   * manager, or anyone while nobody coordinates); `tasks`: only the moves of these tasks; `auto`: whether the room
+   * does it by itself all the time (on unless turned off). (`manager` is set by the hub itself.)
    */
-  optimize?(opts?: { apply?: boolean; tasks?: number[]; manager?: boolean }): Promise<Optimization>;
+  optimize?(opts?: { apply?: boolean; tasks?: number[]; auto?: boolean; manager?: boolean }): Promise<Optimization>;
   /** Who did how much: tasks, file changes, conversation. */
   contributions(): Promise<Contribution[]>;
 }

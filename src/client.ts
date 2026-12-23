@@ -301,7 +301,7 @@ export class HubClient implements RoomApi {
     return this.req("POST", "/autopilot", {}, { on });
   }
 
-  async optimize(opts: { apply?: boolean; tasks?: number[] } = {}): Promise<Optimization> {
+  async optimize(opts: { apply?: boolean; tasks?: number[]; auto?: boolean } = {}): Promise<Optimization> {
     try {
       return await this.req("POST", "/optimize", {}, opts);
     } catch (e) {

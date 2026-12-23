@@ -13,7 +13,8 @@ You are about to coordinate the team's AIs. Work like a good lead:
      collide (shared groundwork, like a common data format, goes first as its own task);
    - order them with `after` (e.g. the page after the data it shows);
    - assign them to the people in the room (`collab_status`), the user included, balancing the work; leave a task
-     unassigned only if anyone can do it.
+     unassigned only if anyone can do it. The room's optimizer moves tasks later by itself when that finishes the work
+     sooner; set `keep: true` on those the user wants done by exactly that person.
 3. Show the plan to the user as a short table (task, who, depends on) and ask "OK?", unless they asked you to just
    do it. Adjust if they want.
 4. Call `collab_plan` with it (`replace: true` if it supersedes the old open tasks). Then record the plan in the
