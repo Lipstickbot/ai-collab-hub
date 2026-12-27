@@ -14,21 +14,21 @@
 </style></head>
 <body>
   <h1><img src="icons/32.png" width="22" height="22" alt="">collab hub</h1>
-  <p class="muted">Shares the ChatGPT, Claude or Gemini chats you choose with your room, so teammates and their AIs can continue where you stopped. Click the badge on a chat page to share that chat; click <b>⤵ Team</b> to put what your teammates did into your message.</p>
+  <p class="muted">Shares the ChatGPT, Claude or Gemini chats you choose with your room, so teammates and their AIs can continue where you stopped. Click the badge on a chat page to share that chat; click ⤵ Team to put what your teammates did into your message.</p>
   <label for="invite">Room invite link</label>
   <input id="invite" placeholder="https://hub.example.com/join/…#…">
-  <label for="name">Your name <span class="muted">(not needed with a personal invite)</span></label>
+  <label for="name"><span>Your name</span> <span class="muted">(not needed with a personal invite)</span></label>
   <input id="name" placeholder="Alice">
   <div class="consent" id="consentBox">
     <b>What this extension sends, and where</b>
     <ul>
       <li>Only the chats you choose, by clicking the badge on that chat: your messages and the AI's answers.</li>
       <li>They go only to the room server in your invite link, never to us or anyone else. Your teammates in that room can read them.</li>
-      <li>Messages with <b>#private</b> and anything that looks like a key or password are left out or masked.</li>
+      <li>Messages with #private and anything that looks like a key or password are left out or masked.</li>
       <li>It reads nothing else: no other sites, no other chats, no browsing history. Stop sharing a chat by clicking its badge again.</li>
     </ul>
-    <label><input type="checkbox" id="consent"> I understand and agree.</label>
-    <div class="muted">Details: <a href="https://github.com/Lipstickbot/ai-collab-hub/blob/main/PRIVACY.md" target="_blank">privacy policy</a></div>
+    <label><input type="checkbox" id="consent"> <span>I understand and agree.</span></label>
+    <div class="muted"><span>Details:</span> <a href="https://github.com/Lipstickbot/ai-collab-hub/blob/main/PRIVACY.md" target="_blank">privacy policy</a></div>
   </div>
   <button id="save">Save</button>
   <div id="status"></div>

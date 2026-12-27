@@ -6,6 +6,24 @@
 //    message box, so this AI knows what the others did. The person reviews it and presses send themselves.
 // How to find messages on each site is data (sites.json), which the hub can update; see background.js.
 (() => {
+  // what the person sees, in Russian for Russian browsers
+  const RU = {
+    "Put what your teammates did (and the project memory) into your message, so this AI knows it": "Вставить в ваше сообщение, что сделала команда (и память проекта), чтобы этот ИИ был в курсе",
+    "Collab: not shared · click to share this chat": "Collab: чат не общий · нажмите, чтобы поделиться",
+    "Collab: sharing this chat ✓": "Collab: чат общий ✓",
+    "Collab: set up the room in the extension": "Collab: укажите комнату в расширении",
+    "Collab: can't reach the room, retrying…": "Collab: комната не отвечает, пробую снова…",
+    "Collab: can't read this page (the site changed?) · update the hub or extension": "Collab: не могу прочитать страницу (сайт изменился?) · обновите сервер или расширение",
+    "Open the ai-collab-hub extension (toolbar icon) and paste your room's invite link first.": "Сначала откройте расширение ai-collab-hub (значок на панели браузера) и вставьте ссылку на комнату.",
+    "Stop sharing this chat with the room? (Already shared messages stay; use `collab-hub chat delete` to remove them.)": "Перестать делиться этим чатом? (То, чем уже поделились, останется в комнате; удалить можно командой `collab-hub chat delete`.)",
+    "Share this whole chat with your room, and keep sharing new messages?\n\nSecrets are masked automatically; exchanges marked #private are skipped.": "Поделиться всем этим чатом с комнатой, и новыми сообщениями тоже?\n\nПароли и ключи скрываются сами; сообщения с #private не отправляются.",
+    "Nothing new from your team since you last added it to this chat.": "С прошлого раза у команды ничего нового.",
+    "Couldn't find the message box on this page. The team's news was copied: paste it into your message.": "Не нашёл поле для сообщения на этой странице. Новости команды скопированы: вставьте их в сообщение сами.",
+    "Couldn't get the room's news:": "Не удалось получить новости комнаты:",
+    "⤵ Team": "⤵ Команда",
+    "new": "нов.",
+  };
+  const tr = (s) => (/^ru(-|$)/i.test(navigator.language || "") && RU[s]) || s;
   const POLL_MS = 2000;
   const STABLE_POLLS = 2; // an answer counts as finished once its text stops changing for this many polls
   const PENDING_EVERY_MS = 15000; // how often to check the room for news
@@ -85,16 +103,16 @@
   const badge = pill("collab-hub-badge");
   const news = pill("collab-hub-catchup");
   Object.assign(news.style, { background: "#2457c5", color: "#fff", display: "none" });
-  news.title = "Put what your teammates did (and the project memory) into your message, so this AI knows it";
+  news.title = tr("Put what your teammates did (and the project memory) into your message, so this AI knows it");
   box.append(news, badge);
 
   const setBadge = (state) => {
     const s = {
-      off: ["Collab: not shared · click to share this chat", "#444"],
-      on: ["Collab: sharing this chat ✓", "#16794a"],
-      unconfigured: ["Collab: set up the room in the extension", "#8a5a00"],
-      error: ["Collab: can't reach the room, retrying…", "#a32020"],
-      blind: ["Collab: can't read this page (the site changed?) · update the hub or extension", "#a32020"],
+      off: [tr("Collab: not shared · click to share this chat"), "#444"],
+      on: [tr("Collab: sharing this chat ✓"), "#16794a"],
+      unconfigured: [tr("Collab: set up the room in the extension"), "#8a5a00"],
+      error: [tr("Collab: can't reach the room, retrying…"), "#a32020"],
+      blind: [tr("Collab: can't read this page (the site changed?) · update the hub or extension"), "#a32020"],
     }[state];
     badge.textContent = s[0];
     badge.style.background = s[1];
@@ -103,7 +121,7 @@
   };
   const setNews = (count) => {
     news.dataset.count = String(count);
-    news.textContent = count ? `⤵ Team: ${count} new` : "⤵ Team";
+    news.textContent = count ? `${tr("⤵ Team")}: ${count} ${tr("new")}` : tr("⤵ Team");
     news.style.display = configured ? "block" : "none";
   };
 
@@ -123,12 +141,12 @@
   }
 
   badge.addEventListener("click", async () => {
-    if (!configured) return alert("Open the ai-collab-hub extension (toolbar icon) and paste your room's invite link first.");
+    if (!configured) return alert(tr("Open the ai-collab-hub extension (toolbar icon) and paste your room's invite link first."));
     if (linked) {
-      if (!confirm("Stop sharing this chat with the room? (Already shared messages stay; use `collab-hub chat delete` to remove them.)")) return;
+      if (!confirm(tr("Stop sharing this chat with the room? (Already shared messages stay; use `collab-hub chat delete` to remove them.)"))) return;
       await chrome.runtime.sendMessage({ type: "unlink", convKey: convKey() });
     } else {
-      if (!confirm("Share this whole chat with your room, and keep sharing new messages?\n\nSecrets are masked automatically; exchanges marked #private are skipped.")) return;
+      if (!confirm(tr("Share this whole chat with your room, and keep sharing new messages?\n\nSecrets are masked automatically; exchanges marked #private are skipped."))) return;
       await chrome.runtime.sendMessage({ type: "link", convKey: convKey(), title: document.title, service: SITE.service });
     }
     await loadState();
@@ -137,12 +155,12 @@
 
   news.addEventListener("click", async () => {
     const r = await chrome.runtime.sendMessage({ type: "catchup", convKey: convKey() });
-    if (!r?.ok) return alert(`Couldn't get the room's news: ${r?.error ?? "unknown error"}`);
+    if (!r?.ok) return alert(tr("Couldn't get the room's news:") + " " + (r?.error ?? "unknown error"));
     setNews(0);
-    if (!r.text) return alert("Nothing new from your team since you last added it to this chat.");
+    if (!r.text) return alert(tr("Nothing new from your team since you last added it to this chat."));
     if (!insertIntoComposer(r.text + "\n\n")) {
       await navigator.clipboard?.writeText(r.text).catch(() => {});
-      alert("Couldn't find the message box on this page. The team's news was copied: paste it into your message.");
+      alert(tr("Couldn't find the message box on this page. The team's news was copied: paste it into your message."));
     }
   });
 

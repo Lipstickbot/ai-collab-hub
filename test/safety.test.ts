@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -15,6 +15,7 @@ import { RoomService } from "../src/hub/service.js";
 import { HubClient, createRoom } from "../src/client.js";
 import { HubError } from "../src/api.js";
 import { FolderSync } from "../src/sync.js";
+import { joinPage } from "../src/hub/page.js";
 import { zipFiles } from "../src/zip.js";
 import { hostingError, untilMidnightUtc } from "../src/hub/guard.js";
 
@@ -362,4 +363,20 @@ test("the Cloudflare server: no password no rooms, retries what is safe to retry
   assert.deepEqual(await (await ask("/api/server")).json().then((j: any) => [j.needsPassword, j.canCreate]), [true, false]);
   assert.equal((await status()).status, 200);
   assert.equal(hostingError(new Error("some bug")), null);
+});
+
+test("everything the page and the extension say has a Russian text", () => {
+  const page = joinPage("r_test", "http://localhost", "n");
+  const script = page.split(/<script[^>]*>/).pop()!;
+  const popup = readFileSync(new URL("../extension/popup.js", import.meta.url), "utf8");
+  const content = readFileSync(new URL("../extension/content.js", import.meta.url), "utf8");
+  for (const [name, code] of [["page", script], ["popup", popup], ["badge", content]] as const) {
+    const at = code.indexOf("const RU = {") + "const RU = ".length;
+    const end = name === "page" ? code.indexOf("\n", at) : code.indexOf("\n" + (name === "badge" ? "  " : "") + "};", at) + (name === "badge" ? 4 : 2);
+    const RU = new Function("return " + code.slice(at, end).replace(/;\s*$/, ""))() as Record<string, string>;
+    const said = [...code.matchAll(/\b(?:tr|say)\(\s*("(?:[^"\\]|\\.)*")/g)].map((m) => new Function("return " + m[1])() as string);
+    assert.ok(said.length > 3, name);
+    assert.deepEqual([...new Set(said.filter((t) => !RU[t]))], [], name);
+    for (const [en, ru] of Object.entries(RU)) assert.deepEqual((ru.match(/\{\d\}/g) ?? []).sort(), (en.match(/\{\d\}/g) ?? []).sort(), en);
+  }
 });

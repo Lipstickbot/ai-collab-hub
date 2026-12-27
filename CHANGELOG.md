@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.0 — 2026-12-27
+
+- The room's page is now fully in Russian for Russian browsers: conversations, team, links, files and all messages. So is
+  the browser extension: its window, the badge on the chat page and its questions.
+- Times on the page are the reader's own, not UTC.
+- Checks on GitHub use an Intel Mac: the Apple-chip ones often never started, which marked good versions as failed.
+
 ## 0.28.0 — 2026-12-23
 
 **A steadier Cloudflare server.**
