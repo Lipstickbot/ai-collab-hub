@@ -282,3 +282,26 @@ test("the room page works in a real browser: feed, memory, connect instructions,
     await page.close();
   }
 });
+
+test("on a phone every tab of the room page fits the screen, and a newcomer sees how to connect", { skip: !playwright && "playwright not installed" }, async () => {
+  const page = await ctx.newPage();
+  try {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto(makeInvite(hub.url, room.id, room.key));
+    await page.waitForSelector(".ev", { timeout: 10_000 });
+    for (const tab of await page.locator("nav button").all()) {
+      const box = await tab.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= 360, `${await tab.textContent()} is off the screen`);
+      await tab.click({ timeout: 3000 });
+      assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 360, `${await tab.textContent()} is wider than the screen`);
+    }
+    await page.click('#start [data-go="aichat"]');
+    assert.ok(await page.locator("#aichat").isVisible());
+    await page.click("#startHide");
+    await page.reload();
+    await page.waitForSelector(".ev");
+    assert.equal(await page.locator("#start").isVisible(), false, "closed for good");
+  } finally {
+    await page.close();
+  }
+});

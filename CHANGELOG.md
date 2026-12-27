@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.30.0 — 2026-12-27
+
+**Easy on a phone.**
+- The room's page fits a phone: all nine tabs are in sight. They used to run off the screen, and some couldn't be pressed.
+- Someone who opens the room's link sees right away how to connect their AI, on a computer or on a phone.
+- The activity reads better: today's news shows only the time, a new file says "added", and Russian readers no longer see
+  bits of English in it.
+- The site on a phone has a button that sends the link to your computer, and the commands aren't hidden under "copy".
+
 ## 0.29.1 — 2026-12-27
 
 - The plugin and the Cloudflare server carry the license texts of the open-source libraries inside them.

@@ -62,11 +62,19 @@
   ol { padding-left: 22px; } li { margin: 6px 0; }
   pre { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; overflow-x: auto; margin: 6px 0; position: relative; }
   code { font: 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-  .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; }
+  .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); cursor: pointer; }
   details { border-bottom: 1px solid var(--line); padding: 12px 0; } summary { cursor: pointer; font-weight: 600; }
   details p { color: var(--muted); margin: 8px 0 0; }
   footer { color: var(--muted); font-size: 14px; padding: 36px 0 50px; text-align: center; }
   .lang { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+  .brand { white-space: nowrap; }
+  #toPc { display: none; font: inherit; font-weight: 600; background: none; color: inherit; cursor: pointer; }
+  /* phones: installing happens on a computer, so the page helps to get there; commands wrap instead of hiding under "copy" */
+  @media (max-width: 700px) {
+    header { flex-direction: column; gap: 12px; } .lang { justify-content: center; } .hero { padding-top: 24px; }
+    .cta { flex-direction: column; } .btn { text-align: center; } #toPc { display: block; }
+    pre { padding-right: 62px; white-space: pre-wrap; word-break: break-word; }
+  }
 </style>
 </head>
 <body>
@@ -84,6 +92,7 @@
   <div class="cta">
     <a class="btn main" href="#install" data-i="cta">Install for free</a>
     <a class="btn" href="https://github.com/Lipstickbot/ai-collab-hub">GitHub ★</a>
+    <button class="btn" id="toPc" data-i="toPc">Send the link to my computer</button>
   </div>
   <p class="tags">Claude Code · Claude app · Codex · Gemini (Antigravity) · Cursor · ChatGPT · claude.ai · Gemini · MIT</p>
 </div>
@@ -171,6 +180,7 @@
   const ISSUES = '<a href="https://github.com/Lipstickbot/ai-collab-hub/issues">';
   const T = {
     ru: {
+      toPc: "Отправить ссылку себе на компьютер",
       title: "collab hub: несколько ИИ, один живой проект",
       h1a: "Несколько ИИ.", h1b: "Один живой проект.",
       sub: "Вы начинаете проект с Claude, друг продолжает с ChatGPT, Codex или Gemini, и каждый ИИ знает, что сделали остальные. Файлы, переписка и память проекта общие и обновляются сами.",
@@ -212,6 +222,7 @@
       foot: "Открытый код, MIT. Нашли ошибку или есть идея? " + ISSUES + "Напишите нам</a>. Если проект пригодился, поставьте ★ на GitHub.",
     },
     zh: {
+      toPc: "把链接发到我的电脑",
       title: "collab hub：多个 AI，同一个实时项目",
       h1a: "多个 AI。", h1b: "同一个实时项目。",
       sub: "你用 Claude 开始，朋友用 ChatGPT、Codex 或 Gemini 接着做，每个 AI 都知道其他人做了什么。文件、对话和项目记忆自动共享、实时同步。",
@@ -253,6 +264,7 @@
       foot: "开源，MIT 许可。发现问题或有想法？" + ISSUES + "告诉我们</a>。如果对你有帮助，请在 GitHub 上点个 ★。",
     },
     es: {
+      toPc: "Enviar el enlace a mi ordenador",
       title: "collab hub: varias IA, un proyecto en vivo",
       h1a: "Varias IA.", h1b: "Un proyecto en vivo.",
       sub: "Empiezas con Claude, un amigo sigue con ChatGPT, Codex o Gemini, y cada IA sabe lo que hicieron las demás. Archivos, conversaciones y memoria del proyecto se comparten y se sincronizan solos.",
@@ -294,6 +306,7 @@
       foot: "Código abierto, MIT. ¿Encontraste un error o tienes una idea? " + ISSUES + "Cuéntanos</a>. Si te sirve, dale una ★ en GitHub.",
     },
     pt: {
+      toPc: "Enviar o link para o meu computador",
       title: "collab hub: várias IAs, um projeto ao vivo",
       h1a: "Várias IAs.", h1b: "Um projeto ao vivo.",
       sub: "Você começa com o Claude, um amigo continua com ChatGPT, Codex ou Gemini, e cada IA sabe o que as outras fizeram. Arquivos, conversas e memória do projeto são compartilhados e sincronizados sozinhos.",
@@ -335,6 +348,7 @@
       foot: "Código aberto, MIT. Achou um erro ou tem uma ideia? " + ISSUES + "Fale com a gente</a>. Se ajudou, deixe uma ★ no GitHub.",
     },
     ja: {
+      toPc: "リンクをパソコンに送る",
       title: "collab hub：複数の AI で、ひとつのライブなプロジェクトを",
       h1a: "複数の AI。", h1b: "ひとつのライブなプロジェクト。",
       sub: "あなたが Claude で始め、友だちが ChatGPT・Codex・Gemini で続きを進める。どの AI も、ほかの人が何をしたかを知っています。ファイル、会話、プロジェクトの記憶は自動で共有・同期されます。",
@@ -407,6 +421,13 @@
   let saved = null; try { saved = localStorage.getItem("lang"); } catch {}
   setLang(new URLSearchParams(location.search).get("lang") || saved || guess());
   for (const b of document.querySelectorAll(".lang button")) b.onclick = () => setLang(b.dataset.set);
+  document.getElementById("toPc").onclick = async (e) => {
+    const b = e.currentTarget, url = location.origin + location.pathname + "?lang=" + (document.documentElement.lang || "en").slice(0, 2);
+    try {
+      if (navigator.share) await navigator.share({ title: document.title, url });
+      else { await navigator.clipboard.writeText(url); const was = b.innerHTML; b.textContent = "✓ " + url; setTimeout(() => (b.innerHTML = was), 2500); }
+    } catch {}
+  };
   for (const t of document.querySelectorAll(".tabs button")) t.onclick = () => {
     for (const x of document.querySelectorAll(".tabs button")) x.setAttribute("aria-selected", String(x === t));
     for (const p of document.querySelectorAll(".pane")) p.classList.toggle("on", p.id === "p-" + t.dataset.p);
