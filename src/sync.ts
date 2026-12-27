@@ -55,8 +55,10 @@ const isConflictCopy = (rel: string) => /\.conflict-[^/]*-\d{8}T\d{6}$/.test(rel
 /**
  * Local changes not in the room yet (send mode): new, changed and deleted files against what this folder last had
  * from the room (.collab/sync-state.json). Files with a secret, too large, and conflict copies are left out (`skipped`).
+ * `api`: also leaves out what the room already has. A teammate's file is on the disk a moment before it's recorded
+ * there, and would otherwise be sent for review as this person's own.
  */
-export async function pendingChanges(root: string, secrets?: string[]): Promise<{ files: ProposalFile[]; skipped: string[] }> {
+export async function pendingChanges(root: string, secrets?: string[], api?: Pick<RoomApi, "listFiles">): Promise<{ files: ProposalFile[]; skipped: string[] }> {
   let state: StateFile = { room: "", cursor: 0, files: {} };
   try {
     state = JSON.parse(await readFile(join(root, ".collab", "sync-state.json"), "utf8"));
@@ -98,6 +100,11 @@ export async function pendingChanges(root: string, secrets?: string[]): Promise<
   }
   for (const [rel, known] of Object.entries(state.files)) {
     if (!here.has(rel) && !ignore.ignores(rel)) files.push({ path: rel, content: null, baseVersion: known.version });
+  }
+  if (api && files.length) {
+    const room = new Map((await api.listFiles({ binary: true })).map((f) => [f.path, f.sha]));
+    const mine = files.filter((f) => f.content === null ? room.has(f.path) : room.get(f.path) !== sha256(f.binary ? Buffer.from(f.content, "base64") : Buffer.from(f.content)));
+    return { files: mine, skipped };
   }
   return { files, skipped };
 }

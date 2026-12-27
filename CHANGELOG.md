@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.1 — 2026-12-27
+
+- The plugin and the Cloudflare server carry the license texts of the open-source libraries inside them.
+- `collab-hub.exe` can be rebuilt from `launcher` byte for byte, and every push is checked for it.
+- Sending changes for review at the very moment a teammate's file arrived could include that file as yours. Not any more.
+- A code of conduct, a pull request template and clearer rules for contributors.
+
 ## 0.29.0 — 2026-12-27
 
 - The room's page is now fully in Russian for Russian browsers: conversations, team, links, files and all messages. So is

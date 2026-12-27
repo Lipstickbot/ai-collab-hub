@@ -459,3 +459,8 @@ Gemini в браузере, пусть поставит [расширение](e
 ## Автор
 
 Автор проекта — [@Lipstickbot](https://github.com/Lipstickbot). Идеи, ошибки, вопросы: [issues](https://github.com/Lipstickbot/ai-collab-hub/issues).
+
+## Лицензия
+
+[MIT](LICENSE): можно свободно пользоваться, менять и брать в свои проекты, в том числе коммерческие. Как помочь проекту:
+[CONTRIBUTING.md](CONTRIBUTING.md), правила общения: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

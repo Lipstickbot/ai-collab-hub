@@ -3,7 +3,8 @@
 // the official build from nodejs.org once, check it against the pinned checksum and keep it in
 // %USERPROFILE%\.collab-hub\runtime. stdout is the MCP channel: messages go to stderr.
 //
-// Build: cd launcher && GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../plugin/bin/collab-hub.exe
+// Build: npm run build:launcher. With Go 1.24.7 it gives, byte for byte, the committed plugin/bin/collab-hub.exe;
+// CI checks that on every push.
 package main
 
 import (

@@ -380,3 +380,14 @@ test("everything the page and the extension say has a Russian text", () => {
     for (const [en, ru] of Object.entries(RU)) assert.deepEqual((ru.match(/\{\d\}/g) ?? []).sort(), (en.match(/\{\d\}/g) ?? []).sort(), en);
   }
 });
+
+test("the bundles carry the license texts of the libraries inside them", () => {
+  const at = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const plugin = at("plugin/lib/THIRD_PARTY_LICENSES.txt"), worker = at("cloudflare/worker.mjs");
+  for (const text of [plugin, worker]) {
+    assert.match(text, /^@modelcontextprotocol\/\S+ \S+ \(MIT\)$/m);
+    assert.match(text, /^zod \S+ \(MIT\)$/m);
+    assert.match(text, /Permission is hereby granted, free of charge/);
+  }
+  assert.equal(at("plugin/LICENSE"), at("LICENSE"));
+});

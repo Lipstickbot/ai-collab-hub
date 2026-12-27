@@ -152,7 +152,13 @@ test("send mode: a folder's changes wait here, go out as a proposal, and the fol
     await bob.writeFile("notes.md", "from bob\n");
     await waitFor("bob's note here", async () => (await readFile(join(dir, "notes.md"), "utf8").catch(() => "")) === "from bob\n");
 
-    const { files } = await pendingChanges(dir);
+    // caught between a teammate's file reaching the disk and being recorded: still not this person's change
+    const record = join(dir, ".collab", "sync-state.json");
+    await waitFor("recorded", async () => !!JSON.parse(await readFile(record, "utf8")).files["notes.md"]);
+    const state = JSON.parse(await readFile(record, "utf8"));
+    delete state.files["notes.md"];
+    await writeFile(record, JSON.stringify(state));
+    const { files } = await pendingChanges(dir, undefined, alice);
     assert.deepEqual(files.map((f) => [f.path, f.content === null ? null : f.baseVersion]).sort(), [["gone.txt", null], ["new.css", 0], ["page.html", 1]]);
     const p = await alice.propose("Greeting and colours", files);
     await bob.decideProposal(p.id, "apply");

@@ -1,13 +1,15 @@
 // Bundles the CLI with its dependencies into plugin/lib/, so the Claude Code plugin and the Gemini CLI extension
 // work straight from a git checkout, without `npm install`. Run by `npm run build`; the output is committed.
 import { build } from "esbuild";
+import { licenses } from "./licenses.mjs";
 import { fileURLToPath } from "node:url";
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const out = new URL("../plugin/lib/", import.meta.url);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-await build({
+const { metafile } = await build({
+  metafile: true,
   entryPoints: { cli: fileURLToPath(new URL("../src/cli.ts", import.meta.url)) },
   outdir: fileURLToPath(out),
   bundle: true,
@@ -24,6 +26,8 @@ await build({
   logLevel: "warning",
 });
 copyFileSync(new URL("../extension/sites.json", import.meta.url), new URL("sites.json", out));
+writeFileSync(new URL("THIRD_PARTY_LICENSES.txt", out), licenses(metafile));
+copyFileSync(new URL("../LICENSE", import.meta.url), new URL("../plugin/LICENSE", import.meta.url));
 
 // the list the self-update checks a download against: every file of this build with its SHA-256
 const { createHash } = await import("node:crypto");

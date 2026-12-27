@@ -385,7 +385,7 @@ async function main() {
       const title = args.join(" ").trim();
       if (!title) throw new Error('usage: collab-hub propose "what the changes do"');
       const { pendingChanges } = await import("./sync.js");
-      const { files, skipped } = await pendingChanges(cfg.root, cfg.secrets);
+      const { files, skipped } = await pendingChanges(cfg.root, cfg.secrets, new HubClient(cfg));
       if (skipped.length) console.log(`Left out: ${skipped.join("; ")}`);
       if (!files.length) {
         console.log(sendModeOn(cfg.root) ? "Nothing to send: no changes that aren't in the room yet." : "Nothing to send: this folder is live-synced. Turn on send mode first: collab-hub send-mode on");

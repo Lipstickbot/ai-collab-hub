@@ -658,7 +658,7 @@ export function registerCollabTools(server: McpServer, api: RoomApi, opts: ToolO
       } else if (opts.syncedFolder) {
         const { pendingChanges } = await import("../sync.js");
         const { loadLocalSecrets, sendModeOn } = await import("../config.js");
-        const got = await pendingChanges(opts.syncedFolder, loadLocalSecrets(opts.syncedFolder));
+        const got = await pendingChanges(opts.syncedFolder, loadLocalSecrets(opts.syncedFolder), api);
         list = got.files;
         skipped = got.skipped;
         if (paths?.length) {

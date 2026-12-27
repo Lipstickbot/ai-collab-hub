@@ -53,6 +53,17 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then echo "${{ matrix.sha }}  agy.dl" | sha512sum -c && mv agy.dl agy.exe
           else echo "${{ matrix.sha }}  agy.dl" | sha256sum -c && tar xzf agy.dl && mv antigravity agy; fi
       - run: COLLAB_AGY="$RUNNER_TEMP/agy$([ "$RUNNER_OS" = Windows ] && echo .exe)" npx tsx --test test/antigravity.test.ts
+  # the only binary in the repository comes from the code next to it: the same compiler must give the same bytes
+  launcher:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.24.7
+          cache: false
+      - run: npm run build:launcher
+      - run: git diff --exit-code plugin/bin/collab-hub.exe
   # the server image, as Render and Docker build it: it must build and answer
   docker:
     runs-on: ubuntu-latest

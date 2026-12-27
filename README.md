@@ -750,8 +750,9 @@ version changes. What changed is in [CHANGELOG.md](CHANGELOG.md).
 ## Author
 
 Created by [@Lipstickbot](https://github.com/Lipstickbot). Ideas, bugs, questions: [open an issue](https://github.com/Lipstickbot/ai-collab-hub/issues).
-Contributions are welcome.
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-MIT
+[MIT](LICENSE): use it, change it, build on it, also commercially. The libraries inside the plugin and their licenses:
+[THIRD_PARTY_LICENSES.txt](plugin/lib/THIRD_PARTY_LICENSES.txt).
